@@ -73,14 +73,13 @@ class _Home3dPageState extends State<Home3dPage> {
   }
 
   String _modelLabel() {
-    switch (_loadedSource) {
-      case 'tiguan_2014.glb':
-        return '2014 款大众途观';
-      case 'custom_file':
-        return '已载入自定义 3D 模型';
-      default:
-        return '途观 SUV 演示模型';
+    if (_loadedSource == 'custom_file' && widget.settings.customModelPath != null) {
+      return '已载入自定义 3D 模型';
     }
+    if (_loadedSource == 'demo_suv') {
+      return '途观 SUV 演示模型';
+    }
+    return widget.settings.homeCarModel.label;
   }
 
   @override

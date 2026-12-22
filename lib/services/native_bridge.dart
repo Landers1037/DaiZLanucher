@@ -33,6 +33,7 @@ class Car3dBridge {
     required double dpr,
     required String tier,
     required bool autoRotate,
+    String? assetPath,
     String? customModelPath,
   }) async {
     try {
@@ -42,6 +43,7 @@ class Car3dBridge {
         'dpr': dpr,
         'tier': tier,
         'autoRotate': autoRotate,
+        'assetPath': assetPath,
         'customModelPath': customModelPath,
       });
       if (res == null || res['textureId'] == null) return null;
@@ -70,9 +72,10 @@ class Car3dBridge {
         'autoRotate': autoRotate,
       });
 
-  Future<String?> loadModel({String? customModelPath}) async {
+  Future<String?> loadModel({String? assetPath, String? customModelPath}) async {
     try {
       final res = await _channel.invokeMapMethod<String, dynamic>('loadModel', {
+        'assetPath': assetPath,
         'customModelPath': customModelPath,
       });
       return res?['loadedSource'] as String?;

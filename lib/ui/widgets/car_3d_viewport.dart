@@ -25,6 +25,7 @@ class Car3dViewportState extends State<Car3dViewport> {
   bool _initializing = false;
   Size _lastSize = Size.zero;
   double _lastScale = 1.0;
+  String? _lastAssetPath;
   String? _lastCustomPath;
   PerformanceTier? _lastTier;
   bool? _lastAutoRotate;
@@ -34,6 +35,7 @@ class Car3dViewportState extends State<Car3dViewport> {
     super.initState();
     _lastTier = widget.settings.performanceTier;
     _lastAutoRotate = widget.settings.autoRotate3d;
+    _lastAssetPath = widget.settings.homeCarModel.assetPath;
     _lastCustomPath = widget.settings.customModelPath;
   }
 
@@ -55,15 +57,20 @@ class Car3dViewportState extends State<Car3dViewport> {
       );
     }
 
+    final nextAssetPath = widget.settings.homeCarModel.assetPath;
     final nextModelPath = widget.settings.customModelPath;
-    if (nextModelPath != _lastCustomPath) {
+    if (nextAssetPath != _lastAssetPath || nextModelPath != _lastCustomPath) {
+      _lastAssetPath = nextAssetPath;
       _lastCustomPath = nextModelPath;
       _reloadModel();
     }
   }
 
   Future<void> _reloadModel() async {
-    final source = await _bridge.loadModel(customModelPath: widget.settings.customModelPath);
+    final source = await _bridge.loadModel(
+      assetPath: widget.settings.homeCarModel.assetPath,
+      customModelPath: widget.settings.customModelPath,
+    );
     if (mounted && source != null) {
       widget.onModelLoaded?.call(source);
     }
@@ -83,6 +90,7 @@ class Car3dViewportState extends State<Car3dViewport> {
       dpr: dpr,
       tier: widget.settings.performanceTier.key,
       autoRotate: widget.settings.autoRotate3d,
+      assetPath: widget.settings.homeCarModel.assetPath,
       customModelPath: widget.settings.customModelPath,
     );
     _initializing = false;

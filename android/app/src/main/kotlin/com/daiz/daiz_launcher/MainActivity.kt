@@ -50,13 +50,22 @@ class MainActivity : FlutterActivity() {
                     val dpr = (call.argument<Double>("dpr") ?: 1.0).toFloat()
                     val tier = call.argument<String>("tier") ?: "medium"
                     val autoRotate = call.argument<Boolean>("autoRotate") ?: false
+                    val assetPath = call.argument<String>("assetPath")
                     val customPath = call.argument<String>("customModelPath")
 
                     if (car3dRenderer == null) {
                         val entry = textures.createSurfaceTexture()
                         car3dRenderer = Car3dRenderer(applicationContext, entry)
                     }
-                    val info = car3dRenderer!!.initialize(width, height, dpr, tier, autoRotate, customPath)
+                    val info = car3dRenderer!!.initialize(
+                        width,
+                        height,
+                        dpr,
+                        tier,
+                        autoRotate,
+                        assetPath,
+                        customPath
+                    )
                     result.success(info)
                 }
                 "resize" -> {
@@ -73,8 +82,10 @@ class MainActivity : FlutterActivity() {
                     result.success(null)
                 }
                 "loadModel" -> {
+                    val assetPath = call.argument<String>("assetPath")
                     val customPath = call.argument<String>("customModelPath")
-                    val info = car3dRenderer?.loadModel(customPath) ?: mapOf("loadedSource" to "none")
+                    val info = car3dRenderer?.loadModel(assetPath, customPath)
+                        ?: mapOf("loadedSource" to "none")
                     result.success(info)
                 }
                 "orbitStart" -> {

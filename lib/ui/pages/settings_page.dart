@@ -587,14 +587,86 @@ class _SettingsPageState extends State<SettingsPage> {
                 const SizedBox(height: 8),
                 Row(
                   children: [
+                    Icon(Icons.directions_car_filled_outlined, size: 18, color: accent),
+                    const SizedBox(width: 8),
+                    const Text(
+                      '主页车辆模型设置',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                ...HomeCarModel.values.map((car) {
+                  final selected = s.customModelPath == null && car == s.homeCarModel;
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: InkWell(
+                      onTap: () => s.setHomeCarModel(car),
+                      borderRadius: BorderRadius.circular(s.cornerRadius),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: selected
+                              ? accent.withValues(alpha: 0.18)
+                              : Colors.white.withValues(alpha: 0.05),
+                          borderRadius: BorderRadius.circular(s.cornerRadius),
+                          border: Border.all(
+                            color: selected ? accent : Colors.white.withValues(alpha: 0.12),
+                            width: selected ? 1.5 : 1,
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              selected ? Icons.radio_button_checked : Icons.radio_button_off,
+                              color: selected ? accent : Colors.white54,
+                              size: 20,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    car.label,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    car.subtitle,
+                                    style: TextStyle(
+                                      color: Colors.white.withValues(alpha: 0.62),
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                }),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Text('3D 车模文件 (.glb)', style: TextStyle(color: Colors.white, fontSize: 14)),
+                          const Text('自定义 3D 车模文件 (.glb)', style: TextStyle(color: Colors.white, fontSize: 14)),
                           const SizedBox(height: 2),
                           Text(
-                            s.customModelPath ?? '默认加载 assets/models/tiguan_2014.glb（或演示SUV）',
+                            s.customModelPath ?? '当前使用内置车模：${s.homeCarModel.label}',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(color: Colors.white.withValues(alpha: 0.6), fontSize: 12),

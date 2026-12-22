@@ -112,6 +112,7 @@ class Car3dRenderer(
     private var frameLoopScheduled = false
     private var isPaused = false
     private var isDisposed = false
+    private var selectedAssetPath: String = TARGET_ASSET_PATH
     private var customModelFilePath: String? = null
 
     private var lastTouchX = 0f
@@ -123,6 +124,7 @@ class Car3dRenderer(
         dpr: Float,
         tierName: String?,
         autoRotate: Boolean,
+        assetPath: String?,
         customPath: String?
     ): Map<String, Any> {
         ensureFilamentInitialized()
@@ -131,6 +133,7 @@ class Car3dRenderer(
         devicePixelRatio = dpr.coerceIn(1.0f, 3.0f)
         performanceTier = PerformanceTier.fromString(tierName)
         autoRotateEnabled = autoRotate && performanceTier == PerformanceTier.HIGH
+        selectedAssetPath = if (!assetPath.isNullOrBlank()) assetPath else TARGET_ASSET_PATH
         customModelFilePath = customPath
 
         ensureEngineCreated()
@@ -327,13 +330,26 @@ class Car3dRenderer(
         camera?.setLensProjection(30.0, aspect, 0.05, 100.0)
     }
 
-    fun loadModel(customPath: String? = customModelFilePath): Map<String, Any> {
+    fun loadModel(
+        assetPath: String? = selectedAssetPath,
+        customPath: String? = customModelFilePath
+    ): Map<String, Any> {
+        selectedAssetPath = if (!assetPath.isNullOrBlank()) assetPath else TARGET_ASSET_PATH
         customModelFilePath = customPath
+        if (isPaused && engine == null) {
+            val expectedSource = when {
+                !customPath.isNullOrBlank() && File(customPath).exists() -> "custom_file"
+                else -> selectedAssetPath.substringAfterLast('/')
+            }
+            loadedSource = expectedSource
+            return mapOf("loadedSource" to loadedSource)
+        }
         if (engine == null) {
             ensureEngineCreated()
             updateSurfaceSize(forceRecreateSwapChain = true)
         }
         loadActiveModel()
+        resetCamera()
         wakeUp(2500L)
         return mapOf("loadedSource" to loadedSource)
     }
@@ -351,11 +367,18 @@ class Car3dRenderer(
             buffer.flip()
             loadedSource = "custom_file"
         } else {
-            val assetBytes = tryOpenFlutterAssetBytes(TARGET_ASSET_PATH)
+            val primaryBytes = tryOpenFlutterAssetBytes(selectedAssetPath)
+            val fallbackBytes = if (primaryBytes == null && selectedAssetPath != TARGET_ASSET_PATH) {
+                tryOpenFlutterAssetBytes(TARGET_ASSET_PATH)
+            } else {
+                null
+            }
+            val assetBytes = primaryBytes ?: fallbackBytes
             if (assetBytes != null) {
                 buffer = ByteBuffer.allocateDirect(assetBytes.size).put(assetBytes)
                 buffer.flip()
-                loadedSource = "tiguan_2014.glb"
+                loadedSource = (if (primaryBytes != null) selectedAssetPath else TARGET_ASSET_PATH)
+                    .substringAfterLast('/')
             } else {
                 buffer = ProceduralSuvGlb.buildDemoSuvGlb()
                 loadedSource = "demo_suv"

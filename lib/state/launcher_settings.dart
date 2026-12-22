@@ -123,6 +123,41 @@ enum AppLibraryLayoutMode {
   }
 }
 
+enum HomeCarModel {
+  tiguan2014(
+    'tiguan_2014',
+    '2014 款大众途观',
+    'assets/models/tiguan_2014.glb',
+    '默认 · 曜石黑 SUV',
+  ),
+  porscheBoxster2010(
+    'porsche_boxster_2010',
+    '2010 保时捷 Boxster Spyder',
+    'assets/models/2010_porsche_boxster_spyder.glb',
+    '经典珍珠白敞篷跑车',
+  ),
+  porsche911Turbo2002(
+    'porsche_911_turbo_2002',
+    '2002 保时捷 911 Turbo (996)',
+    'assets/models/porsche_911_turbo_2002.glb',
+    '赤红涡轮跑车（FBX 转换接入）',
+  );
+
+  const HomeCarModel(this.key, this.label, this.assetPath, this.subtitle);
+
+  final String key;
+  final String label;
+  final String assetPath;
+  final String subtitle;
+
+  static HomeCarModel fromKey(String? key) {
+    return HomeCarModel.values.firstWhere(
+      (e) => e.key == key,
+      orElse: () => HomeCarModel.tiguan2014,
+    );
+  }
+}
+
 enum BackgroundPreset {
   skyHorizon('sky_horizon', '晴空海平线（图1风格）', [Color(0xFF0C5D99), Color(0xFF2187C6), Color(0xFF91CEEE)]),
   deepNight('deep_night', '深夜极光暗调', [Color(0xFF050A14), Color(0xFF0D1B2A), Color(0xFF1B263B)]),
@@ -162,6 +197,7 @@ class LauncherSettingsController extends ChangeNotifier {
   static const _kAppsBgImagePath = 'apps_bg_image_path';
   static const _kBgDimOpacity = 'bg_dim_opacity';
   static const _kCustomModelPath = 'custom_model_path';
+  static const _kHomeCarModel = 'home_car_model';
   static const _kAppLibraryLayout = 'app_library_layout';
 
   SharedPreferences? _prefs;
@@ -183,6 +219,7 @@ class LauncherSettingsController extends ChangeNotifier {
   String? _appsBgImagePath;
   double _bgDimOpacity = 0.25;
   String? _customModelPath;
+  HomeCarModel _homeCarModel = HomeCarModel.tiguan2014;
   AppLibraryLayoutMode _appLibraryLayout = AppLibraryLayoutMode.verticalScroll;
 
   LauncherThemePreset get themePreset => _themePreset;
@@ -202,6 +239,7 @@ class LauncherSettingsController extends ChangeNotifier {
   String? get appsBgImagePath => _appsBgImagePath;
   double get bgDimOpacity => _bgDimOpacity;
   String? get customModelPath => _customModelPath;
+  HomeCarModel get homeCarModel => _homeCarModel;
   AppLibraryLayoutMode get appLibraryLayout => _appLibraryLayout;
 
   bool get enableBlurEffects => _performanceTier == PerformanceTier.high;
@@ -226,6 +264,7 @@ class LauncherSettingsController extends ChangeNotifier {
     _appsBgImagePath = p.getString(_kAppsBgImagePath);
     _bgDimOpacity = (p.getDouble(_kBgDimOpacity) ?? 0.25).clamp(0.05, 0.75);
     _customModelPath = p.getString(_kCustomModelPath);
+    _homeCarModel = HomeCarModel.fromKey(p.getString(_kHomeCarModel));
     _appLibraryLayout = AppLibraryLayoutMode.fromKey(p.getString(_kAppLibraryLayout));
 
     _applyImageCachePolicy();
@@ -343,6 +382,14 @@ class LauncherSettingsController extends ChangeNotifier {
     } else {
       await _prefs?.setString(_kCustomModelPath, path);
     }
+    notifyListeners();
+  }
+
+  Future<void> setHomeCarModel(HomeCarModel model) async {
+    _homeCarModel = model;
+    _customModelPath = null;
+    await _prefs?.setString(_kHomeCarModel, model.key);
+    await _prefs?.remove(_kCustomModelPath);
     notifyListeners();
   }
 

@@ -18,6 +18,7 @@ void main() {
       expect(controller.showWeather, isTrue);
       expect(controller.performanceTier, PerformanceTier.medium);
       expect(controller.appLibraryLayout, AppLibraryLayoutMode.verticalScroll);
+      expect(controller.homeCarModel, HomeCarModel.tiguan2014);
 
       await controller.setThemePreset(LauncherThemePreset.amberGold);
       await controller.setCornerRadius(24.0);
@@ -28,6 +29,7 @@ void main() {
       await controller.setHomeBackground(BackgroundPreset.deepNight);
       await controller.setAppsBackground(BackgroundPreset.emeraldForest);
       await controller.setAppLibraryLayout(AppLibraryLayoutMode.horizontalPaged);
+      await controller.setHomeCarModel(HomeCarModel.porsche911Turbo2002);
 
       final reloaded = LauncherSettingsController();
       await reloaded.load();
@@ -41,6 +43,7 @@ void main() {
       expect(reloaded.homeBgPreset, BackgroundPreset.deepNight);
       expect(reloaded.appsBgPreset, BackgroundPreset.emeraldForest);
       expect(reloaded.appLibraryLayout, AppLibraryLayoutMode.horizontalPaged);
+      expect(reloaded.homeCarModel, HomeCarModel.porsche911Turbo2002);
     });
 
     test('autoRotate3d is only active on high tier', () async {
@@ -206,6 +209,38 @@ void main() {
       await tester.tap(find.byTooltip('下一页'));
       await tester.pumpAndSettle();
       expect(find.text('2 / 2'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('settings switches home 3D car model between VW Tiguan and Porsches',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await tester.tap(find.text('设置'));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.scrollUntilVisible(
+        find.text('2002 保时捷 911 Turbo (996)'),
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(find.text('2002 保时捷 911 Turbo (996)'));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('主页车辆模型设置'), findsOneWidget);
+      expect(find.text('2010 保时捷 Boxster Spyder'), findsOneWidget);
+
+      await tester.tap(find.text('2002 保时捷 911 Turbo (996)'));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.homeCarModel, HomeCarModel.porsche911Turbo2002);
       expect(tester.takeException(), isNull);
     });
   });
