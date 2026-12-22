@@ -1,0 +1,3 @@
+-keep class com.google.android.filament.** { *; }
+-keep class com.daiz.daiz_launcher.** { *; }
+-dontwarn com.google.android.filament.**

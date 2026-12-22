@@ -1,0 +1,365 @@
+import 'dart:async';
+import 'package:flutter/material.dart';
+import 'package:daiz_launcher/services/native_bridge.dart';
+import 'package:daiz_launcher/services/weather_service.dart';
+import 'package:daiz_launcher/state/launcher_settings.dart';
+import 'package:daiz_launcher/ui/widgets/car_3d_viewport.dart';
+import 'package:daiz_launcher/ui/widgets/car_surface_card.dart';
+import 'package:daiz_launcher/ui/widgets/launcher_background.dart';
+
+class Home3dPage extends StatefulWidget {
+  const Home3dPage({
+    super.key,
+    required this.settings,
+    required this.isVisible,
+    required this.weather,
+    required this.onGoDashboard,
+    required this.onGoSettings,
+  });
+
+  final LauncherSettingsController settings;
+  final bool isVisible;
+  final WeatherSnapshot? weather;
+  final VoidCallback onGoDashboard;
+  final VoidCallback onGoSettings;
+
+  @override
+  State<Home3dPage> createState() => _Home3dPageState();
+}
+
+class _Home3dPageState extends State<Home3dPage> {
+  final GlobalKey<Car3dViewportState> _viewportKey = GlobalKey<Car3dViewportState>();
+  final SystemBridge _systemBridge = SystemBridge();
+
+  late Timer _clockTimer;
+  DateTime _now = DateTime.now();
+  String _loadedSource = 'demo_suv';
+
+  @override
+  void initState() {
+    super.initState();
+    _clockTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+      if (mounted) setState(() => _now = DateTime.now());
+    });
+  }
+
+  @override
+  void dispose() {
+    _clockTimer.cancel();
+    super.dispose();
+  }
+
+  String _timeStr() {
+    final h = widget.settings.use24Hour
+        ? _now.hour
+        : (_now.hour % 12 == 0 ? 12 : _now.hour % 12);
+    return '${h.toString().padLeft(2, '0')}:${_now.minute.toString().padLeft(2, '0')}';
+  }
+
+  String _dateStr() {
+    const weekdays = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+    final w = weekdays[_now.weekday - 1];
+    return '$w · ${_now.month.toString().padLeft(2, '0')}/${_now.day.toString().padLeft(2, '0')}';
+  }
+
+  Future<void> _launchFirstAvailable(List<String> packages, String label) async {
+    for (final pkg in packages) {
+      if (await _systemBridge.launchApp(pkg)) return;
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('未检测到已安装的$label')),
+    );
+  }
+
+  String _modelLabel() {
+    switch (_loadedSource) {
+      case 'tiguan_2014.glb':
+        return '2014 款大众途观';
+      case 'custom_file':
+        return '已载入自定义 3D 模型';
+      default:
+        return '途观 SUV 演示模型';
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final radius = widget.settings.cornerRadius;
+    final accent = widget.settings.themePreset.accent;
+
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(radius),
+      child: LauncherBackground(
+        preset: widget.settings.homeBgPreset,
+        customImagePath: widget.settings.homeBgImagePath,
+        dimOpacity: widget.settings.bgDimOpacity,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            // 中央透明背景 3D 途观视口
+            Positioned.fill(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 16),
+                child: Car3dViewport(
+                  key: _viewportKey,
+                  settings: widget.settings,
+                  isVisible: widget.isVisible,
+                  onModelLoaded: (src) {
+                    if (mounted) setState(() => _loadedSource = src);
+                  },
+                ),
+              ),
+            ),
+
+            // 左上角车机时钟与天气轻提示（参考图1）
+            Positioned(
+              top: 22,
+              left: 26,
+              child: IgnorePointer(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _timeStr(),
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 52,
+                        fontWeight: FontWeight.w300,
+                        height: 1.0,
+                        letterSpacing: 1.5,
+                        shadows: [Shadow(color: Colors.black38, blurRadius: 12)],
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Text(
+                          _dateStr(),
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.92),
+                            fontSize: 18,
+                            fontWeight: FontWeight.w500,
+                            shadows: const [Shadow(color: Colors.black38, blurRadius: 8)],
+                          ),
+                        ),
+                        if (widget.settings.showWeather && widget.weather != null) ...[
+                          const SizedBox(width: 14),
+                          Icon(
+                            widget.weather!.conditionIcon,
+                            size: 18,
+                            color: accent,
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            '${widget.weather!.displayTemp(widget.settings.useFahrenheit).round()}° ${widget.weather!.conditionText}',
+                            style: TextStyle(
+                              color: Colors.white.withValues(alpha: 0.9),
+                              fontSize: 16,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+
+            // 右上角模型标签与性能档位提示
+            Positioned(
+              top: 22,
+              right: 22,
+              child: Row(
+                children: [
+                  CarSurfaceCard(
+                    settings: widget.settings,
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                    alpha: 0.56,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.view_in_ar_rounded, size: 16, color: accent),
+                        const SizedBox(width: 6),
+                        Text(
+                          _modelLabel(),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  _PillIconButton(
+                    settings: widget.settings,
+                    icon: Icons.center_focus_strong_rounded,
+                    tooltip: '重置视角',
+                    onTap: () => _viewportKey.currentState?.resetCamera(),
+                  ),
+                ],
+              ),
+            ),
+
+            // 底部快捷条
+            Positioned(
+              left: 24,
+              right: 24,
+              bottom: 18,
+              child: Row(
+                children: [
+                  CarSurfaceCard(
+                    settings: widget.settings,
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                    alpha: 0.62,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.speed_rounded, size: 16, color: accent),
+                        const SizedBox(width: 6),
+                        Text(
+                          widget.settings.performanceTier.label,
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.9),
+                            fontSize: 12,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Spacer(),
+                  _QuickActionPill(
+                    settings: widget.settings,
+                    icon: Icons.navigation_rounded,
+                    label: '高德地图',
+                    onTap: () => _launchFirstAvailable(
+                      const ['com.autonavi.amapauto', 'com.autonavi.minimap'],
+                      '高德地图',
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  _QuickActionPill(
+                    settings: widget.settings,
+                    icon: Icons.music_note_rounded,
+                    label: '酷我音乐',
+                    onTap: () => _launchFirstAvailable(
+                      const ['cn.kuwo.kwmusiccar', 'cn.kuwo.player', 'cn.kuwo.music'],
+                      '酷我音乐',
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  _QuickActionPill(
+                    settings: widget.settings,
+                    icon: Icons.dashboard_rounded,
+                    label: '分屏桌面',
+                    accentHighlight: true,
+                    onTap: widget.onGoDashboard,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PillIconButton extends StatelessWidget {
+  const _PillIconButton({
+    required this.settings,
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+  });
+
+  final LauncherSettingsController settings;
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final radius = BorderRadius.circular(settings.cornerRadius);
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: settings.themePreset.surfaceCard.withValues(alpha: 0.62),
+        borderRadius: radius,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: radius,
+          child: Container(
+            padding: const EdgeInsets.all(9),
+            decoration: BoxDecoration(
+              borderRadius: radius,
+              border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+            ),
+            child: Icon(icon, color: Colors.white, size: 18),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _QuickActionPill extends StatelessWidget {
+  const _QuickActionPill({
+    required this.settings,
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.accentHighlight = false,
+  });
+
+  final LauncherSettingsController settings;
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  final bool accentHighlight;
+
+  @override
+  Widget build(BuildContext context) {
+    final radius = BorderRadius.circular(settings.cornerRadius);
+    final accent = settings.themePreset.accent;
+    return Material(
+      color: accentHighlight
+          ? accent.withValues(alpha: 0.28)
+          : settings.themePreset.surfaceCard.withValues(alpha: 0.68),
+      borderRadius: radius,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: radius,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+          decoration: BoxDecoration(
+            borderRadius: radius,
+            border: Border.all(
+              color: accentHighlight
+                  ? accent.withValues(alpha: 0.7)
+                  : Colors.white.withValues(alpha: 0.14),
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 16, color: accentHighlight ? Colors.white : accent),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

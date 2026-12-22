@@ -1,0 +1,326 @@
+import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+enum PerformanceTier {
+  low('low', '低档（2GB 极速）', '关闭模糊与高耗特效，静止0帧，离页即释放3D内存', 20 * 1024 * 1024),
+  medium('medium', '中档（均衡推荐）', '适度分辨率缩放与按需渲染，兼顾流畅度与内存', 35 * 1024 * 1024),
+  high('high', '高档（高画质）', '原生分辨率+抗锯齿与细腻玻璃拟态效果', 60 * 1024 * 1024);
+
+  const PerformanceTier(this.key, this.label, this.description, this.imageCacheBytes);
+
+  final String key;
+  final String label;
+  final String description;
+  final int imageCacheBytes;
+
+  static PerformanceTier fromKey(String? key) {
+    return PerformanceTier.values.firstWhere(
+      (e) => e.key == key,
+      orElse: () => PerformanceTier.medium,
+    );
+  }
+}
+
+enum LauncherThemePreset {
+  hyperBlue(
+    'hyper_blue',
+    '极境蔚蓝',
+    Color(0xFF38BDF8),
+    Color(0xFF0EA5E9),
+    Color(0xFF0A1424),
+    Color(0xFF132238),
+  ),
+  auroraCyan(
+    'aurora_cyan',
+    '极光青翠',
+    Color(0xFF2DD4BF),
+    Color(0xFF14B8A6),
+    Color(0xFF081B1B),
+    Color(0xFF102A2A),
+  ),
+  amberGold(
+    'amber_gold',
+    '流光琥珀',
+    Color(0xFFFBBF24),
+    Color(0xFFF59E0B),
+    Color(0xFF1A140B),
+    Color(0xFF292013),
+  ),
+  crimsonSport(
+    'crimson_sport',
+    '赛道赤红',
+    Color(0xFFFB7185),
+    Color(0xFFE11D48),
+    Color(0xFF1C0C12),
+    Color(0xFF2B141C),
+  ),
+  titaniumMist(
+    'titanium_mist',
+    '钛银智灰',
+    Color(0xFF94A3B8),
+    Color(0xFF64748B),
+    Color(0xFF0E1116),
+    Color(0xFF1A1F28),
+  );
+
+  const LauncherThemePreset(
+    this.key,
+    this.label,
+    this.accent,
+    this.accentDeep,
+    this.surfaceBase,
+    this.surfaceCard,
+  );
+
+  final String key;
+  final String label;
+  final Color accent;
+  final Color accentDeep;
+  final Color surfaceBase;
+  final Color surfaceCard;
+
+  static LauncherThemePreset fromKey(String? key) {
+    return LauncherThemePreset.values.firstWhere(
+      (e) => e.key == key,
+      orElse: () => LauncherThemePreset.hyperBlue,
+    );
+  }
+}
+
+enum WeatherDisplayFormat {
+  compact('compact', '简洁（仅温度与天气）'),
+  standard('standard', '标准（图标+城市+温度）'),
+  detailed('detailed', '详细（含体感、湿度与风速）');
+
+  const WeatherDisplayFormat(this.key, this.label);
+
+  final String key;
+  final String label;
+
+  static WeatherDisplayFormat fromKey(String? key) {
+    return WeatherDisplayFormat.values.firstWhere(
+      (e) => e.key == key,
+      orElse: () => WeatherDisplayFormat.standard,
+    );
+  }
+}
+
+enum BackgroundPreset {
+  skyHorizon('sky_horizon', '晴空海平线（图1风格）', [Color(0xFF0C5D99), Color(0xFF2187C6), Color(0xFF91CEEE)]),
+  deepNight('deep_night', '深夜极光暗调', [Color(0xFF050A14), Color(0xFF0D1B2A), Color(0xFF1B263B)]),
+  emeraldForest('emerald_forest', '苍翠深林', [Color(0xFF071B18), Color(0xFF0F352E), Color(0xFF1C5347)]),
+  sunsetHorizon('sunset_horizon', '暮色琥珀', [Color(0xFF1D101B), Color(0xFF471F2E), Color(0xFF884332)]),
+  customImage('custom_image', '本地自定义图片', [Color(0xFF0B111A), Color(0xFF152030), Color(0xFF1F2F46)]);
+
+  const BackgroundPreset(this.key, this.label, this.gradientColors);
+
+  final String key;
+  final String label;
+  final List<Color> gradientColors;
+
+  static BackgroundPreset fromKey(String? key) {
+    return BackgroundPreset.values.firstWhere(
+      (e) => e.key == key,
+      orElse: () => BackgroundPreset.skyHorizon,
+    );
+  }
+}
+
+class LauncherSettingsController extends ChangeNotifier {
+  static const _kThemePreset = 'theme_preset';
+  static const _kCornerRadius = 'corner_radius';
+  static const _kShowWeather = 'show_weather';
+  static const _kWeatherFormat = 'weather_format';
+  static const _kWeatherCity = 'weather_city';
+  static const _kWeatherLat = 'weather_lat';
+  static const _kWeatherLon = 'weather_lon';
+  static const _kUseFahrenheit = 'use_fahrenheit';
+  static const _kUse24Hour = 'use_24_hour';
+  static const _kPerformanceTier = 'performance_tier';
+  static const _kAutoRotate3d = 'auto_rotate_3d';
+  static const _kHomeBgPreset = 'home_bg_preset';
+  static const _kHomeBgImagePath = 'home_bg_image_path';
+  static const _kAppsBgPreset = 'apps_bg_preset';
+  static const _kAppsBgImagePath = 'apps_bg_image_path';
+  static const _kBgDimOpacity = 'bg_dim_opacity';
+  static const _kCustomModelPath = 'custom_model_path';
+
+  SharedPreferences? _prefs;
+
+  LauncherThemePreset _themePreset = LauncherThemePreset.hyperBlue;
+  double _cornerRadius = 18.0;
+  bool _showWeather = true;
+  WeatherDisplayFormat _weatherFormat = WeatherDisplayFormat.standard;
+  String _weatherCity = '北京';
+  double _weatherLat = 39.9042;
+  double _weatherLon = 116.4074;
+  bool _useFahrenheit = false;
+  bool _use24Hour = true;
+  PerformanceTier _performanceTier = PerformanceTier.medium;
+  bool _autoRotate3d = false;
+  BackgroundPreset _homeBgPreset = BackgroundPreset.skyHorizon;
+  String? _homeBgImagePath;
+  BackgroundPreset _appsBgPreset = BackgroundPreset.deepNight;
+  String? _appsBgImagePath;
+  double _bgDimOpacity = 0.25;
+  String? _customModelPath;
+
+  LauncherThemePreset get themePreset => _themePreset;
+  double get cornerRadius => _cornerRadius;
+  bool get showWeather => _showWeather;
+  WeatherDisplayFormat get weatherFormat => _weatherFormat;
+  String get weatherCity => _weatherCity;
+  double get weatherLat => _weatherLat;
+  double get weatherLon => _weatherLon;
+  bool get useFahrenheit => _useFahrenheit;
+  bool get use24Hour => _use24Hour;
+  PerformanceTier get performanceTier => _performanceTier;
+  bool get autoRotate3d => _autoRotate3d && _performanceTier == PerformanceTier.high;
+  BackgroundPreset get homeBgPreset => _homeBgPreset;
+  String? get homeBgImagePath => _homeBgImagePath;
+  BackgroundPreset get appsBgPreset => _appsBgPreset;
+  String? get appsBgImagePath => _appsBgImagePath;
+  double get bgDimOpacity => _bgDimOpacity;
+  String? get customModelPath => _customModelPath;
+
+  bool get enableBlurEffects => _performanceTier == PerformanceTier.high;
+
+  Future<void> load([SharedPreferences? injectedPrefs]) async {
+    _prefs = injectedPrefs ?? await SharedPreferences.getInstance();
+    final p = _prefs!;
+    _themePreset = LauncherThemePreset.fromKey(p.getString(_kThemePreset));
+    _cornerRadius = (p.getDouble(_kCornerRadius) ?? 18.0).clamp(8.0, 28.0);
+    _showWeather = p.getBool(_kShowWeather) ?? true;
+    _weatherFormat = WeatherDisplayFormat.fromKey(p.getString(_kWeatherFormat));
+    _weatherCity = p.getString(_kWeatherCity) ?? '北京';
+    _weatherLat = p.getDouble(_kWeatherLat) ?? 39.9042;
+    _weatherLon = p.getDouble(_kWeatherLon) ?? 116.4074;
+    _useFahrenheit = p.getBool(_kUseFahrenheit) ?? false;
+    _use24Hour = p.getBool(_kUse24Hour) ?? true;
+    _performanceTier = PerformanceTier.fromKey(p.getString(_kPerformanceTier));
+    _autoRotate3d = p.getBool(_kAutoRotate3d) ?? false;
+    _homeBgPreset = BackgroundPreset.fromKey(p.getString(_kHomeBgPreset));
+    _homeBgImagePath = p.getString(_kHomeBgImagePath);
+    _appsBgPreset = BackgroundPreset.fromKey(p.getString(_kAppsBgPreset));
+    _appsBgImagePath = p.getString(_kAppsBgImagePath);
+    _bgDimOpacity = (p.getDouble(_kBgDimOpacity) ?? 0.25).clamp(0.05, 0.75);
+    _customModelPath = p.getString(_kCustomModelPath);
+
+    _applyImageCachePolicy();
+    notifyListeners();
+  }
+
+  void _applyImageCachePolicy() {
+    try {
+      PaintingBinding.instance.imageCache.maximumSizeBytes = _performanceTier.imageCacheBytes;
+      if (_performanceTier == PerformanceTier.low) {
+        PaintingBinding.instance.imageCache.maximumSize = 80;
+      } else if (_performanceTier == PerformanceTier.medium) {
+        PaintingBinding.instance.imageCache.maximumSize = 150;
+      } else {
+        PaintingBinding.instance.imageCache.maximumSize = 300;
+      }
+    } catch (_) {
+      // Pure unit test without WidgetsBinding
+    }
+  }
+
+  Future<void> setThemePreset(LauncherThemePreset preset) async {
+    _themePreset = preset;
+    await _prefs?.setString(_kThemePreset, preset.key);
+    notifyListeners();
+  }
+
+  Future<void> setCornerRadius(double value) async {
+    _cornerRadius = value.clamp(8.0, 28.0);
+    await _prefs?.setDouble(_kCornerRadius, _cornerRadius);
+    notifyListeners();
+  }
+
+  Future<void> setShowWeather(bool visible) async {
+    _showWeather = visible;
+    await _prefs?.setBool(_kShowWeather, visible);
+    notifyListeners();
+  }
+
+  Future<void> setWeatherFormat(WeatherDisplayFormat format) async {
+    _weatherFormat = format;
+    await _prefs?.setString(_kWeatherFormat, format.key);
+    notifyListeners();
+  }
+
+  Future<void> setWeatherCity(String name, double lat, double lon) async {
+    _weatherCity = name;
+    _weatherLat = lat;
+    _weatherLon = lon;
+    await _prefs?.setString(_kWeatherCity, name);
+    await _prefs?.setDouble(_kWeatherLat, lat);
+    await _prefs?.setDouble(_kWeatherLon, lon);
+    notifyListeners();
+  }
+
+  Future<void> setUseFahrenheit(bool value) async {
+    _useFahrenheit = value;
+    await _prefs?.setBool(_kUseFahrenheit, value);
+    notifyListeners();
+  }
+
+  Future<void> setUse24Hour(bool value) async {
+    _use24Hour = value;
+    await _prefs?.setBool(_kUse24Hour, value);
+    notifyListeners();
+  }
+
+  Future<void> setPerformanceTier(PerformanceTier tier) async {
+    _performanceTier = tier;
+    if (tier != PerformanceTier.high) {
+      _autoRotate3d = false;
+      await _prefs?.setBool(_kAutoRotate3d, false);
+    }
+    await _prefs?.setString(_kPerformanceTier, tier.key);
+    _applyImageCachePolicy();
+    notifyListeners();
+  }
+
+  Future<void> setAutoRotate3d(bool enabled) async {
+    _autoRotate3d = enabled;
+    await _prefs?.setBool(_kAutoRotate3d, enabled);
+    notifyListeners();
+  }
+
+  Future<void> setHomeBackground(BackgroundPreset preset, {String? customPath}) async {
+    _homeBgPreset = preset;
+    await _prefs?.setString(_kHomeBgPreset, preset.key);
+    if (customPath != null) {
+      _homeBgImagePath = customPath;
+      await _prefs?.setString(_kHomeBgImagePath, customPath);
+    }
+    notifyListeners();
+  }
+
+  Future<void> setAppsBackground(BackgroundPreset preset, {String? customPath}) async {
+    _appsBgPreset = preset;
+    await _prefs?.setString(_kAppsBgPreset, preset.key);
+    if (customPath != null) {
+      _appsBgImagePath = customPath;
+      await _prefs?.setString(_kAppsBgImagePath, customPath);
+    }
+    notifyListeners();
+  }
+
+  Future<void> setBgDimOpacity(double value) async {
+    _bgDimOpacity = value.clamp(0.05, 0.75);
+    await _prefs?.setDouble(_kBgDimOpacity, _bgDimOpacity);
+    notifyListeners();
+  }
+
+  Future<void> setCustomModelPath(String? path) async {
+    _customModelPath = path;
+    if (path == null) {
+      await _prefs?.remove(_kCustomModelPath);
+    } else {
+      await _prefs?.setString(_kCustomModelPath, path);
+    }
+    notifyListeners();
+  }
+}

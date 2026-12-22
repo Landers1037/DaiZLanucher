@@ -1,0 +1,269 @@
+package com.daiz.daiz_launcher
+
+import android.app.Activity
+import android.content.Intent
+import android.os.Bundle
+import com.daiz.daiz_launcher.apps.AppLibraryManager
+import com.daiz.daiz_launcher.filament.Car3dRenderer
+import com.daiz.daiz_launcher.media.CarMediaNotificationService
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
+import io.flutter.plugin.common.MethodChannel
+import java.util.concurrent.Executors
+
+class MainActivity : FlutterActivity() {
+
+    companion object {
+        private const val REQ_PICK_WALLPAPER = 4101
+        private const val REQ_PICK_GLB = 4102
+    }
+
+    private var car3dRenderer: Car3dRenderer? = null
+    private lateinit var appLibraryManager: AppLibraryManager
+    private val ioExecutor = Executors.newSingleThreadExecutor()
+
+    private var pendingWallpaperResult: MethodChannel.Result? = null
+    private var pendingWallpaperTargetKey: String = "home"
+    private var pendingGlbResult: MethodChannel.Result? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        appLibraryManager = AppLibraryManager(applicationContext)
+    }
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        if (!::appLibraryManager.isInitialized) {
+            appLibraryManager = AppLibraryManager(applicationContext)
+        }
+
+        val messenger = flutterEngine.dartExecutor.binaryMessenger
+        val textures = flutterEngine.renderer
+
+        // 1. 3D 渲染通道 (Filament -> Flutter Texture)
+        MethodChannel(messenger, "daiz_launcher/car3d").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "init" -> {
+                    val width = call.argument<Int>("width") ?: 800
+                    val height = call.argument<Int>("height") ?: 480
+                    val dpr = (call.argument<Double>("dpr") ?: 1.0).toFloat()
+                    val tier = call.argument<String>("tier") ?: "medium"
+                    val autoRotate = call.argument<Boolean>("autoRotate") ?: false
+                    val customPath = call.argument<String>("customModelPath")
+
+                    if (car3dRenderer == null) {
+                        val entry = textures.createSurfaceTexture()
+                        car3dRenderer = Car3dRenderer(applicationContext, entry)
+                    }
+                    val info = car3dRenderer!!.initialize(width, height, dpr, tier, autoRotate, customPath)
+                    result.success(info)
+                }
+                "resize" -> {
+                    val width = call.argument<Int>("width") ?: 800
+                    val height = call.argument<Int>("height") ?: 480
+                    val dpr = (call.argument<Double>("dpr") ?: 1.0).toFloat()
+                    car3dRenderer?.resize(width, height, dpr)
+                    result.success(null)
+                }
+                "updateSettings" -> {
+                    val tier = call.argument<String>("tier")
+                    val autoRotate = call.argument<Boolean>("autoRotate") ?: false
+                    car3dRenderer?.updateSettings(tier, autoRotate)
+                    result.success(null)
+                }
+                "loadModel" -> {
+                    val customPath = call.argument<String>("customModelPath")
+                    val info = car3dRenderer?.loadModel(customPath) ?: mapOf("loadedSource" to "none")
+                    result.success(info)
+                }
+                "orbitStart" -> {
+                    val x = (call.argument<Double>("x") ?: 0.5).toFloat()
+                    val y = (call.argument<Double>("y") ?: 0.5).toFloat()
+                    car3dRenderer?.onOrbitStart(x, y)
+                    result.success(null)
+                }
+                "orbitUpdate" -> {
+                    val x = (call.argument<Double>("x") ?: 0.5).toFloat()
+                    val y = (call.argument<Double>("y") ?: 0.5).toFloat()
+                    car3dRenderer?.onOrbitUpdate(x, y)
+                    result.success(null)
+                }
+                "orbitEnd" -> {
+                    car3dRenderer?.onOrbitEnd()
+                    result.success(null)
+                }
+                "zoom" -> {
+                    val delta = (call.argument<Double>("delta") ?: 0.0).toFloat()
+                    car3dRenderer?.onZoom(delta)
+                    result.success(null)
+                }
+                "resetCamera" -> {
+                    car3dRenderer?.resetCamera()
+                    result.success(null)
+                }
+                "setVisibility" -> {
+                    val visible = call.argument<Boolean>("visible") ?: true
+                    car3dRenderer?.onPageVisibilityChanged(visible)
+                    result.success(null)
+                }
+                "onBackgrounded" -> {
+                    car3dRenderer?.onAppBackgrounded()
+                    result.success(null)
+                }
+                "dispose" -> {
+                    car3dRenderer?.dispose()
+                    car3dRenderer = null
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        // 2. MediaSession / 酷我音乐通道
+        MethodChannel(messenger, "daiz_launcher/media").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "getMediaState" -> {
+                    result.success(CarMediaNotificationService.currentSnapshot(applicationContext))
+                }
+                "hasNotificationPermission" -> {
+                    result.success(CarMediaNotificationService.hasNotificationPermission(applicationContext))
+                }
+                "openNotificationPermission" -> {
+                    CarMediaNotificationService.openNotificationPermissionSettings(applicationContext)
+                    result.success(true)
+                }
+                "playPause" -> {
+                    result.success(CarMediaNotificationService.sendCommand(applicationContext, "playPause"))
+                }
+                "next" -> {
+                    result.success(CarMediaNotificationService.sendCommand(applicationContext, "next"))
+                }
+                "previous" -> {
+                    result.success(CarMediaNotificationService.sendCommand(applicationContext, "previous"))
+                }
+                "seekTo" -> {
+                    val pos = call.argument<Number>("positionMs")?.toLong() ?: 0L
+                    result.success(CarMediaNotificationService.sendCommand(applicationContext, "seekTo", pos))
+                }
+                "openPlayer" -> {
+                    result.success(CarMediaNotificationService.openKuwoOrActivePlayer(applicationContext))
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        EventChannel(messenger, "daiz_launcher/media_events").setStreamHandler(
+            object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    CarMediaNotificationService.setStateListener { snapshot ->
+                        events?.success(snapshot)
+                    }
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    CarMediaNotificationService.setStateListener(null)
+                }
+            }
+        )
+
+        // 3. 应用库 / 系统设置 / 本地壁纸 / 内存通道
+        MethodChannel(messenger, "daiz_launcher/system").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "getInstalledApps" -> {
+                    ioExecutor.execute {
+                        val apps = appLibraryManager.getInstalledApps()
+                        runOnUiThread { result.success(apps) }
+                    }
+                }
+                "launchApp" -> {
+                    val pkg = call.argument<String>("packageName") ?: ""
+                    result.success(appLibraryManager.launchApp(pkg))
+                }
+                "openSystemSettings" -> {
+                    result.success(appLibraryManager.openSystemSettings())
+                }
+                "openHomeSettings" -> {
+                    result.success(appLibraryManager.openHomeDefaultSettings())
+                }
+                "pickWallpaper" -> {
+                    val targetKey = call.argument<String>("targetKey") ?: "home"
+                    if (pendingWallpaperResult != null) {
+                        result.error("BUSY", "Wallpaper picker already active", null)
+                        return@setMethodCallHandler
+                    }
+                    pendingWallpaperResult = result
+                    pendingWallpaperTargetKey = targetKey
+                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "image/*"
+                    }
+                    startActivityForResult(intent, REQ_PICK_WALLPAPER)
+                }
+                "pickGlbModel" -> {
+                    if (pendingGlbResult != null) {
+                        result.error("BUSY", "Model picker already active", null)
+                        return@setMethodCallHandler
+                    }
+                    pendingGlbResult = result
+                    val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "*/*"
+                    }
+                    startActivityForResult(intent, REQ_PICK_GLB)
+                }
+                "getMemoryInfo" -> {
+                    result.success(appLibraryManager.getMemoryInfo())
+                }
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_PICK_WALLPAPER) {
+            val res = pendingWallpaperResult
+            val targetKey = pendingWallpaperTargetKey
+            pendingWallpaperResult = null
+            if (res != null) {
+                val uri = if (resultCode == Activity.RESULT_OK) data?.data else null
+                if (uri == null) {
+                    res.success(null)
+                } else {
+                    ioExecutor.execute {
+                        val path = appLibraryManager.saveDownsampledWallpaper(uri, targetKey)
+                        runOnUiThread { res.success(path) }
+                    }
+                }
+            }
+        } else if (requestCode == REQ_PICK_GLB) {
+            val res = pendingGlbResult
+            pendingGlbResult = null
+            if (res != null) {
+                val uri = if (resultCode == Activity.RESULT_OK) data?.data else null
+                if (uri == null) {
+                    res.success(null)
+                } else {
+                    ioExecutor.execute {
+                        val path = appLibraryManager.saveCustomGlbFromUri(uri)
+                        runOnUiThread { res.success(path) }
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        car3dRenderer?.onAppBackgrounded()
+    }
+
+    override fun onDestroy() {
+        car3dRenderer?.dispose()
+        car3dRenderer = null
+        ioExecutor.shutdownNow()
+        super.onDestroy()
+    }
+}

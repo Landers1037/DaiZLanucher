@@ -1,0 +1,638 @@
+import 'dart:async';
+import 'package:flutter/material.dart';
+import 'package:daiz_launcher/services/native_bridge.dart';
+import 'package:daiz_launcher/services/weather_service.dart';
+import 'package:daiz_launcher/state/launcher_settings.dart';
+import 'package:daiz_launcher/ui/widgets/car_surface_card.dart';
+
+class DashboardPage extends StatefulWidget {
+  const DashboardPage({
+    super.key,
+    required this.settings,
+    required this.weather,
+    required this.weatherLoading,
+    required this.onRefreshWeather,
+    required this.onOpenWeatherSettings,
+  });
+
+  final LauncherSettingsController settings;
+  final WeatherSnapshot? weather;
+  final bool weatherLoading;
+  final VoidCallback onRefreshWeather;
+  final VoidCallback onOpenWeatherSettings;
+
+  @override
+  State<DashboardPage> createState() => _DashboardPageState();
+}
+
+class _DashboardPageState extends State<DashboardPage> {
+  final MediaBridge _mediaBridge = MediaBridge();
+  StreamSubscription<MediaPlaybackState>? _mediaSub;
+  MediaPlaybackState _media = MediaPlaybackState.empty();
+
+  late Timer _clockTimer;
+  DateTime _now = DateTime.now();
+  int _displayPositionMs = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _initMedia();
+    _clockTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      setState(() {
+        _now = DateTime.now();
+        if (_media.isPlaying && _media.durationMs > 0) {
+          _displayPositionMs = (_displayPositionMs + 1000).clamp(0, _media.durationMs);
+        }
+      });
+    });
+  }
+
+  Future<void> _initMedia() async {
+    final initial = await _mediaBridge.getMediaState();
+    if (mounted) {
+      setState(() {
+        _media = initial;
+        _displayPositionMs = initial.positionMs;
+      });
+    }
+    _mediaSub = _mediaBridge.stream.listen((state) {
+      if (!mounted) return;
+      setState(() {
+        _media = state;
+        _displayPositionMs = state.positionMs;
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _clockTimer.cancel();
+    _mediaSub?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final preset = widget.settings.themePreset;
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(widget.settings.cornerRadius),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            preset.surfaceBase,
+            preset.surfaceBase.withValues(alpha: 0.92),
+          ],
+        ),
+      ),
+      padding: const EdgeInsets.all(14),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final isNarrow = constraints.maxWidth < 620;
+          if (isNarrow) {
+            return Column(
+              children: [
+                Expanded(child: _buildLeftClockAndWeather()),
+                const SizedBox(height: 12),
+                Expanded(child: _buildRightMusicPlayer()),
+              ],
+            );
+          }
+          return Row(
+            children: [
+              Expanded(flex: 5, child: _buildLeftClockAndWeather()),
+              const SizedBox(width: 14),
+              Expanded(flex: 6, child: _buildRightMusicPlayer()),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildLeftClockAndWeather() {
+    final settings = widget.settings;
+    final accent = settings.themePreset.accent;
+    final hour = settings.use24Hour
+        ? _now.hour
+        : (_now.hour % 12 == 0 ? 12 : _now.hour % 12);
+    final amPm = settings.use24Hour ? '' : (_now.hour >= 12 ? ' PM' : ' AM');
+    const weekdays = ['星期一', '星期二', '星期三', '星期四', '星期五', '星期六', '星期日'];
+
+    return CarSurfaceCard(
+      settings: settings,
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // 顶部日期和制式标识
+          Row(
+            children: [
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: accent.withValues(alpha: 0.18),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Text(
+                      '${_now.year}/${_now.month.toString().padLeft(2, '0')}/${_now.day.toString().padLeft(2, '0')} · ${weekdays[_now.weekday - 1]}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: accent,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                settings.use24Hour ? '24H' : '12H',
+                style: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.45),
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+
+          // 大号时钟
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
+              children: [
+                Text(
+                  '${hour.toString().padLeft(2, '0')}:${_now.minute.toString().padLeft(2, '0')}',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 64,
+                    fontWeight: FontWeight.w300,
+                    letterSpacing: 2,
+                    height: 1.0,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  _now.second.toString().padLeft(2, '0') + amPm,
+                  style: TextStyle(
+                    color: accent.withValues(alpha: 0.9),
+                    fontSize: 22,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 14),
+          Divider(color: Colors.white.withValues(alpha: 0.1), height: 1),
+          const SizedBox(height: 14),
+
+          // 天气卡片区域
+          Expanded(
+            child: settings.showWeather
+                ? _buildWeatherSection(settings, accent)
+                : _buildWeatherHiddenHint(accent),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildWeatherHiddenHint(Color accent) {
+    return Center(
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(Icons.cloud_off_rounded, color: Colors.white.withValues(alpha: 0.4), size: 22),
+          const SizedBox(width: 10),
+          Text(
+            '天气显示已关闭',
+            style: TextStyle(color: Colors.white.withValues(alpha: 0.6), fontSize: 14),
+          ),
+          const SizedBox(width: 10),
+          TextButton(
+            onPressed: widget.onOpenWeatherSettings,
+            child: Text('去开启', style: TextStyle(color: accent)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildWeatherSection(LauncherSettingsController settings, Color accent) {
+    final w = widget.weather;
+    final unit = settings.useFahrenheit ? '°F' : '°C';
+
+    if (w == null) {
+      return Row(
+        children: [
+          Icon(Icons.cloud_sync_rounded, color: accent, size: 32),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              widget.weatherLoading
+                  ? '正在获取 ${settings.weatherCity} 实时天气...'
+                  : '${settings.weatherCity} 暂无天气缓存，点击右侧刷新',
+              style: TextStyle(color: Colors.white.withValues(alpha: 0.78), fontSize: 14),
+            ),
+          ),
+          IconButton(
+            onPressed: widget.onRefreshWeather,
+            icon: const Icon(Icons.refresh_rounded, color: Colors.white),
+          ),
+        ],
+      );
+    }
+
+    final temp = w.displayTemp(settings.useFahrenheit).round();
+    final apparent = w.displayApparentTemp(settings.useFahrenheit).round();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Row(
+          children: [
+            Icon(w.conditionIcon, color: accent, size: 38),
+            const SizedBox(width: 12),
+            Text(
+              '$temp$unit',
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 38,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    w.conditionText,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 17,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  if (settings.weatherFormat != WeatherDisplayFormat.compact)
+                    Text(
+                      '${w.cityName}${w.isCached ? " (缓存)" : ""}',
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.65),
+                        fontSize: 13,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            IconButton(
+              tooltip: '刷新天气',
+              onPressed: widget.weatherLoading ? null : widget.onRefreshWeather,
+              icon: widget.weatherLoading
+                  ? SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: accent),
+                    )
+                  : Icon(Icons.refresh_rounded, color: Colors.white.withValues(alpha: 0.78)),
+            ),
+          ],
+        ),
+        if (settings.weatherFormat == WeatherDisplayFormat.detailed) ...[
+          const SizedBox(height: 14),
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            children: [
+              _WeatherMetaChip(icon: Icons.thermostat_rounded, label: '体感 $apparent$unit'),
+              _WeatherMetaChip(icon: Icons.water_drop_outlined, label: '湿度 ${w.humidityPercent}%'),
+              _WeatherMetaChip(
+                icon: Icons.air_rounded,
+                label: '风速 ${w.windSpeedKmh.toStringAsFixed(0)} km/h',
+              ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildRightMusicPlayer() {
+    final settings = widget.settings;
+    final accent = settings.themePreset.accent;
+    final radius = (settings.cornerRadius - 4).clamp(6.0, 24.0);
+
+    final progress = _media.durationMs > 0
+        ? (_displayPositionMs / _media.durationMs).clamp(0.0, 1.0)
+        : 0.0;
+
+    return CarSurfaceCard(
+      settings: settings,
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // 顶部播放器来源栏
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  color: (_media.isKuwo ? accent : Colors.white).withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.graphic_eq_rounded,
+                      size: 16,
+                      color: _media.isKuwo ? accent : Colors.white70,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      _media.hasActiveMedia
+                          ? (_media.isKuwo ? '酷我音乐' : _media.appName)
+                          : '酷我音乐 · 待机',
+                      style: TextStyle(
+                        color: _media.isKuwo ? accent : Colors.white,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Spacer(),
+              TextButton.icon(
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                ),
+                onPressed: () => _mediaBridge.openPlayer(),
+                icon: Icon(Icons.open_in_new_rounded, size: 16, color: accent),
+                label: Text('打开酷我', style: TextStyle(color: accent, fontSize: 13)),
+              ),
+            ],
+          ),
+
+          if (!_media.hasPermission) ...[
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+              decoration: BoxDecoration(
+                color: Colors.amber.withValues(alpha: 0.16),
+                borderRadius: BorderRadius.circular(radius),
+                border: Border.all(color: Colors.amber.withValues(alpha: 0.45)),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.notifications_active_outlined, color: Colors.amber, size: 18),
+                  const SizedBox(width: 8),
+                  const Expanded(
+                    child: Text(
+                      '需开启“通知使用权”以读取酷我音乐实时曲目',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: Colors.white, fontSize: 12),
+                    ),
+                  ),
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    ),
+                    onPressed: () async {
+                      await _mediaBridge.openNotificationPermission();
+                    },
+                    child: const Text('去授权', style: TextStyle(color: Colors.amber, fontSize: 12.5)),
+                  ),
+                ],
+              ),
+            ),
+          ],
+
+          // 封面 + 曲目信息
+          Expanded(
+            child: Center(
+              child: Row(
+                children: [
+                  Container(
+                    width: _media.hasPermission ? 92 : 76,
+                    height: _media.hasPermission ? 92 : 76,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(radius),
+                      border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: _media.artworkBytes != null
+                        ? Image.memory(
+                            _media.artworkBytes!,
+                            fit: BoxFit.cover,
+                            gaplessPlayback: true,
+                          )
+                        : Icon(
+                            Icons.album_rounded,
+                            size: _media.hasPermission ? 46 : 38,
+                            color: accent.withValues(alpha: 0.75),
+                          ),
+                  ),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          _media.title.isNotEmpty ? _media.title : '等待酷我音乐播放',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 20,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          _media.artist.isNotEmpty
+                              ? (_media.album.isNotEmpty
+                                  ? '${_media.artist} · ${_media.album}'
+                                  : _media.artist)
+                              : '启动酷我音乐播放后将自动同步歌名与封面',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.7),
+                            fontSize: 13.5,
+                          ),
+                        ),
+                        if (_media.lyricHint.isNotEmpty) ...[
+                          const SizedBox(height: 6),
+                          Text(
+                            _media.lyricHint,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: accent.withValues(alpha: 0.92),
+                              fontSize: 12.5,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+          // 进度条与时间
+          LinearProgressIndicator(
+            value: progress,
+            minHeight: 4,
+            borderRadius: BorderRadius.circular(4),
+            backgroundColor: Colors.white.withValues(alpha: 0.12),
+            valueColor: AlwaysStoppedAnimation<Color>(accent),
+          ),
+          const SizedBox(height: 5),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                _formatDuration(_displayPositionMs),
+                style: TextStyle(color: Colors.white.withValues(alpha: 0.55), fontSize: 12),
+              ),
+              Text(
+                _formatDuration(_media.durationMs),
+                style: TextStyle(color: Colors.white.withValues(alpha: 0.55), fontSize: 12),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+
+          // 底部控制按钮
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [
+              _MediaControlButton(
+                icon: Icons.skip_previous_rounded,
+                size: 32,
+                radius: radius,
+                onTap: () => _mediaBridge.previous(),
+              ),
+              Material(
+                color: accent,
+                borderRadius: BorderRadius.circular(radius + 6),
+                child: InkWell(
+                  onTap: () => _mediaBridge.playPause(),
+                  borderRadius: BorderRadius.circular(radius + 6),
+                  child: SizedBox(
+                    width: 64,
+                    height: 48,
+                    child: Icon(
+                      _media.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                      size: 34,
+                      color: Colors.black87,
+                    ),
+                  ),
+                ),
+              ),
+              _MediaControlButton(
+                icon: Icons.skip_next_rounded,
+                size: 32,
+                radius: radius,
+                onTap: () => _mediaBridge.next(),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _formatDuration(int ms) {
+    if (ms <= 0) return '00:00';
+    final totalSec = ms ~/ 1000;
+    final m = totalSec ~/ 60;
+    final s = totalSec % 60;
+    return '${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
+  }
+}
+
+class _WeatherMetaChip extends StatelessWidget {
+  const _WeatherMetaChip({required this.icon, required this.label});
+
+  final IconData icon;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 15, color: Colors.white70),
+          const SizedBox(width: 5),
+          Text(
+            label,
+            style: TextStyle(color: Colors.white.withValues(alpha: 0.85), fontSize: 12.5),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MediaControlButton extends StatelessWidget {
+  const _MediaControlButton({
+    required this.icon,
+    required this.size,
+    required this.radius,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final double size;
+  final double radius;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.white.withValues(alpha: 0.09),
+      borderRadius: BorderRadius.circular(radius),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(radius),
+        child: SizedBox(
+          width: 60,
+          height: 50,
+          child: Icon(icon, size: size, color: Colors.white),
+        ),
+      ),
+    );
+  }
+}

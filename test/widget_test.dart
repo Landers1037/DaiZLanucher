@@ -1,0 +1,143 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:daiz_launcher/main.dart';
+import 'package:daiz_launcher/services/weather_service.dart';
+import 'package:daiz_launcher/state/launcher_settings.dart';
+
+void main() {
+  group('LauncherSettingsController tests', () {
+    test('loads defaults and persists settings changes', () async {
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+
+      expect(controller.themePreset, LauncherThemePreset.hyperBlue);
+      expect(controller.cornerRadius, 18.0);
+      expect(controller.showWeather, isTrue);
+      expect(controller.performanceTier, PerformanceTier.medium);
+
+      await controller.setThemePreset(LauncherThemePreset.amberGold);
+      await controller.setCornerRadius(24.0);
+      await controller.setShowWeather(false);
+      await controller.setWeatherFormat(WeatherDisplayFormat.detailed);
+      await controller.setWeatherCity('成都', 30.5728, 104.0668);
+      await controller.setPerformanceTier(PerformanceTier.low);
+      await controller.setHomeBackground(BackgroundPreset.deepNight);
+      await controller.setAppsBackground(BackgroundPreset.emeraldForest);
+
+      final reloaded = LauncherSettingsController();
+      await reloaded.load();
+      expect(reloaded.themePreset, LauncherThemePreset.amberGold);
+      expect(reloaded.cornerRadius, 24.0);
+      expect(reloaded.showWeather, isFalse);
+      expect(reloaded.weatherFormat, WeatherDisplayFormat.detailed);
+      expect(reloaded.weatherCity, '成都');
+      expect(reloaded.performanceTier, PerformanceTier.low);
+      expect(reloaded.enableBlurEffects, isFalse);
+      expect(reloaded.homeBgPreset, BackgroundPreset.deepNight);
+      expect(reloaded.appsBgPreset, BackgroundPreset.emeraldForest);
+    });
+
+    test('autoRotate3d is only active on high tier', () async {
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+
+      await controller.setAutoRotate3d(true);
+      expect(controller.autoRotate3d, isFalse);
+
+      await controller.setPerformanceTier(PerformanceTier.high);
+      await controller.setAutoRotate3d(true);
+      expect(controller.autoRotate3d, isTrue);
+      expect(controller.enableBlurEffects, isTrue);
+
+      await controller.setPerformanceTier(PerformanceTier.medium);
+      expect(controller.autoRotate3d, isFalse);
+    });
+  });
+
+  group('WeatherService tests', () {
+    test('filters built-in Chinese cities and converts Fahrenheit', () {
+      final results = WeatherService.filterLocalCities('杭州');
+      expect(results.length, 1);
+      expect(results.first.name, '杭州');
+
+      final snap = WeatherSnapshot(
+        cityName: '杭州',
+        temperatureC: 20.0,
+        apparentTempC: 19.0,
+        humidityPercent: 55,
+        windSpeedKmh: 10.0,
+        weatherCode: 0,
+        updatedAt: DateTime(2026, 12, 22, 12, 0),
+      );
+      expect(snap.conditionText, '晴');
+      expect(snap.displayTemp(false), 20.0);
+      expect(snap.displayTemp(true), 68.0);
+    });
+  });
+
+  group('DaiZLauncherApp UI tests', () {
+    testWidgets('renders left dock with 5 fixed buttons and switches tabs', (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('主页'), findsOneWidget);
+      expect(find.text('桌面'), findsOneWidget);
+      expect(find.text('设置'), findsOneWidget);
+      expect(find.text('系统'), findsOneWidget);
+      expect(find.text('应用库'), findsOneWidget);
+
+      // 切换到分屏桌面
+      await tester.tap(find.text('桌面'));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('酷我音乐 · 待机'), findsOneWidget);
+
+      // 关闭天气显示后验证桌面提示
+      await controller.setShowWeather(false);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('天气显示已关闭'), findsOneWidget);
+
+      // 切换到桌面设置
+      await tester.tap(find.text('设置'));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('桌面设置'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('性能设置（2GB 车机优化）'),
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('性能设置（2GB 车机优化）'), findsOneWidget);
+    });
+
+    testWidgets('dashboard renders cleanly on compact 800x400 car screen without overflow',
+        (tester) async {
+      tester.view.physicalSize = const Size(800, 400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await tester.tap(find.text('桌面'));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('酷我音乐 · 待机'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  });
+}
