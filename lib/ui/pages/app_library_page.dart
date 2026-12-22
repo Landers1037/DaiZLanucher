@@ -20,10 +20,12 @@ class AppLibraryPage extends StatefulWidget {
 class _AppLibraryPageState extends State<AppLibraryPage> {
   final SystemBridge _systemBridge = SystemBridge();
   final TextEditingController _searchController = TextEditingController();
+  final PageController _pageController = PageController();
 
   List<InstalledAppItem> _allApps = const [];
   String _query = '';
   bool _loading = true;
+  int _currentPage = 0;
 
   @override
   void initState() {
@@ -34,7 +36,15 @@ class _AppLibraryPageState extends State<AppLibraryPage> {
   @override
   void dispose() {
     _searchController.dispose();
+    _pageController.dispose();
     super.dispose();
+  }
+
+  void _resetPage() {
+    _currentPage = 0;
+    if (_pageController.hasClients) {
+      _pageController.jumpToPage(0);
+    }
   }
 
   Future<void> _loadApps() async {
@@ -44,7 +54,20 @@ class _AppLibraryPageState extends State<AppLibraryPage> {
     setState(() {
       _allApps = apps;
       _loading = false;
+      _resetPage();
     });
+  }
+
+  void _goToPage(int page, int pageCount) {
+    final target = page.clamp(0, pageCount - 1);
+    setState(() => _currentPage = target);
+    if (_pageController.hasClients) {
+      _pageController.animateToPage(
+        target,
+        duration: const Duration(milliseconds: 240),
+        curve: Curves.easeOutCubic,
+      );
+    }
   }
 
   Future<void> _openApp(InstalledAppItem item) async {
@@ -105,24 +128,30 @@ class _AppLibraryPageState extends State<AppLibraryPage> {
                             hintText: '搜索应用名称...',
                             hintStyle: TextStyle(color: Colors.white.withValues(alpha: 0.48)),
                             prefixIcon: const Icon(Icons.search_rounded, size: 18, color: Colors.white70),
-                            suffixIcon: _query.isNotEmpty
-                                ? IconButton(
-                                    icon: const Icon(Icons.clear_rounded, size: 18, color: Colors.white70),
-                                    onPressed: () {
-                                      _searchController.clear();
-                                      setState(() => _query = '');
-                                    },
-                                  )
-                                : null,
-                            filled: true,
-                            fillColor: Colors.white.withValues(alpha: 0.08),
-                            contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular((s.cornerRadius - 4).clamp(6.0, 24.0)),
-                              borderSide: BorderSide.none,
-                            ),
-                          ),
-                          onChanged: (v) => setState(() => _query = v),
+                                suffixIcon: _query.isNotEmpty
+                                    ? IconButton(
+                                        icon: const Icon(Icons.clear_rounded, size: 18, color: Colors.white70),
+                                        onPressed: () {
+                                          _searchController.clear();
+                                          setState(() {
+                                            _query = '';
+                                            _resetPage();
+                                          });
+                                        },
+                                      )
+                                    : null,
+                                filled: true,
+                                fillColor: Colors.white.withValues(alpha: 0.08),
+                                contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular((s.cornerRadius - 4).clamp(6.0, 24.0)),
+                                  borderSide: BorderSide.none,
+                                ),
+                              ),
+                              onChanged: (v) => setState(() {
+                                _query = v;
+                                _resetPage();
+                              }),
                         ),
                       ),
                     ),
@@ -149,22 +178,149 @@ class _AppLibraryPageState extends State<AppLibraryPage> {
                         : LayoutBuilder(
                             builder: (context, constraints) {
                               final cols = (constraints.maxWidth / 128).floor().clamp(3, 7);
-                              return GridView.builder(
-                                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                                  crossAxisCount: cols,
-                                  mainAxisSpacing: 12,
-                                  crossAxisSpacing: 12,
-                                  childAspectRatio: 0.94,
-                                ),
-                                itemCount: filtered.length,
-                                itemBuilder: (context, index) {
-                                  final app = filtered[index];
-                                  return _AppTile(
-                                    app: app,
-                                    settings: s,
-                                    onTap: () => _openApp(app),
-                                  );
-                                },
+                              if (s.appLibraryLayout == AppLibraryLayoutMode.verticalScroll) {
+                                return GridView.builder(
+                                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                                    crossAxisCount: cols,
+                                    mainAxisSpacing: 12,
+                                    crossAxisSpacing: 12,
+                                    childAspectRatio: 0.94,
+                                  ),
+                                  itemCount: filtered.length,
+                                  itemBuilder: (context, index) {
+                                    final app = filtered[index];
+                                    return _AppTile(
+                                      app: app,
+                                      settings: s,
+                                      onTap: () => _openApp(app),
+                                    );
+                                  },
+                                );
+                              }
+
+                              const indicatorBarHeight = 34.0;
+                              final gridHeight =
+                                  (constraints.maxHeight - indicatorBarHeight - 8).clamp(88.0, double.infinity);
+                              final rows = ((gridHeight + 10) / 96).floor().clamp(1, 4);
+                              final pageSize = cols * rows;
+                              final pageCount = (filtered.length / pageSize).ceil().clamp(1, 999);
+                              final safePage = _currentPage.clamp(0, pageCount - 1);
+
+                              final pageInnerWidth = (constraints.maxWidth - 12).clamp(120.0, double.infinity);
+                              final tileWidth = (pageInnerWidth - (cols - 1) * 12) / cols;
+                              final tileHeight = (gridHeight - (rows - 1) * 12) / rows;
+                              final aspect = (tileWidth / tileHeight).clamp(0.85, 2.2);
+
+                              return Column(
+                                children: [
+                                  Expanded(
+                                    child: PageView.builder(
+                                      controller: _pageController,
+                                      itemCount: pageCount,
+                                      onPageChanged: (p) => setState(() => _currentPage = p),
+                                      itemBuilder: (context, pageIndex) {
+                                        final start = pageIndex * pageSize;
+                                        final end = (start + pageSize).clamp(0, filtered.length);
+                                        final pageApps = filtered.sublist(start, end);
+                                        return Padding(
+                                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                                          child: GridView.builder(
+                                            physics: const NeverScrollableScrollPhysics(),
+                                            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                                              crossAxisCount: cols,
+                                              mainAxisSpacing: 12,
+                                              crossAxisSpacing: 12,
+                                              childAspectRatio: aspect,
+                                            ),
+                                            itemCount: pageApps.length,
+                                            itemBuilder: (context, index) {
+                                              final app = pageApps[index];
+                                              return _AppTile(
+                                                app: app,
+                                                settings: s,
+                                                onTap: () => _openApp(app),
+                                              );
+                                            },
+                                          ),
+                                        );
+                                      },
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  SizedBox(
+                                    height: indicatorBarHeight,
+                                    child: Row(
+                                      mainAxisAlignment: MainAxisAlignment.center,
+                                      children: [
+                                        IconButton(
+                                          padding: EdgeInsets.zero,
+                                          visualDensity: VisualDensity.compact,
+                                          tooltip: '上一页',
+                                          onPressed: safePage > 0
+                                              ? () => _goToPage(safePage - 1, pageCount)
+                                              : null,
+                                          icon: Icon(
+                                            Icons.chevron_left_rounded,
+                                            color: safePage > 0
+                                                ? Colors.white
+                                                : Colors.white.withValues(alpha: 0.25),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Flexible(
+                                          child: SingleChildScrollView(
+                                            scrollDirection: Axis.horizontal,
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: List.generate(pageCount, (i) {
+                                                final active = i == safePage;
+                                                return GestureDetector(
+                                                  onTap: () => _goToPage(i, pageCount),
+                                                  child: AnimatedContainer(
+                                                    duration: const Duration(milliseconds: 180),
+                                                    margin: const EdgeInsets.symmetric(horizontal: 4),
+                                                    width: active ? 22 : 8,
+                                                    height: 8,
+                                                    decoration: BoxDecoration(
+                                                      color: active
+                                                          ? accent
+                                                          : Colors.white.withValues(alpha: 0.28),
+                                                      borderRadius: BorderRadius.circular(99),
+                                                    ),
+                                                  ),
+                                                );
+                                              }),
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 10),
+                                        Text(
+                                          '${safePage + 1} / $pageCount',
+                                          style: TextStyle(
+                                            color: Colors.white.withValues(alpha: 0.72),
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 6),
+                                        IconButton(
+                                          padding: EdgeInsets.zero,
+                                          visualDensity: VisualDensity.compact,
+                                          tooltip: '下一页',
+                                          onPressed: safePage < pageCount - 1
+                                              ? () => _goToPage(safePage + 1, pageCount)
+                                              : null,
+                                          icon: Icon(
+                                            Icons.chevron_right_rounded,
+                                            color: safePage < pageCount - 1
+                                                ? Colors.white
+                                                : Colors.white.withValues(alpha: 0.25),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
                               );
                             },
                           ),
@@ -199,46 +355,52 @@ class _AppTile extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         borderRadius: radius,
-        child: Container(
-          padding: const EdgeInsets.all(10),
-          decoration: BoxDecoration(
-            borderRadius: radius,
-            border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
-          ),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular((settings.cornerRadius - 4).clamp(6.0, 22.0)),
-                child: hasIconFile
-                    ? Image.file(
-                        File(app.iconPath),
-                        width: 52,
-                        height: 52,
-                        cacheWidth: 96,
-                        cacheHeight: 96,
-                        fit: BoxFit.cover,
-                      )
-                    : Icon(
-                        Icons.android_rounded,
-                        size: 48,
-                        color: settings.themePreset.accent,
-                      ),
+        child: LayoutBuilder(
+          builder: (context, box) {
+            final compact = box.maxHeight < 96;
+            final iconSize = compact ? 36.0 : 52.0;
+            return Container(
+              padding: EdgeInsets.all(compact ? 6 : 10),
+              decoration: BoxDecoration(
+                borderRadius: radius,
+                border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
               ),
-              const SizedBox(height: 8),
-              Text(
-                app.label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w500,
-                ),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular((settings.cornerRadius - 4).clamp(6.0, 22.0)),
+                    child: hasIconFile
+                        ? Image.file(
+                            File(app.iconPath),
+                            width: iconSize,
+                            height: iconSize,
+                            cacheWidth: 96,
+                            cacheHeight: 96,
+                            fit: BoxFit.cover,
+                          )
+                        : Icon(
+                            Icons.android_rounded,
+                            size: compact ? 34 : 48,
+                            color: settings.themePreset.accent,
+                          ),
+                  ),
+                  SizedBox(height: compact ? 4 : 8),
+                  Text(
+                    app.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: compact ? 12 : 13,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ],
               ),
-            ],
-          ),
+            );
+          },
         ),
       ),
     );

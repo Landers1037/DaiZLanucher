@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:daiz_launcher/main.dart';
@@ -16,6 +17,7 @@ void main() {
       expect(controller.cornerRadius, 18.0);
       expect(controller.showWeather, isTrue);
       expect(controller.performanceTier, PerformanceTier.medium);
+      expect(controller.appLibraryLayout, AppLibraryLayoutMode.verticalScroll);
 
       await controller.setThemePreset(LauncherThemePreset.amberGold);
       await controller.setCornerRadius(24.0);
@@ -25,6 +27,7 @@ void main() {
       await controller.setPerformanceTier(PerformanceTier.low);
       await controller.setHomeBackground(BackgroundPreset.deepNight);
       await controller.setAppsBackground(BackgroundPreset.emeraldForest);
+      await controller.setAppLibraryLayout(AppLibraryLayoutMode.horizontalPaged);
 
       final reloaded = LauncherSettingsController();
       await reloaded.load();
@@ -37,6 +40,7 @@ void main() {
       expect(reloaded.enableBlurEffects, isFalse);
       expect(reloaded.homeBgPreset, BackgroundPreset.deepNight);
       expect(reloaded.appsBgPreset, BackgroundPreset.emeraldForest);
+      expect(reloaded.appLibraryLayout, AppLibraryLayoutMode.horizontalPaged);
     });
 
     test('autoRotate3d is only active on high tier', () async {
@@ -137,6 +141,71 @@ void main() {
       await tester.tap(find.text('桌面'));
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.text('酷我音乐 · 待机'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('settings toggles app library between vertical and horizontal paged modes',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      const channel = MethodChannel('daiz_launcher/system');
+      final mockApps = List.generate(
+        35,
+        (i) => <String, String>{
+          'packageName': 'com.example.app$i',
+          'label': '测试应用 ${i + 1}',
+          'iconPath': '',
+        },
+      );
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        (call) async {
+          if (call.method == 'getInstalledApps') return mockApps;
+          return null;
+        },
+      );
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null);
+      });
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // 默认上下垂直滚动，应用库无 PageView
+      await tester.tap(find.text('应用库'));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('全部应用 (35)'), findsOneWidget);
+      expect(find.byType(PageView), findsNothing);
+
+      // 到设置中切换为横向分页切换
+      await tester.tap(find.text('设置'));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.scrollUntilVisible(
+        find.text('横向分页切换'),
+        250,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.text('横向分页切换'));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.appLibraryLayout, AppLibraryLayoutMode.horizontalPaged);
+
+      // 返回应用库，验证分页模式和翻页
+      await tester.tap(find.text('应用库'));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byType(PageView), findsOneWidget);
+      expect(find.text('1 / 2'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('下一页'));
+      await tester.pumpAndSettle();
+      expect(find.text('2 / 2'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });

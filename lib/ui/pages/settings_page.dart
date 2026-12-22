@@ -362,7 +362,88 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
           const SizedBox(height: 14),
 
-          // 3. 性能设置（高中低三档）
+          // 3. 应用库滚动模式设置
+          CarSurfaceCard(
+            settings: s,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _SectionTitle(
+                  icon: Icons.view_carousel_outlined,
+                  title: '应用库切换方式',
+                  accent: accent,
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: AppLibraryLayoutMode.values.map((mode) {
+                    final selected = mode == s.appLibraryLayout;
+                    final isLast = mode == AppLibraryLayoutMode.values.last;
+                    return Expanded(
+                      child: Padding(
+                        padding: EdgeInsets.only(right: isLast ? 0 : 10),
+                        child: InkWell(
+                          onTap: () => s.setAppLibraryLayout(mode),
+                          borderRadius: BorderRadius.circular(s.cornerRadius),
+                          child: Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: selected
+                                  ? accent.withValues(alpha: 0.18)
+                                  : Colors.white.withValues(alpha: 0.05),
+                              borderRadius: BorderRadius.circular(s.cornerRadius),
+                              border: Border.all(
+                                color: selected ? accent : Colors.white.withValues(alpha: 0.12),
+                                width: selected ? 1.5 : 1,
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  mode == AppLibraryLayoutMode.verticalScroll
+                                      ? Icons.swap_vert_rounded
+                                      : Icons.view_carousel_rounded,
+                                  color: selected ? accent : Colors.white60,
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        mode.label,
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontWeight: FontWeight.w600,
+                                          fontSize: 14,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        mode.description,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: Colors.white.withValues(alpha: 0.65),
+                                          fontSize: 12,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+
+          // 4. 性能设置（高中低三档）
           CarSurfaceCard(
             settings: s,
             child: Column(

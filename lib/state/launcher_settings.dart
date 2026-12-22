@@ -105,6 +105,24 @@ enum WeatherDisplayFormat {
   }
 }
 
+enum AppLibraryLayoutMode {
+  verticalScroll('vertical_scroll', '上下垂直滚动', '单页纵向网格连续滑动浏览全部应用'),
+  horizontalPaged('horizontal_paged', '横向分页切换', '左右滑动翻页切换，底部带页码指示器');
+
+  const AppLibraryLayoutMode(this.key, this.label, this.description);
+
+  final String key;
+  final String label;
+  final String description;
+
+  static AppLibraryLayoutMode fromKey(String? key) {
+    return AppLibraryLayoutMode.values.firstWhere(
+      (e) => e.key == key,
+      orElse: () => AppLibraryLayoutMode.verticalScroll,
+    );
+  }
+}
+
 enum BackgroundPreset {
   skyHorizon('sky_horizon', '晴空海平线（图1风格）', [Color(0xFF0C5D99), Color(0xFF2187C6), Color(0xFF91CEEE)]),
   deepNight('deep_night', '深夜极光暗调', [Color(0xFF050A14), Color(0xFF0D1B2A), Color(0xFF1B263B)]),
@@ -144,6 +162,7 @@ class LauncherSettingsController extends ChangeNotifier {
   static const _kAppsBgImagePath = 'apps_bg_image_path';
   static const _kBgDimOpacity = 'bg_dim_opacity';
   static const _kCustomModelPath = 'custom_model_path';
+  static const _kAppLibraryLayout = 'app_library_layout';
 
   SharedPreferences? _prefs;
 
@@ -164,6 +183,7 @@ class LauncherSettingsController extends ChangeNotifier {
   String? _appsBgImagePath;
   double _bgDimOpacity = 0.25;
   String? _customModelPath;
+  AppLibraryLayoutMode _appLibraryLayout = AppLibraryLayoutMode.verticalScroll;
 
   LauncherThemePreset get themePreset => _themePreset;
   double get cornerRadius => _cornerRadius;
@@ -182,6 +202,7 @@ class LauncherSettingsController extends ChangeNotifier {
   String? get appsBgImagePath => _appsBgImagePath;
   double get bgDimOpacity => _bgDimOpacity;
   String? get customModelPath => _customModelPath;
+  AppLibraryLayoutMode get appLibraryLayout => _appLibraryLayout;
 
   bool get enableBlurEffects => _performanceTier == PerformanceTier.high;
 
@@ -205,6 +226,7 @@ class LauncherSettingsController extends ChangeNotifier {
     _appsBgImagePath = p.getString(_kAppsBgImagePath);
     _bgDimOpacity = (p.getDouble(_kBgDimOpacity) ?? 0.25).clamp(0.05, 0.75);
     _customModelPath = p.getString(_kCustomModelPath);
+    _appLibraryLayout = AppLibraryLayoutMode.fromKey(p.getString(_kAppLibraryLayout));
 
     _applyImageCachePolicy();
     notifyListeners();
@@ -321,6 +343,12 @@ class LauncherSettingsController extends ChangeNotifier {
     } else {
       await _prefs?.setString(_kCustomModelPath, path);
     }
+    notifyListeners();
+  }
+
+  Future<void> setAppLibraryLayout(AppLibraryLayoutMode mode) async {
+    _appLibraryLayout = mode;
+    await _prefs?.setString(_kAppLibraryLayout, mode.key);
     notifyListeners();
   }
 }
