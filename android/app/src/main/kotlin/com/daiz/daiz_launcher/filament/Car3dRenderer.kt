@@ -191,7 +191,7 @@ class Car3dRenderer(
         )
         indirectLight = IndirectLight.Builder()
             .irradiance(3, shBands)
-            .intensity(28_000f)
+            .intensity(42_000f)
             .build(eng)
         scene?.indirectLight = indirectLight
 
@@ -200,7 +200,7 @@ class Car3dRenderer(
         val sunColor = Colors.cct(6_200f, null)
         LightManager.Builder(LightManager.Type.SUN)
             .color(sunColor[0], sunColor[1], sunColor[2])
-            .intensity(95_000f)
+            .intensity(105_000f)
             .direction(0.42f, -0.78f, -0.45f)
             .castShadows(false)
             .build(eng, sunLightEntity)
@@ -210,7 +210,7 @@ class Car3dRenderer(
         rimLightEntity = EntityManager.get().create()
         LightManager.Builder(LightManager.Type.DIRECTIONAL)
             .color(0.75f, 0.88f, 1.0f)
-            .intensity(32_000f)
+            .intensity(48_000f)
             .direction(-0.65f, -0.25f, 0.72f)
             .castShadows(false)
             .build(eng, rimLightEntity)
