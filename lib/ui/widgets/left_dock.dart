@@ -93,12 +93,16 @@ class _LeftDockState extends State<LeftDock> {
                 ),
               ),
               const SizedBox(width: 4),
-              Text(
-                'CAR',
-                style: TextStyle(
-                  color: Colors.white.withValues(alpha: 0.65),
-                  fontSize: 10,
-                  fontWeight: FontWeight.w600,
+              Flexible(
+                child: Text(
+                  widget.settings.dockBadgeText,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.65),
+                    fontSize: 10,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
             ],

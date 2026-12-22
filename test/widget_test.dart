@@ -19,6 +19,7 @@ void main() {
       expect(controller.performanceTier, PerformanceTier.medium);
       expect(controller.appLibraryLayout, AppLibraryLayoutMode.verticalScroll);
       expect(controller.homeCarModel, HomeCarModel.tiguan2014);
+      expect(controller.dockBadgeText, 'CAR');
 
       await controller.setThemePreset(LauncherThemePreset.amberGold);
       await controller.setCornerRadius(24.0);
@@ -30,6 +31,7 @@ void main() {
       await controller.setAppsBackground(BackgroundPreset.emeraldForest);
       await controller.setAppLibraryLayout(AppLibraryLayoutMode.horizontalPaged);
       await controller.setHomeCarModel(HomeCarModel.porsche911Turbo2002);
+      await controller.setDockBadgeText('TIGUAN');
 
       final reloaded = LauncherSettingsController();
       await reloaded.load();
@@ -44,6 +46,7 @@ void main() {
       expect(reloaded.appsBgPreset, BackgroundPreset.emeraldForest);
       expect(reloaded.appLibraryLayout, AppLibraryLayoutMode.horizontalPaged);
       expect(reloaded.homeCarModel, HomeCarModel.porsche911Turbo2002);
+      expect(reloaded.dockBadgeText, 'TIGUAN');
     });
 
     test('autoRotate3d is only active on high tier', () async {
@@ -241,6 +244,51 @@ void main() {
       await tester.tap(find.text('2002 保时捷 911 Turbo (996)'));
       await tester.pump(const Duration(milliseconds: 100));
       expect(controller.homeCarModel, HomeCarModel.porsche911Turbo2002);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('settings customizes left dock badge text and updates LeftDock',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('CAR'), findsOneWidget);
+
+      await tester.tap(find.text('设置'));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.ensureVisible(find.text('自定义文本'));
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.tap(find.text('自定义文本'));
+      await tester.pump(const Duration(milliseconds: 200));
+
+      await tester.enterText(find.byType(TextField).last, 'TIGUAN');
+      await tester.tap(find.text('保存'));
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+
+      expect(controller.dockBadgeText, 'TIGUAN');
+      expect(find.text('TIGUAN'), findsWidgets);
+      expect(tester.takeException(), isNull);
+
+      // 再次打开弹窗并点击恢复默认，验证 Dialog 关闭动画期间无 controller 生命周期异常
+      await tester.tap(find.text('自定义文本'));
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      await tester.tap(find.text('恢复默认'));
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(controller.dockBadgeText, 'CAR');
       expect(tester.takeException(), isNull);
     });
   });

@@ -199,6 +199,7 @@ class LauncherSettingsController extends ChangeNotifier {
   static const _kCustomModelPath = 'custom_model_path';
   static const _kHomeCarModel = 'home_car_model';
   static const _kAppLibraryLayout = 'app_library_layout';
+  static const _kDockBadgeText = 'dock_badge_text';
 
   SharedPreferences? _prefs;
 
@@ -221,6 +222,7 @@ class LauncherSettingsController extends ChangeNotifier {
   String? _customModelPath;
   HomeCarModel _homeCarModel = HomeCarModel.tiguan2014;
   AppLibraryLayoutMode _appLibraryLayout = AppLibraryLayoutMode.verticalScroll;
+  String _dockBadgeText = 'CAR';
 
   LauncherThemePreset get themePreset => _themePreset;
   double get cornerRadius => _cornerRadius;
@@ -241,6 +243,7 @@ class LauncherSettingsController extends ChangeNotifier {
   String? get customModelPath => _customModelPath;
   HomeCarModel get homeCarModel => _homeCarModel;
   AppLibraryLayoutMode get appLibraryLayout => _appLibraryLayout;
+  String get dockBadgeText => _dockBadgeText;
 
   bool get enableBlurEffects => _performanceTier == PerformanceTier.high;
 
@@ -266,6 +269,8 @@ class LauncherSettingsController extends ChangeNotifier {
     _customModelPath = p.getString(_kCustomModelPath);
     _homeCarModel = HomeCarModel.fromKey(p.getString(_kHomeCarModel));
     _appLibraryLayout = AppLibraryLayoutMode.fromKey(p.getString(_kAppLibraryLayout));
+    final rawBadge = p.getString(_kDockBadgeText)?.trim();
+    _dockBadgeText = (rawBadge == null || rawBadge.isEmpty) ? 'CAR' : rawBadge;
 
     _applyImageCachePolicy();
     notifyListeners();
@@ -396,6 +401,13 @@ class LauncherSettingsController extends ChangeNotifier {
   Future<void> setAppLibraryLayout(AppLibraryLayoutMode mode) async {
     _appLibraryLayout = mode;
     await _prefs?.setString(_kAppLibraryLayout, mode.key);
+    notifyListeners();
+  }
+
+  Future<void> setDockBadgeText(String text) async {
+    final cleaned = text.trim();
+    _dockBadgeText = cleaned.isEmpty ? 'CAR' : cleaned;
+    await _prefs?.setString(_kDockBadgeText, _dockBadgeText);
     notifyListeners();
   }
 }

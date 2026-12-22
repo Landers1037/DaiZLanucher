@@ -62,115 +62,33 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
-  Future<void> _showCityPickerDialog() async {
-    final searchCtrl = TextEditingController();
-    List<CityPreset> results = WeatherService.builtinCities;
-    bool searching = false;
-
-    await showDialog<void>(
+  Future<void> _showDockBadgeDialog() async {
+    final result = await showDialog<String>(
       context: context,
-      builder: (ctx) {
-        return StatefulBuilder(
-          builder: (ctx, setDialogState) {
-            return AlertDialog(
-              backgroundColor: widget.settings.themePreset.surfaceCard,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(widget.settings.cornerRadius),
-              ),
-              title: const Text('选择天气城市', style: TextStyle(color: Colors.white)),
-              content: SizedBox(
-                width: 460,
-                height: 360,
-                child: Column(
-                  children: [
-                    TextField(
-                      controller: searchCtrl,
-                      style: const TextStyle(color: Colors.white),
-                      decoration: InputDecoration(
-                        hintText: '输入中文城市名搜索（如：苏州、成都、三亚）',
-                        hintStyle: TextStyle(color: Colors.white.withValues(alpha: 0.45)),
-                        prefixIcon: const Icon(Icons.search_rounded, color: Colors.white70),
-                        filled: true,
-                        fillColor: Colors.white.withValues(alpha: 0.08),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide: BorderSide.none,
-                        ),
-                      ),
-                      onChanged: (val) async {
-                        final local = WeatherService.filterLocalCities(val);
-                        setDialogState(() {
-                          results = local;
-                          searching = local.isEmpty && val.trim().length >= 2;
-                        });
-                        if (local.isEmpty && val.trim().length >= 2) {
-                          final remote = await widget.weatherService.searchCities(val);
-                          if (ctx.mounted) {
-                            setDialogState(() {
-                              results = remote;
-                              searching = false;
-                            });
-                          }
-                        }
-                      },
-                    ),
-                    const SizedBox(height: 12),
-                    if (searching)
-                      const Padding(
-                        padding: EdgeInsets.all(16),
-                        child: CircularProgressIndicator(),
-                      )
-                    else
-                      Expanded(
-                        child: ListView.separated(
-                          itemCount: results.length,
-                          separatorBuilder: (_, _) =>
-                              Divider(color: Colors.white.withValues(alpha: 0.08), height: 1),
-                          itemBuilder: (_, index) {
-                            final city = results[index];
-                            final selected = city.name == widget.settings.weatherCity;
-                            return ListTile(
-                              title: Text(city.name, style: const TextStyle(color: Colors.white)),
-                              subtitle: city.province.isNotEmpty
-                                  ? Text(
-                                      city.province,
-                                      style: TextStyle(color: Colors.white.withValues(alpha: 0.55)),
-                                    )
-                                  : null,
-                              trailing: selected
-                                  ? Icon(
-                                      Icons.check_circle_rounded,
-                                      color: widget.settings.themePreset.accent,
-                                    )
-                                  : null,
-                              onTap: () async {
-                                await widget.settings.setWeatherCity(
-                                  city.name,
-                                  city.lat,
-                                  city.lon,
-                                );
-                                widget.onCityChanged();
-                                if (ctx.mounted) Navigator.of(ctx).pop();
-                              },
-                            );
-                          },
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.of(ctx).pop(),
-                  child: const Text('关闭'),
-                ),
-              ],
-            );
-          },
-        );
-      },
+      builder: (_) => _DockBadgeDialog(
+        initialText: widget.settings.dockBadgeText,
+        surfaceColor: widget.settings.themePreset.surfaceCard,
+        cornerRadius: widget.settings.cornerRadius,
+      ),
     );
-    searchCtrl.dispose();
+    if (result == null || !mounted) return;
+    await widget.settings.setDockBadgeText(result);
+  }
+
+  Future<void> _showCityPickerDialog() async {
+    final selected = await showDialog<CityPreset>(
+      context: context,
+      builder: (_) => _CityPickerDialog(
+        currentCity: widget.settings.weatherCity,
+        accent: widget.settings.themePreset.accent,
+        surfaceColor: widget.settings.themePreset.surfaceCard,
+        cornerRadius: widget.settings.cornerRadius,
+        weatherService: widget.weatherService,
+      ),
+    );
+    if (selected == null || !mounted) return;
+    await widget.settings.setWeatherCity(selected.name, selected.lat, selected.lon);
+    widget.onCityChanged();
   }
 
   @override
@@ -288,6 +206,28 @@ class _SettingsPageState extends State<SettingsPage> {
                   value: s.use24Hour,
                   activeTrackColor: accent,
                   onChanged: (v) => s.setUse24Hour(v),
+                ),
+                const Divider(color: Colors.white12),
+                const SizedBox(height: 4),
+                Row(
+                  children: [
+                    const Text('左侧 Dock 标识文本：', style: TextStyle(color: Colors.white, fontSize: 14)),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        s.dockBadgeText,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: accent, fontSize: 15, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    FilledButton.tonalIcon(
+                      onPressed: _showDockBadgeDialog,
+                      icon: const Icon(Icons.edit_rounded, size: 16),
+                      label: const Text('自定义文本'),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -795,6 +735,230 @@ class _BackgroundPickerRow extends StatelessWidget {
               style: TextStyle(color: accent, fontSize: 12),
             ),
           ),
+      ],
+    );
+  }
+}
+
+class _DockBadgeDialog extends StatefulWidget {
+  const _DockBadgeDialog({
+    required this.initialText,
+    required this.surfaceColor,
+    required this.cornerRadius,
+  });
+
+  final String initialText;
+  final Color surfaceColor;
+  final double cornerRadius;
+
+  @override
+  State<_DockBadgeDialog> createState() => _DockBadgeDialogState();
+}
+
+class _DockBadgeDialogState extends State<_DockBadgeDialog> {
+  static const _presets = ['CAR', 'TIGUAN', '途观', 'PORSCHE', 'AUTO'];
+  late final TextEditingController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = TextEditingController(text: widget.initialText);
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: widget.surfaceColor,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(widget.cornerRadius),
+      ),
+      title: const Text('自定义左侧标识文本', style: TextStyle(color: Colors.white)),
+      content: SingleChildScrollView(
+        child: SizedBox(
+          width: 380,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: _ctrl,
+                maxLength: 12,
+                style: const TextStyle(color: Colors.white),
+                decoration: InputDecoration(
+                  hintText: '例如：CAR、TIGUAN、途观',
+                  hintStyle: TextStyle(color: Colors.white.withValues(alpha: 0.45)),
+                  counterStyle: TextStyle(color: Colors.white.withValues(alpha: 0.5)),
+                  filled: true,
+                  fillColor: Colors.white.withValues(alpha: 0.08),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: BorderSide.none,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                '常用预设：',
+                style: TextStyle(color: Colors.white.withValues(alpha: 0.7), fontSize: 12),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: _presets.map((label) {
+                  return ActionChip(
+                    label: Text(label),
+                    backgroundColor: Colors.white.withValues(alpha: 0.08),
+                    labelStyle: const TextStyle(color: Colors.white, fontSize: 12),
+                    side: BorderSide(color: Colors.white.withValues(alpha: 0.16)),
+                    onPressed: () {
+                      _ctrl.text = label;
+                      _ctrl.selection = TextSelection.collapsed(offset: label.length);
+                    },
+                  );
+                }).toList(),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop('CAR'),
+          child: const Text('恢复默认'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(_ctrl.text),
+          child: const Text('保存'),
+        ),
+      ],
+    );
+  }
+}
+
+class _CityPickerDialog extends StatefulWidget {
+  const _CityPickerDialog({
+    required this.currentCity,
+    required this.accent,
+    required this.surfaceColor,
+    required this.cornerRadius,
+    required this.weatherService,
+  });
+
+  final String currentCity;
+  final Color accent;
+  final Color surfaceColor;
+  final double cornerRadius;
+  final WeatherService weatherService;
+
+  @override
+  State<_CityPickerDialog> createState() => _CityPickerDialogState();
+}
+
+class _CityPickerDialogState extends State<_CityPickerDialog> {
+  final TextEditingController _searchCtrl = TextEditingController();
+  List<CityPreset> _results = WeatherService.builtinCities;
+  bool _searching = false;
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: widget.surfaceColor,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(widget.cornerRadius),
+      ),
+      title: const Text('选择天气城市', style: TextStyle(color: Colors.white)),
+      content: SizedBox(
+        width: 460,
+        height: 360,
+        child: Column(
+          children: [
+            TextField(
+              controller: _searchCtrl,
+              style: const TextStyle(color: Colors.white),
+              decoration: InputDecoration(
+                hintText: '输入中文城市名搜索（如：苏州、成都、三亚）',
+                hintStyle: TextStyle(color: Colors.white.withValues(alpha: 0.45)),
+                prefixIcon: const Icon(Icons.search_rounded, color: Colors.white70),
+                filled: true,
+                fillColor: Colors.white.withValues(alpha: 0.08),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide.none,
+                ),
+              ),
+              onChanged: (val) async {
+                final local = WeatherService.filterLocalCities(val);
+                setState(() {
+                  _results = local;
+                  _searching = local.isEmpty && val.trim().length >= 2;
+                });
+                if (local.isEmpty && val.trim().length >= 2) {
+                  final remote = await widget.weatherService.searchCities(val);
+                  if (mounted) {
+                    setState(() {
+                      _results = remote;
+                      _searching = false;
+                    });
+                  }
+                }
+              },
+            ),
+            const SizedBox(height: 12),
+            if (_searching)
+              const Padding(
+                padding: EdgeInsets.all(16),
+                child: CircularProgressIndicator(),
+              )
+            else
+              Expanded(
+                child: ListView.separated(
+                  itemCount: _results.length,
+                  separatorBuilder: (_, _) =>
+                      Divider(color: Colors.white.withValues(alpha: 0.08), height: 1),
+                  itemBuilder: (_, index) {
+                    final city = _results[index];
+                    final selected = city.name == widget.currentCity;
+                    return ListTile(
+                      title: Text(city.name, style: const TextStyle(color: Colors.white)),
+                      subtitle: city.province.isNotEmpty
+                          ? Text(
+                              city.province,
+                              style: TextStyle(color: Colors.white.withValues(alpha: 0.55)),
+                            )
+                          : null,
+                      trailing: selected
+                          ? Icon(Icons.check_circle_rounded, color: widget.accent)
+                          : null,
+                      onTap: () => Navigator.of(context).pop(city),
+                    );
+                  },
+                ),
+              ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('关闭'),
+        ),
       ],
     );
   }
