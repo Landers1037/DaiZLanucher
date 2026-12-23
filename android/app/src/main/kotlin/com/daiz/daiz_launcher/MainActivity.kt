@@ -134,8 +134,8 @@ class MainActivity : FlutterActivity() {
         // 2. MediaSession / 酷我音乐通道
         MethodChannel(messenger, "daiz_launcher/media").setMethodCallHandler { call, result ->
             when (call.method) {
-                "getMediaState" -> {
-                    result.success(CarMediaNotificationService.currentSnapshot(applicationContext))
+                "getMediaState", "refreshMediaState" -> {
+                    result.success(CarMediaNotificationService.refreshAndSnapshot(applicationContext))
                 }
                 "hasNotificationPermission" -> {
                     result.success(CarMediaNotificationService.hasNotificationPermission(applicationContext))
@@ -167,13 +167,13 @@ class MainActivity : FlutterActivity() {
         EventChannel(messenger, "daiz_launcher/media_events").setStreamHandler(
             object : EventChannel.StreamHandler {
                 override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
-                    CarMediaNotificationService.setStateListener { snapshot ->
+                    CarMediaNotificationService.setStateListener(applicationContext) { snapshot ->
                         events?.success(snapshot)
                     }
                 }
 
                 override fun onCancel(arguments: Any?) {
-                    CarMediaNotificationService.setStateListener(null)
+                    CarMediaNotificationService.setStateListener(applicationContext, null)
                 }
             }
         )
@@ -266,12 +266,18 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        CarMediaNotificationService.onHostResumed(applicationContext)
+    }
+
     override fun onStop() {
         super.onStop()
         car3dRenderer?.onAppBackgrounded()
     }
 
     override fun onDestroy() {
+        CarMediaNotificationService.setStateListener(applicationContext, null)
         car3dRenderer?.dispose()
         car3dRenderer = null
         ioExecutor.shutdownNow()

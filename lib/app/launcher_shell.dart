@@ -143,6 +143,7 @@ class _LauncherShellState extends State<LauncherShell> with WidgetsBindingObserv
                           ),
                           DashboardPage(
                             settings: s,
+                            isVisible: _activeTab == LauncherTab.dashboard && _appForeground,
                             weather: _weather,
                             weatherLoading: _weatherLoading,
                             onRefreshWeather: _refreshWeather,

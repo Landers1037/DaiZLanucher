@@ -135,7 +135,7 @@ void main() {
       // 切换到分屏桌面
       await tester.tap(find.text('桌面'));
       await tester.pump(const Duration(milliseconds: 100));
-      expect(find.text('酷我音乐 · 待机'), findsOneWidget);
+      expect(find.text('媒体播放 · 待机'), findsOneWidget);
       expect(find.byTooltip('配置时钟壁纸'), findsOneWidget);
       expect(find.byKey(const ValueKey('clock-wallpaper-default')), findsWidgets);
 
@@ -181,7 +181,7 @@ void main() {
 
       await tester.tap(find.text('桌面'));
       await tester.pump(const Duration(milliseconds: 100));
-      expect(find.text('酷我音乐 · 待机'), findsOneWidget);
+      expect(find.text('媒体播放 · 待机'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
@@ -467,6 +467,96 @@ void main() {
       expect(find.text('2014 款大众途观'), findsNothing);
 
       await tester.pump(const Duration(milliseconds: 700));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('dashboard refreshes media state on resume and when returning to dashboard tab',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      const mediaChannel = MethodChannel('daiz_launcher/media');
+      var callCount = 0;
+      var currentPayload = <String, Object?>{
+        'hasPermission': false,
+        'connected': false,
+        'hasActiveMedia': false,
+        'isKuwo': false,
+        'packageName': '',
+        'appName': '',
+        'title': '',
+        'artist': '',
+        'album': '',
+        'lyricHint': '',
+        'isPlaying': false,
+        'durationMs': 0,
+        'positionMs': 0,
+        'artworkBase64': null,
+      };
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(mediaChannel, (call) async {
+        if (call.method == 'getMediaState') {
+          callCount += 1;
+          return currentPayload;
+        }
+        return null;
+      });
+      addTearDown(() {
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(mediaChannel, null);
+      });
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(callCount, 1);
+
+      // 切到桌面：首次不可见 -> 可见，会刷新一次媒体状态
+      await tester.tap(find.text('桌面'));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(callCount, 2);
+      expect(find.text('去授权'), findsOneWidget);
+      expect(find.text('等待音乐播放'), findsOneWidget);
+
+      // 模拟用户在系统里开启通知使用权并返回前台
+      currentPayload = <String, Object?>{
+        'hasPermission': true,
+        'connected': true,
+        'hasActiveMedia': true,
+        'isKuwo': true,
+        'packageName': 'cn.kuwo.kwmusiccas',
+        'appName': '酷我音乐',
+        'title': '只对你有感觉',
+        'artist': '林俊杰',
+        'album': '曹操',
+        'lyricHint': '',
+        'isPlaying': true,
+        'durationMs': 240000,
+        'positionMs': 15000,
+        'artworkBase64': null,
+      };
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(callCount, 3);
+      expect(find.text('去授权'), findsNothing);
+      expect(find.text('只对你有感觉'), findsOneWidget);
+      expect(find.text('林俊杰 · 曹操'), findsOneWidget);
+
+      // 切到主页再切回桌面，确认会再次拉取最新歌名
+      currentPayload = <String, Object?>{
+        ...currentPayload,
+        'title': '江南',
+      };
+      await tester.tap(find.text('主页'));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.text('桌面'));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump();
+      expect(callCount, 4);
+      expect(find.text('江南'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });

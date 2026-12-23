@@ -10,6 +10,7 @@ class DashboardPage extends StatefulWidget {
   const DashboardPage({
     super.key,
     required this.settings,
+    this.isVisible = true,
     required this.weather,
     required this.weatherLoading,
     required this.onRefreshWeather,
@@ -17,6 +18,7 @@ class DashboardPage extends StatefulWidget {
   });
 
   final LauncherSettingsController settings;
+  final bool isVisible;
   final WeatherSnapshot? weather;
   final bool weatherLoading;
   final VoidCallback onRefreshWeather;
@@ -26,19 +28,22 @@ class DashboardPage extends StatefulWidget {
   State<DashboardPage> createState() => _DashboardPageState();
 }
 
-class _DashboardPageState extends State<DashboardPage> {
+class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserver {
   final MediaBridge _mediaBridge = MediaBridge();
   final SystemBridge _systemBridge = SystemBridge();
   StreamSubscription<MediaPlaybackState>? _mediaSub;
   MediaPlaybackState _media = MediaPlaybackState.empty();
 
   late Timer _clockTimer;
+  Timer? _permissionRefreshTimer;
   DateTime _now = DateTime.now();
   int _displayPositionMs = 0;
+  bool _waitingPermissionReturn = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _initMedia();
     _clockTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!mounted) return;
@@ -52,13 +57,7 @@ class _DashboardPageState extends State<DashboardPage> {
   }
 
   Future<void> _initMedia() async {
-    final initial = await _mediaBridge.getMediaState();
-    if (mounted) {
-      setState(() {
-        _media = initial;
-        _displayPositionMs = initial.positionMs;
-      });
-    }
+    await _refreshMediaState();
     _mediaSub = _mediaBridge.stream.listen((state) {
       if (!mounted) return;
       setState(() {
@@ -68,8 +67,43 @@ class _DashboardPageState extends State<DashboardPage> {
     });
   }
 
+  Future<void> _refreshMediaState() async {
+    final latest = await _mediaBridge.getMediaState();
+    if (!mounted) return;
+    setState(() {
+      _media = latest;
+      _displayPositionMs = latest.positionMs;
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant DashboardPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!oldWidget.isVisible && widget.isVisible) {
+      _refreshMediaState();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _refreshMediaState();
+      if (_waitingPermissionReturn) {
+        _waitingPermissionReturn = false;
+        _permissionRefreshTimer?.cancel();
+        _permissionRefreshTimer = Timer(const Duration(milliseconds: 600), () {
+          if (mounted) {
+            _refreshMediaState();
+          }
+        });
+      }
+    }
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _permissionRefreshTimer?.cancel();
     _clockTimer.cancel();
     _mediaSub?.cancel();
     super.dispose();
@@ -411,8 +445,10 @@ class _DashboardPageState extends State<DashboardPage> {
                     const SizedBox(width: 6),
                     Text(
                       _media.hasActiveMedia
-                          ? (_media.isKuwo ? '酷我音乐' : _media.appName)
-                          : '酷我音乐 · 待机',
+                          ? (_media.isKuwo
+                              ? '酷我音乐'
+                              : (_media.appName.isNotEmpty ? _media.appName : '媒体播放'))
+                          : '媒体播放 · 待机',
                       style: TextStyle(
                         color: _media.isKuwo ? accent : Colors.white,
                         fontSize: 13,
@@ -450,7 +486,7 @@ class _DashboardPageState extends State<DashboardPage> {
                   const SizedBox(width: 8),
                   const Expanded(
                     child: Text(
-                      '需开启“通知使用权”以读取酷我音乐实时曲目',
+                      '需开启“通知使用权”以读取实时播放曲目',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(color: Colors.white, fontSize: 12),
@@ -462,6 +498,7 @@ class _DashboardPageState extends State<DashboardPage> {
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                     ),
                     onPressed: () async {
+                      _waitingPermissionReturn = true;
                       await _mediaBridge.openNotificationPermission();
                     },
                     child: const Text('去授权', style: TextStyle(color: Colors.amber, fontSize: 12.5)),
@@ -504,7 +541,9 @@ class _DashboardPageState extends State<DashboardPage> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          _media.title.isNotEmpty ? _media.title : '等待酷我音乐播放',
+                          _media.title.isNotEmpty
+                              ? _media.title
+                              : (_media.isPlaying ? '正在播放' : '等待音乐播放'),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
@@ -519,7 +558,9 @@ class _DashboardPageState extends State<DashboardPage> {
                               ? (_media.album.isNotEmpty
                                   ? '${_media.artist} · ${_media.album}'
                                   : _media.artist)
-                              : '启动酷我音乐播放后将自动同步歌名与封面',
+                              : (_media.album.isNotEmpty
+                                  ? _media.album
+                                  : '播放音乐后将自动同步歌名与封面'),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
