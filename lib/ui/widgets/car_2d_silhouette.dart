@@ -4,7 +4,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:daiz_launcher/state/launcher_settings.dart';
 
-/// GLES 2.0 车机无法跑 Filament 时，用侧视流线型车身代替 3D 视口。
+/// GLES 2.0 车机无法跑 Filament 时，用侧视霓虹车身代替 3D 视口。
 class Car2dSilhouette extends StatefulWidget {
   const Car2dSilhouette({
     super.key,
@@ -78,6 +78,7 @@ class _Car2dSilhouetteState extends State<Car2dSilhouette>
               progress: _controller.value,
               accent: accent,
               drawMarquee: widget.animate,
+              enableBloom: widget.settings.performanceTier != PerformanceTier.low,
             ),
             child: const SizedBox.expand(),
           );
@@ -92,13 +93,18 @@ class _Car2dSilhouettePainter extends CustomPainter {
     required this.progress,
     required this.accent,
     required this.drawMarquee,
+    required this.enableBloom,
   });
 
   final double progress;
   final Color accent;
   final bool drawMarquee;
+  final bool enableBloom;
 
-  static const _designSize = Size(780, 220);
+  static const _designSize = Size(800, 148);
+
+  Color get _neon => Color.lerp(accent, const Color(0xFF8B7CFF), 0.70)!;
+  Color get _neonCore => Color.lerp(_neon, Colors.white, 0.58)!;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -108,7 +114,7 @@ class _Car2dSilhouettePainter extends CustomPainter {
           size.width / _designSize.width,
           size.height / _designSize.height,
         ) *
-        0.98;
+        0.96;
     final dx = (size.width - _designSize.width * scale) / 2;
     final dy = (size.height - _designSize.height * scale) / 2;
 
@@ -117,83 +123,166 @@ class _Car2dSilhouettePainter extends CustomPainter {
     canvas.scale(scale);
 
     final body = _buildBodyPath();
-    final cabin = _buildCabinPath();
+    final upper = _buildUpperPath();
+    final glass = _buildGlassPath();
     final belt = _buildBeltLine();
 
     _drawGroundGlow(canvas);
-    _drawBody(canvas, body);
-    _drawCabin(canvas, cabin);
-    _drawBeltLine(canvas, belt);
+    _drawFadedLowerBody(canvas, body, glass, belt);
+    _drawNeonContour(canvas, upper, intensity: 1.0, coreWidth: 1.65);
     _drawLamps(canvas);
-    _drawNeonEdge(canvas, body);
     if (drawMarquee) {
-      _drawMarquee(canvas, body);
+      _drawMarquee(canvas, upper);
     }
 
     canvas.restore();
   }
 
-  /// 按参考侧影描出的快背跑车轮廓：长机盖、高座舱、短车尾，不画轮毂。
-  Path _buildBodyPath() {
-    return Path()
-      ..moveTo(28, 132)
-      // 尖锐下压的车头
-      ..cubicTo(14, 130, 12, 122, 26, 118)
-      // 低平长机盖
-      ..cubicTo(78, 112, 136, 106, 188, 102)
-      ..cubicTo(214, 100, 228, 98, 240, 96)
-      // 风挡陡升
-      ..cubicTo(262, 78, 292, 50, 336, 34)
-      ..cubicTo(368, 22, 408, 18, 446, 20)
-      // 车顶
-      ..cubicTo(494, 22, 536, 30, 574, 44)
-      // 溜背 + 短车尾平台
-      ..cubicTo(620, 60, 658, 76, 692, 90)
-      ..cubicTo(716, 100, 732, 108, 740, 116)
-      ..lineTo(746, 122)
-      // 车尾立面
-      ..cubicTo(750, 130, 746, 138, 732, 142)
-      ..cubicTo(710, 148, 676, 148, 632, 148)
-      // 更薄的底边
-      ..cubicTo(490, 150, 270, 150, 112, 146)
-      ..cubicTo(70, 144, 42, 140, 30, 136)
-      ..cubicTo(24, 134, 24, 132, 28, 132)
-      ..close();
+  void _drawFadedLowerBody(
+    Canvas canvas,
+    Path body,
+    Path glass,
+    Path belt,
+  ) {
+    const layerBounds = Rect.fromLTWH(0, 0, 800, 148);
+    canvas.saveLayer(layerBounds, Paint());
+    _drawBody(canvas, body);
+    _drawGlass(canvas, glass);
+    _drawBeltLine(canvas, belt);
+    _applyBottomFade(canvas, layerBounds);
+    canvas.restore();
   }
 
-  Path _buildCabinPath() {
-    return Path()
-      ..moveTo(252, 94)
-      ..cubicTo(276, 70, 314, 40, 358, 30)
-      ..cubicTo(402, 22, 454, 24, 498, 34)
-      ..cubicTo(542, 46, 582, 64, 618, 84)
-      ..cubicTo(642, 96, 662, 106, 674, 112)
-      ..lineTo(646, 110)
-      ..cubicTo(566, 98, 434, 94, 324, 94)
-      ..cubicTo(290, 94, 266, 94, 252, 94)
-      ..close();
+  /// 车身下半截向背景透明过渡，形成若隐若现的底边。
+  void _applyBottomFade(Canvas canvas, Rect bounds) {
+    canvas.drawRect(
+      bounds,
+      Paint()
+        ..blendMode = BlendMode.dstIn
+        ..shader = ui.Gradient.linear(
+          const Offset(400, 70),
+          const Offset(400, 98),
+          const [
+            Color(0xFFFFFFFF),
+            Color(0xCCFFFFFF),
+            Color(0x66FFFFFF),
+            Color(0x14FFFFFF),
+            Color(0x00FFFFFF),
+          ],
+          const [0.0, 0.28, 0.55, 0.82, 1.0],
+        ),
+    );
+  }
+
+  /// 参考图侧影：车头朝左的 911 式轮廓，长机盖、陡风挡、溜背短尾。
+  Path _buildBodyPath() {
+    return _smoothClosedPath(_bodyPoints());
+  }
+
+  Path _buildUpperPath() {
+    return _smoothOpenPath(_upperPoints());
+  }
+
+  Path _buildGlassPath() {
+    return _smoothClosedPath(const [
+      Offset(242, 66),
+      Offset(254, 52),
+      Offset(278, 36),
+      Offset(312, 24),
+      Offset(354, 16),
+      Offset(404, 12),
+      Offset(456, 13),
+      Offset(508, 18),
+      Offset(558, 28),
+      Offset(608, 40),
+      Offset(654, 52),
+      Offset(694, 62),
+      Offset(726, 68),
+      Offset(676, 70),
+      Offset(556, 71),
+      Offset(426, 71),
+      Offset(316, 69),
+      Offset(262, 67),
+    ]);
   }
 
   Path _buildBeltLine() {
-    return Path()
-      ..moveTo(44, 124)
-      ..cubicTo(118, 114, 190, 106, 252, 100)
-      ..cubicTo(364, 94, 506, 96, 646, 110)
-      ..cubicTo(688, 114, 718, 118, 736, 124);
+    return _smoothOpenPath(const [
+      Offset(78, 76),
+      Offset(148, 72),
+      Offset(210, 70),
+      Offset(242, 68),
+      Offset(330, 70),
+      Offset(450, 71),
+      Offset(580, 70),
+      Offset(680, 68),
+      Offset(736, 68),
+    ]);
+  }
+
+  List<Offset> _upperPoints() => const [
+        Offset(22, 94),
+        Offset(32, 86),
+        Offset(46, 79),
+        Offset(70, 75),
+        Offset(102, 73),
+        Offset(142, 71),
+        Offset(186, 70),
+        Offset(220, 69),
+        Offset(236, 66),
+        Offset(246, 58),
+        Offset(260, 46),
+        Offset(280, 34),
+        Offset(308, 24),
+        Offset(344, 17),
+        Offset(386, 13),
+        Offset(430, 13),
+        Offset(476, 16),
+        Offset(522, 22),
+        Offset(566, 31),
+        Offset(608, 41),
+        Offset(648, 51),
+        Offset(686, 60),
+        Offset(718, 65),
+        Offset(744, 67),
+        Offset(762, 67),
+        Offset(774, 66),
+      ];
+
+  List<Offset> _lowerPoints() => const [
+        Offset(774, 66),
+        Offset(774, 73),
+        Offset(766, 79),
+        Offset(748, 83),
+        Offset(700, 85),
+        Offset(560, 86),
+        Offset(420, 87),
+        Offset(280, 88),
+        Offset(170, 90),
+        Offset(108, 93),
+        Offset(68, 98),
+        Offset(42, 104),
+        Offset(28, 100),
+        Offset(22, 94),
+      ];
+
+  List<Offset> _bodyPoints() {
+    final lower = _lowerPoints();
+    return [..._upperPoints(), ...lower.sublist(1, lower.length - 1)];
   }
 
   void _drawGroundGlow(Canvas canvas) {
     final glow = Paint()
       ..shader = ui.Gradient.radial(
-        const Offset(390, 162),
+        const Offset(400, 118),
         280,
         [
-          accent.withValues(alpha: 0.18),
+          _neon.withValues(alpha: 0.08),
           Colors.black.withValues(alpha: 0.0),
         ],
       );
     canvas.drawOval(
-      Rect.fromCenter(center: const Offset(390, 162), width: 640, height: 30),
+      Rect.fromCenter(center: const Offset(400, 118), width: 640, height: 24),
       glow,
     );
   }
@@ -201,40 +290,43 @@ class _Car2dSilhouettePainter extends CustomPainter {
   void _drawBody(Canvas canvas, Path body) {
     final fill = Paint()
       ..shader = ui.Gradient.linear(
-        const Offset(80, 36),
-        const Offset(80, 196),
-        const [
-          Color(0xFF1A1D24),
-          Color(0xFF0B0D12),
-          Color(0xFF050608),
+        const Offset(80, 14),
+        const Offset(80, 98),
+        [
+          const Color(0xFF141A28).withValues(alpha: 0.78),
+          const Color(0xFF0C1220).withValues(alpha: 0.58),
+          const Color(0xFF080C16).withValues(alpha: 0.28),
+          const Color(0xFF05070C).withValues(alpha: 0.0),
         ],
-        const [0.0, 0.45, 1.0],
+        const [0.0, 0.38, 0.72, 1.0],
       );
     canvas.drawPath(body, fill);
-
-    final sheen = Paint()
-      ..shader = ui.Gradient.linear(
-        const Offset(120, 48),
-        const Offset(620, 150),
-        [
-          Colors.white.withValues(alpha: 0.10),
-          Colors.white.withValues(alpha: 0.0),
-        ],
-      );
-    canvas.drawPath(body, sheen);
   }
 
-  void _drawCabin(Canvas canvas, Path cabin) {
-    final glass = Paint()
+  void _drawGlass(Canvas canvas, Path glass) {
+    final paint = Paint()
       ..shader = ui.Gradient.linear(
-        const Offset(320, 52),
-        const Offset(640, 114),
+        const Offset(300, 22),
+        const Offset(680, 90),
         [
-          accent.withValues(alpha: 0.16),
-          const Color(0xFF07090D).withValues(alpha: 0.96),
+          _neon.withValues(alpha: 0.08),
+          const Color(0xFF04060A).withValues(alpha: 0.35),
         ],
       );
-    canvas.drawPath(cabin, glass);
+    canvas.drawPath(glass, paint);
+
+    canvas.drawPath(
+      _smoothOpenPath(const [
+        Offset(242, 62),
+        Offset(256, 48),
+        Offset(278, 34),
+      ]),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.6
+        ..strokeCap = StrokeCap.round
+        ..color = _neonCore.withValues(alpha: 0.55),
+    );
   }
 
   void _drawBeltLine(Canvas canvas, Path belt) {
@@ -242,52 +334,108 @@ class _Car2dSilhouettePainter extends CustomPainter {
       belt,
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.5
+        ..strokeWidth = 1.35
         ..strokeCap = StrokeCap.round
-        ..color = accent.withValues(alpha: 0.28),
+        ..color = _neon.withValues(alpha: 0.22),
+    );
+  }
+
+  void _drawNeonContour(
+    Canvas canvas,
+    Path path, {
+    required double intensity,
+    required double coreWidth,
+  }) {
+    if (enableBloom) {
+      canvas.drawPath(
+        path,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 16
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round
+          ..color = _neon.withValues(alpha: 0.16 * intensity)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8),
+      );
+    }
+
+    canvas.drawPath(
+      path,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 9
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round
+        ..color = _neon.withValues(alpha: 0.14 * intensity),
+    );
+    canvas.drawPath(
+      path,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 4.2
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round
+        ..color = _neon.withValues(alpha: 0.42 * intensity),
+    );
+    canvas.drawPath(
+      path,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = coreWidth
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round
+        ..color = _neonCore.withValues(alpha: 0.92 * intensity),
     );
   }
 
   void _drawLamps(Canvas canvas) {
     final head = Paint()
-      ..color = Colors.white.withValues(alpha: 0.88)
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.2);
+      ..color = const Color(0xFFFFF4FF).withValues(alpha: 0.90)
+      ..maskFilter = enableBloom
+          ? const MaskFilter.blur(BlurStyle.normal, 2.2)
+          : null;
     canvas.drawRRect(
       RRect.fromRectAndRadius(
-        const Rect.fromLTWH(30, 122, 22, 3.4),
+        const Rect.fromLTWH(28, 90, 16, 2.2),
         const Radius.circular(2),
       ),
       head,
     );
 
-    final tail = Paint()
-      ..color = const Color(0xFFFF4FD8).withValues(alpha: 0.92)
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.4);
+    final tailGlow = Paint()
+      ..color = const Color(0xFFFF4FD8).withValues(alpha: 0.55)
+      ..maskFilter = enableBloom
+          ? const MaskFilter.blur(BlurStyle.normal, 7)
+          : null;
     canvas.drawRRect(
       RRect.fromRectAndRadius(
-        const Rect.fromLTWH(716, 114, 18, 4.0),
+        const Rect.fromLTWH(718, 64, 54, 8),
+        const Radius.circular(4),
+      ),
+      tailGlow,
+    );
+
+    final tail = Paint()
+      ..color = const Color(0xFFFF7AE8).withValues(alpha: 0.96)
+      ..maskFilter = enableBloom
+          ? const MaskFilter.blur(BlurStyle.normal, 1.6)
+          : null;
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        const Rect.fromLTWH(726, 66.2, 44, 2.6),
         const Radius.circular(2),
       ),
       tail,
     );
-  }
 
-  void _drawNeonEdge(Canvas canvas, Path body) {
-    canvas.drawPath(
-      body,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 7
-        ..strokeJoin = StrokeJoin.round
-        ..color = accent.withValues(alpha: 0.16),
-    );
-    canvas.drawPath(
-      body,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.1
-        ..strokeJoin = StrokeJoin.round
-        ..color = Color.lerp(accent, Colors.white, 0.35)!.withValues(alpha: 0.72),
+    final rearBloom = Paint()
+      ..color = _neon.withValues(alpha: 0.22)
+      ..maskFilter = enableBloom
+          ? const MaskFilter.blur(BlurStyle.normal, 6)
+          : null;
+    canvas.drawOval(
+      Rect.fromCenter(center: const Offset(752, 78), width: 18, height: 8),
+      rearBloom,
     );
   }
 
@@ -297,14 +445,14 @@ class _Car2dSilhouettePainter extends CustomPainter {
       if (length <= 0) continue;
 
       final head = progress * length;
-      _drawMarqueeSegment(canvas, metric, head, length, length * 0.18, 1.0);
+      _drawMarqueeSegment(canvas, metric, head, length, length * 0.16, 1.0);
       _drawMarqueeSegment(
         canvas,
         metric,
-        (head - length * 0.14) % length,
+        (head - length * 0.12) % length,
         length,
-        length * 0.09,
-        0.40,
+        length * 0.07,
+        0.38,
       );
     }
   }
@@ -323,29 +471,19 @@ class _Car2dSilhouettePainter extends CustomPainter {
       path,
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 12
+        ..strokeWidth = 10
         ..strokeCap = StrokeCap.round
         ..strokeJoin = StrokeJoin.round
-        ..color = accent.withValues(alpha: 0.20 * intensity),
+        ..color = _neon.withValues(alpha: 0.22 * intensity),
     );
     canvas.drawPath(
       path,
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 5.4
+        ..strokeWidth = 3.6
         ..strokeCap = StrokeCap.round
         ..strokeJoin = StrokeJoin.round
-        ..color = accent.withValues(alpha: 0.70 * intensity),
-    );
-    canvas.drawPath(
-      path,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.2
-        ..strokeCap = StrokeCap.round
-        ..strokeJoin = StrokeJoin.round
-        ..color = Color.lerp(accent, Colors.white, 0.62)!
-            .withValues(alpha: 0.98 * intensity),
+        ..color = _neonCore.withValues(alpha: 0.95 * intensity),
     );
   }
 
@@ -365,10 +503,53 @@ class _Car2dSilhouettePainter extends CustomPainter {
       ..addPath(metric.extractPath(0, end - length), Offset.zero);
   }
 
+  Path _smoothOpenPath(List<Offset> points) {
+    final path = Path()..moveTo(points.first.dx, points.first.dy);
+    _addCatmullRom(path, points, closed: false);
+    return path;
+  }
+
+  Path _smoothClosedPath(List<Offset> points) {
+    final path = Path()..moveTo(points.first.dx, points.first.dy);
+    _addCatmullRom(path, points, closed: true);
+    path.close();
+    return path;
+  }
+
+  void _addCatmullRom(Path path, List<Offset> points, {required bool closed}) {
+    final n = points.length;
+    if (n < 2) return;
+
+    final last = closed ? n : n - 1;
+    for (var i = 0; i < last; i++) {
+      final p0 = points[_neighborIndex(i - 1, n, closed)];
+      final p1 = points[i];
+      final p2 = points[(i + 1) % n];
+      final p3 = points[_neighborIndex(i + 2, n, closed)];
+      final cp1 = Offset(
+        p1.dx + (p2.dx - p0.dx) / 6,
+        p1.dy + (p2.dy - p0.dy) / 6,
+      );
+      final cp2 = Offset(
+        p2.dx - (p3.dx - p1.dx) / 6,
+        p2.dy - (p3.dy - p1.dy) / 6,
+      );
+      path.cubicTo(cp1.dx, cp1.dy, cp2.dx, cp2.dy, p2.dx, p2.dy);
+    }
+  }
+
+  int _neighborIndex(int index, int n, bool closed) {
+    if (closed) {
+      return (index % n + n) % n;
+    }
+    return index.clamp(0, n - 1);
+  }
+
   @override
   bool shouldRepaint(covariant _Car2dSilhouettePainter oldDelegate) {
     return oldDelegate.progress != progress ||
         oldDelegate.accent != accent ||
-        oldDelegate.drawMarquee != drawMarquee;
+        oldDelegate.drawMarquee != drawMarquee ||
+        oldDelegate.enableBloom != enableBloom;
   }
 }
