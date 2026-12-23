@@ -601,6 +601,8 @@ class _SettingsPageState extends State<SettingsPage> {
                   onRestoreDefault: () => s.restoreDefaultClockWallpaper(),
                   onSelectBuiltin: s.setClockBuiltinWallpaper,
                 ),
+                const SizedBox(height: 16),
+                _ClockFontControls(settings: s, accent: accent),
                 const SizedBox(height: 14),
                 Row(
                   children: [
@@ -932,6 +934,24 @@ class _ClockWallpaperPicker extends StatelessWidget {
                   ),
                 ),
                 Align(
+                  alignment: Alignment.topLeft,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 12, 14, 0),
+                    child: Text(
+                      '12:34',
+                      key: const ValueKey('clock-font-preview'),
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: settings.clockFontSize.clamp(28.0, 52.0),
+                        fontWeight: settings.clockFontWeightValue,
+                        letterSpacing: 1.5,
+                        height: 1.0,
+                        shadows: const [Shadow(color: Colors.black54, blurRadius: 10)],
+                      ),
+                    ),
+                  ),
+                ),
+                Align(
                   alignment: Alignment.bottomLeft,
                   child: Padding(
                     padding: const EdgeInsets.all(10),
@@ -949,6 +969,79 @@ class _ClockWallpaperPicker extends StatelessWidget {
               ],
             ),
           ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ClockFontControls extends StatelessWidget {
+  const _ClockFontControls({required this.settings, required this.accent});
+
+  final LauncherSettingsController settings;
+  final Color accent;
+
+  static const _weightLabels = {
+    200: '极细',
+    300: '细',
+    400: '常规',
+    500: '中等',
+    600: '半粗',
+    700: '粗',
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            const Text('时钟字体大小', style: TextStyle(color: Colors.white, fontSize: 14)),
+            const Spacer(),
+            Text(
+              '${settings.clockFontSize.round()}',
+              style: TextStyle(color: accent, fontWeight: FontWeight.w600),
+            ),
+          ],
+        ),
+        Slider(
+          key: const ValueKey('clock-font-size-slider'),
+          value: settings.clockFontSize,
+          min: LauncherSettingsController.minClockFontSize,
+          max: LauncherSettingsController.maxClockFontSize,
+          divisions: 26,
+          activeColor: accent,
+          onChanged: (value) => settings.setClockFontSize(value),
+        ),
+        const SizedBox(height: 4),
+        const Text('时钟字体粗细', style: TextStyle(color: Colors.white, fontSize: 14)),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: LauncherSettingsController.clockFontWeightOptions.map((weight) {
+            final selected = weight == settings.clockFontWeight;
+            return ChoiceChip(
+              key: ValueKey('clock-font-weight-$weight'),
+              label: Text(_weightLabels[weight] ?? '$weight'),
+              selected: selected,
+              selectedColor: accent.withValues(alpha: 0.28),
+              backgroundColor: Colors.white.withValues(alpha: 0.06),
+              labelStyle: TextStyle(
+                color: selected ? Colors.white : Colors.white70,
+                fontSize: 12.5,
+                fontWeight: FontWeight.values.firstWhere(
+                  (item) => item.value == weight,
+                  orElse: () => FontWeight.w400,
+                ),
+              ),
+              side: BorderSide(
+                color: selected ? accent : Colors.white.withValues(alpha: 0.14),
+              ),
+              onSelected: (_) => settings.setClockFontWeight(weight),
+            );
+          }).toList(),
         ),
       ],
     );

@@ -200,8 +200,8 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         color: accent,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
+                        fontSize: settings.clockDateFontSize,
+                        fontWeight: settings.clockFontWeightValue,
                       ),
                     ),
                   ),
@@ -212,8 +212,8 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
                 settings.use24Hour ? '24H' : '12H',
                 style: TextStyle(
                   color: Colors.white.withValues(alpha: 0.72),
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
+                  fontSize: (settings.clockDateFontSize - 1).clamp(10.0, 16.0),
+                  fontWeight: settings.clockFontWeightValue,
                 ),
               ),
               IconButton(
@@ -241,22 +241,24 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
               children: [
                 Text(
                   '${hour.toString().padLeft(2, '0')}:${_now.minute.toString().padLeft(2, '0')}',
-                  style: const TextStyle(
+                  key: const ValueKey('dashboard-clock-time'),
+                  style: TextStyle(
                     color: Colors.white,
-                    fontSize: 64,
-                    fontWeight: FontWeight.w300,
+                    fontSize: settings.clockFontSize,
+                    fontWeight: settings.clockFontWeightValue,
                     letterSpacing: 2,
                     height: 1.0,
-                    shadows: [Shadow(color: Colors.black54, blurRadius: 10)],
+                    shadows: const [Shadow(color: Colors.black54, blurRadius: 10)],
                   ),
                 ),
                 const SizedBox(width: 8),
                 Text(
                   _now.second.toString().padLeft(2, '0') + amPm,
+                  key: const ValueKey('dashboard-clock-seconds'),
                   style: TextStyle(
                     color: accent.withValues(alpha: 0.9),
-                    fontSize: 22,
-                    fontWeight: FontWeight.w500,
+                    fontSize: settings.clockSecondsFontSize,
+                    fontWeight: settings.clockFontWeightValue,
                   ),
                 ),
               ],

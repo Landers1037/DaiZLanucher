@@ -290,7 +290,14 @@ class LauncherSettingsController extends ChangeNotifier {
   static const _kDockBadgeText = 'dock_badge_text';
   static const _kClockWallpaperPath = 'clock_wallpaper_path';
   static const _kClockBuiltinWallpaper = 'clock_builtin_wallpaper';
+  static const _kClockFontSize = 'clock_font_size';
+  static const _kClockFontWeight = 'clock_font_weight';
   static const defaultClockWallpaperAsset = 'assets/wallpaper/wallpaper.jpg';
+  static const defaultClockFontSize = 64.0;
+  static const defaultClockFontWeight = 300;
+  static const minClockFontSize = 40.0;
+  static const maxClockFontSize = 92.0;
+  static const clockFontWeightOptions = [200, 300, 400, 500, 600, 700];
 
   SharedPreferences? _prefs;
 
@@ -321,6 +328,8 @@ class LauncherSettingsController extends ChangeNotifier {
   String _dockBadgeText = 'CAR';
   String? _clockWallpaperPath;
   ClockBuiltinWallpaper _clockBuiltinWallpaper = ClockBuiltinWallpaper.defaultWallpaper;
+  double _clockFontSize = defaultClockFontSize;
+  int _clockFontWeight = defaultClockFontWeight;
 
   LauncherThemePreset get themePreset => _themePreset;
   bool get useCustomTheme => _useCustomTheme;
@@ -360,6 +369,14 @@ class LauncherSettingsController extends ChangeNotifier {
   String? get clockWallpaperPath => _clockWallpaperPath;
   ClockBuiltinWallpaper get clockBuiltinWallpaper => _clockBuiltinWallpaper;
   String get clockBuiltinWallpaperAsset => _clockBuiltinWallpaper.assetPath;
+  double get clockFontSize => _clockFontSize;
+  int get clockFontWeight => _clockFontWeight;
+  FontWeight get clockFontWeightValue => FontWeight.values.firstWhere(
+        (weight) => weight.value == _clockFontWeight,
+        orElse: () => FontWeight.w300,
+      );
+  double get clockSecondsFontSize => (_clockFontSize * 22 / 64).clamp(14.0, 34.0);
+  double get clockDateFontSize => (_clockFontSize * 13 / 64).clamp(11.0, 18.0);
   bool get hasCustomClockWallpaper =>
       _clockWallpaperPath != null && _clockWallpaperPath!.isNotEmpty;
   bool get isDefaultClockWallpaper =>
@@ -402,6 +419,11 @@ class LauncherSettingsController extends ChangeNotifier {
         (rawClockWallpaper == null || rawClockWallpaper.isEmpty) ? null : rawClockWallpaper;
     _clockBuiltinWallpaper =
         ClockBuiltinWallpaper.fromKey(p.getString(_kClockBuiltinWallpaper));
+    _clockFontSize = (p.getDouble(_kClockFontSize) ?? defaultClockFontSize)
+        .clamp(minClockFontSize, maxClockFontSize);
+    _clockFontWeight = _normalizeClockFontWeight(
+      p.getInt(_kClockFontWeight) ?? defaultClockFontWeight,
+    );
 
     _applyImageCachePolicy();
     notifyListeners();
@@ -615,5 +637,24 @@ class LauncherSettingsController extends ChangeNotifier {
 
   Future<void> restoreDefaultClockWallpaper() async {
     await setClockBuiltinWallpaper(ClockBuiltinWallpaper.defaultWallpaper);
+  }
+
+  Future<void> setClockFontSize(double value) async {
+    _clockFontSize = value.clamp(minClockFontSize, maxClockFontSize);
+    await _prefs?.setDouble(_kClockFontSize, _clockFontSize);
+    notifyListeners();
+  }
+
+  Future<void> setClockFontWeight(int value) async {
+    _clockFontWeight = _normalizeClockFontWeight(value);
+    await _prefs?.setInt(_kClockFontWeight, _clockFontWeight);
+    notifyListeners();
+  }
+
+  static int _normalizeClockFontWeight(int value) {
+    if (clockFontWeightOptions.contains(value)) return value;
+    return clockFontWeightOptions.reduce(
+      (best, option) => (option - value).abs() < (best - value).abs() ? option : best,
+    );
   }
 }

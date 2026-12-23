@@ -28,6 +28,8 @@ void main() {
       expect(controller.hasCustomClockWallpaper, isFalse);
       expect(controller.clockBuiltinWallpaper.key, ClockBuiltinWallpaper.defaultWallpaper.key);
       expect(controller.isDefaultClockWallpaper, isTrue);
+      expect(controller.clockFontSize, LauncherSettingsController.defaultClockFontSize);
+      expect(controller.clockFontWeight, LauncherSettingsController.defaultClockFontWeight);
 
       await controller.setThemePreset(LauncherThemePreset.amberGold);
       await controller.setCornerRadius(24.0);
@@ -42,6 +44,8 @@ void main() {
       await controller.setForceCar2dDisplay(true);
       await controller.setDockBadgeText('TIGUAN');
       await controller.setClockWallpaperPath('/tmp/clock_wallpaper.jpg');
+      await controller.setClockFontSize(80);
+      await controller.setClockFontWeight(600);
 
       final reloaded = LauncherSettingsController();
       await reloaded.load();
@@ -62,6 +66,8 @@ void main() {
       expect(reloaded.dockBadgeText, 'TIGUAN');
       expect(reloaded.clockWallpaperPath, '/tmp/clock_wallpaper.jpg');
       expect(reloaded.hasCustomClockWallpaper, isTrue);
+      expect(reloaded.clockFontSize, 80);
+      expect(reloaded.clockFontWeight, 600);
 
       await reloaded.setClockBuiltinWallpaper(ClockBuiltinWallpaper.fromKey('pool'));
       final builtinReloaded = LauncherSettingsController();
@@ -281,6 +287,50 @@ void main() {
       expect(hueRect.top, greaterThanOrEqualTo(0));
       expect(hueRect.bottom, lessThanOrEqualTo(400));
       expect(find.byKey(const ValueKey('theme-role-surface-base')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('settings can adjust dashboard clock font size and weight',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await tester.tap(find.text('设置'));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.scrollUntilVisible(
+        find.text('时钟字体大小'),
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('时钟字体大小'), findsOneWidget);
+      expect(find.text('时钟字体粗细'), findsOneWidget);
+      expect(find.byKey(const ValueKey('clock-font-preview')), findsOneWidget);
+
+      await tester.ensureVisible(find.byKey(const ValueKey('clock-font-weight-700')));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.byKey(const ValueKey('clock-font-weight-700')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.clockFontWeight, 700);
+
+      await controller.setClockFontSize(84);
+      await tester.pump(const Duration(milliseconds: 100));
+      final preview = tester.widget<Text>(find.byKey(const ValueKey('clock-font-preview')));
+      expect(preview.style?.fontWeight, FontWeight.w700);
+
+      await tester.tap(find.text('桌面'));
+      await tester.pump(const Duration(milliseconds: 100));
+      final clock = tester.widget<Text>(find.byKey(const ValueKey('dashboard-clock-time')));
+      expect(clock.style?.fontSize, 84);
+      expect(clock.style?.fontWeight, FontWeight.w700);
       expect(tester.takeException(), isNull);
     });
 
