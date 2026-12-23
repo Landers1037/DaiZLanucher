@@ -248,7 +248,7 @@ class _Home3dPageState extends State<Home3dPage> {
                     icon: Icons.music_note_rounded,
                     label: '酷我音乐',
                     onTap: () => _launchFirstAvailable(
-                      const ['cn.kuwo.kwmusiccar', 'cn.kuwo.player', 'cn.kuwo.music'],
+                      const ['cn.kuwo.kwmusiccas', 'cn.kuwo.kwmusiccar', 'cn.kuwo.player', 'cn.kuwo.music'],
                       '酷我音乐',
                     ),
                   ),

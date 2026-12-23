@@ -23,6 +23,7 @@ class CarMediaNotificationService : NotificationListenerService() {
 
     companion object {
         val KUWO_PACKAGES = listOf(
+            "cn.kuwo.kwmusiccas",
             "cn.kuwo.player",
             "cn.kuwo.kwmusiccar",
             "cn.kuwo.music"
