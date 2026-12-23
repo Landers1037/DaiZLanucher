@@ -1,5 +1,6 @@
 package com.daiz.daiz_launcher.filament
 
+import android.app.ActivityManager
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -112,11 +113,24 @@ class Car3dRenderer(
     private var frameLoopScheduled = false
     private var isPaused = false
     private var isDisposed = false
+    private var is3dUnsupported = false
+    private var unsupportedReason: String? = null
     private var selectedAssetPath: String = TARGET_ASSET_PATH
     private var customModelFilePath: String? = null
 
     private var lastTouchX = 0f
     private var lastTouchY = 0f
+
+    private fun isOpenGlEs3Supported(): Boolean {
+        return try {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            val reqGlEsVersion = am?.deviceConfigurationInfo?.reqGlEsVersion ?: 0x20000
+            val major = (reqGlEsVersion ushr 16) and 0xffff
+            major >= 3
+        } catch (_: Throwable) {
+            true
+        }
+    }
 
     fun initialize(
         width: Int,
@@ -127,7 +141,6 @@ class Car3dRenderer(
         assetPath: String?,
         customPath: String?
     ): Map<String, Any> {
-        ensureFilamentInitialized()
         logicalWidth = width.coerceAtLeast(120)
         logicalHeight = height.coerceAtLeast(120)
         devicePixelRatio = dpr.coerceIn(1.0f, 3.0f)
@@ -136,17 +149,42 @@ class Car3dRenderer(
         selectedAssetPath = if (!assetPath.isNullOrBlank()) assetPath else TARGET_ASSET_PATH
         customModelFilePath = customPath
 
-        ensureEngineCreated()
-        updateSurfaceSize(forceRecreateSwapChain = true)
-        loadActiveModel()
-        wakeUp(2500L)
+        if (!isOpenGlEs3Supported()) {
+            is3dUnsupported = true
+            unsupportedReason = "当前设备 GPU 仅支持 OpenGL ES 2.0，已切换 2D 兼容模式"
+            loadedSource = "2d_fallback"
+            return mapOf(
+                "supported" to false,
+                "loadedSource" to loadedSource,
+                "reason" to (unsupportedReason ?: "")
+            )
+        }
 
-        return mapOf(
-            "textureId" to textureId,
-            "loadedSource" to loadedSource,
-            "renderWidth" to renderWidth,
-            "renderHeight" to renderHeight
-        )
+        return try {
+            ensureFilamentInitialized()
+            ensureEngineCreated()
+            updateSurfaceSize(forceRecreateSwapChain = true)
+            loadActiveModel()
+            wakeUp(2500L)
+
+            mapOf(
+                "supported" to true,
+                "textureId" to textureId,
+                "loadedSource" to loadedSource,
+                "renderWidth" to renderWidth,
+                "renderHeight" to renderHeight
+            )
+        } catch (t: Throwable) {
+            is3dUnsupported = true
+            unsupportedReason = "3D 渲染初始化失败，已切换 2D 兼容模式 (${t.javaClass.simpleName})"
+            loadedSource = "2d_fallback"
+            releaseGpuResources()
+            mapOf(
+                "supported" to false,
+                "loadedSource" to loadedSource,
+                "reason" to (unsupportedReason ?: "")
+            )
+        }
     }
 
     private fun ensureEngineCreated() {
@@ -336,6 +374,10 @@ class Car3dRenderer(
     ): Map<String, Any> {
         selectedAssetPath = if (!assetPath.isNullOrBlank()) assetPath else TARGET_ASSET_PATH
         customModelFilePath = customPath
+        if (is3dUnsupported) {
+            loadedSource = "2d_fallback"
+            return mapOf("loadedSource" to loadedSource)
+        }
         if (isPaused && engine == null) {
             val expectedSource = when {
                 !customPath.isNullOrBlank() && File(customPath).exists() -> "custom_file"
@@ -344,14 +386,21 @@ class Car3dRenderer(
             loadedSource = expectedSource
             return mapOf("loadedSource" to loadedSource)
         }
-        if (engine == null) {
-            ensureEngineCreated()
-            updateSurfaceSize(forceRecreateSwapChain = true)
+        return try {
+            if (engine == null) {
+                ensureEngineCreated()
+                updateSurfaceSize(forceRecreateSwapChain = true)
+            }
+            loadActiveModel()
+            resetCamera()
+            wakeUp(2500L)
+            mapOf("loadedSource" to loadedSource)
+        } catch (_: Throwable) {
+            is3dUnsupported = true
+            loadedSource = "2d_fallback"
+            releaseGpuResources()
+            mapOf("loadedSource" to loadedSource)
         }
-        loadActiveModel()
-        resetCamera()
-        wakeUp(2500L)
-        return mapOf("loadedSource" to loadedSource)
     }
 
     private fun loadActiveModel() {
@@ -467,17 +516,23 @@ class Car3dRenderer(
     }
 
     fun onPageVisibilityChanged(visible: Boolean) {
-        if (isDisposed) return
+        if (isDisposed || is3dUnsupported) return
         if (visible) {
             isPaused = false
-            if (engine == null) {
-                ensureEngineCreated()
-                updateSurfaceSize(forceRecreateSwapChain = true)
-                loadActiveModel()
-            } else if (swapChain == null) {
-                updateSurfaceSize(forceRecreateSwapChain = true)
+            try {
+                if (engine == null) {
+                    ensureEngineCreated()
+                    updateSurfaceSize(forceRecreateSwapChain = true)
+                    loadActiveModel()
+                } else if (swapChain == null) {
+                    updateSurfaceSize(forceRecreateSwapChain = true)
+                }
+                wakeUp(2000L)
+            } catch (_: Throwable) {
+                is3dUnsupported = true
+                loadedSource = "2d_fallback"
+                releaseGpuResources()
             }
-            wakeUp(2000L)
         } else {
             isPaused = true
             stopFrameLoop()

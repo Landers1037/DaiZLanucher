@@ -44,11 +44,9 @@ $env:PATH = "$env:ANDROID_HOME\platform-tools;$env:ANDROID_HOME\cmdline-tools\la
 
 ## Android 兼容目标
 
-- 目标：开发兼容 **Android 10+** 的应用。
-- Android 10 对应 API 29；本机已安装 `platforms\android-29`。
-- Flutter 3.47.5 新建项目默认：`minSdkVersion = 24`，`compileSdkVersion = 36`，`targetSdkVersion = 36`。
-- 保持 `minSdk` 不高于 29，即可覆盖 Android 10 及更新系统。
-- 当前模拟器是 API 37，没有 Android 10 系统镜像。要在本机验证 Android 10，需要另装 API 29 system image，或连接 Android 10 真机。
+- 目标：开发兼容 **Android 7.0+** 的应用（已针对全志 T3 / K2001N 等老款车机优化）。
+- Android 7.0 对应 API 24（Flutter 3.47.5 默认 `minSdkVersion = 24`）；本机无需另装 `platforms\android-24`，使用现有 `compileSdk = 37` + `minSdk = 24` 即可向下兼容打包。
+- 保持 `minSdk = 24`，即可覆盖 Android 7.0/7.1、8.0+ 及更新系统；若需在本机模拟器验证低版本 Android，需另装对应 API 的 system image，或直接连接真机/车机调试。
 
 ## 常用检查命令
 

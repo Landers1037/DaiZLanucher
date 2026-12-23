@@ -16,11 +16,18 @@ android {
 
     defaultConfig {
         applicationId = "com.daiz.daiz_launcher"
-        // Android 10+ (API 29)
-        minSdk = 29
+        // Android 7.0+ (API 24)
+        minSdk = 24
         targetSdk = 36
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+    }
+
+    signingConfigs {
+        getByName("debug") {
+            enableV1Signing = true
+            enableV2Signing = true
+        }
     }
 
     buildTypes {

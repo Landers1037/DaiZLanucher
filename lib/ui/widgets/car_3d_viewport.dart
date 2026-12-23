@@ -23,6 +23,8 @@ class Car3dViewportState extends State<Car3dViewport> {
 
   int? _textureId;
   bool _initializing = false;
+  bool _unsupported = false;
+  String? _fallbackReason;
   Size _lastSize = Size.zero;
   double _lastScale = 1.0;
   String? _lastAssetPath;
@@ -79,7 +81,7 @@ class Car3dViewportState extends State<Car3dViewport> {
   Future<void> resetCamera() => _bridge.resetCamera();
 
   Future<void> _ensureInitialized(Size size, double dpr) async {
-    if (_initializing || _textureId != null) return;
+    if (_initializing || _textureId != null || _unsupported) return;
     if (size.width < 100 || size.height < 100) return;
 
     _initializing = true;
@@ -97,6 +99,14 @@ class Car3dViewportState extends State<Car3dViewport> {
 
     if (!mounted) return;
     if (result != null) {
+      if (!result.supported || result.textureId == null) {
+        setState(() {
+          _unsupported = true;
+          _fallbackReason = result.reason;
+        });
+        widget.onModelLoaded?.call(result.loadedSource);
+        return;
+      }
       setState(() => _textureId = result.textureId);
       widget.onModelLoaded?.call(result.loadedSource);
       if (!widget.isVisible) {
@@ -129,6 +139,38 @@ class Car3dViewportState extends State<Car3dViewport> {
               _bridge.resize(size.width.round(), size.height.round(), dpr);
             }
           });
+        }
+
+        if (_unsupported) {
+          return Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.directions_car_filled_rounded,
+                  size: 88,
+                  color: widget.settings.themePreset.accent.withValues(alpha: 0.78),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  widget.settings.homeCarModel.label,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  _fallbackReason ?? '已自动切换 2D 兼容视图（OpenGL ES 2.0）',
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.62),
+                    fontSize: 12,
+                  ),
+                ),
+              ],
+            ),
+          );
         }
 
         if (_textureId == null) {

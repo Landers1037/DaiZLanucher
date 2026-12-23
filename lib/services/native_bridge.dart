@@ -3,12 +3,16 @@ import 'package:flutter/services.dart';
 
 class Car3dInitResult {
   const Car3dInitResult({
-    required this.textureId,
+    required this.supported,
+    this.textureId,
     required this.loadedSource,
+    this.reason,
   });
 
-  final int textureId;
+  final bool supported;
+  final int? textureId;
   final String loadedSource;
+  final String? reason;
 }
 
 Future<T?> _invokeSafely<T>(
@@ -20,6 +24,8 @@ Future<T?> _invokeSafely<T>(
     return await channel.invokeMethod<T>(method, arguments);
   } on MissingPluginException {
     // Non-Android / widget test environment without native plugin bindings.
+    return null;
+  } on PlatformException {
     return null;
   }
 }
@@ -46,13 +52,29 @@ class Car3dBridge {
         'assetPath': assetPath,
         'customModelPath': customModelPath,
       });
-      if (res == null || res['textureId'] == null) return null;
+      if (res == null) return null;
+      final supported = res['supported'] as bool? ?? (res['textureId'] != null);
+      if (!supported) {
+        return Car3dInitResult(
+          supported: false,
+          loadedSource: res['loadedSource'] as String? ?? '2d_fallback',
+          reason: res['reason'] as String?,
+        );
+      }
+      if (res['textureId'] == null) return null;
       return Car3dInitResult(
+        supported: true,
         textureId: (res['textureId'] as num).toInt(),
         loadedSource: res['loadedSource'] as String? ?? 'demo_suv',
       );
     } on MissingPluginException {
       return null;
+    } on PlatformException catch (e) {
+      return Car3dInitResult(
+        supported: false,
+        loadedSource: '2d_fallback',
+        reason: e.message,
+      );
     }
   }
 

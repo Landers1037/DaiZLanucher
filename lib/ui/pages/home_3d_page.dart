@@ -73,6 +73,9 @@ class _Home3dPageState extends State<Home3dPage> {
   }
 
   String _modelLabel() {
+    if (_loadedSource == '2d_fallback') {
+      return '2D 兼容模式';
+    }
     if (_loadedSource == 'custom_file' && widget.settings.customModelPath != null) {
       return '已载入自定义 3D 模型';
     }
