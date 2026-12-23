@@ -616,6 +616,17 @@ class _SettingsPageState extends State<SettingsPage> {
                     ),
                   );
                 }),
+                SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('使用 2D 车辆展示', style: TextStyle(color: Colors.white)),
+                  subtitle: Text(
+                    '开启后主页固定显示流线型 2D 车身与边缘跑马灯，方便在支持 3D 的设备上调试',
+                    style: TextStyle(color: Colors.white.withValues(alpha: 0.62), fontSize: 12),
+                  ),
+                  value: s.forceCar2dDisplay,
+                  activeTrackColor: accent,
+                  onChanged: (v) => s.setForceCar2dDisplay(v),
+                ),
                 const SizedBox(height: 6),
                 Row(
                   children: [

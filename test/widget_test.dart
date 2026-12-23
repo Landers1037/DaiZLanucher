@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:daiz_launcher/main.dart';
 import 'package:daiz_launcher/services/weather_service.dart';
 import 'package:daiz_launcher/state/launcher_settings.dart';
+import 'package:daiz_launcher/ui/widgets/car_2d_silhouette.dart';
 
 void main() {
   group('LauncherSettingsController tests', () {
@@ -19,6 +20,7 @@ void main() {
       expect(controller.performanceTier, PerformanceTier.medium);
       expect(controller.appLibraryLayout, AppLibraryLayoutMode.verticalScroll);
       expect(controller.homeCarModel, HomeCarModel.tiguan2014);
+      expect(controller.forceCar2dDisplay, isFalse);
       expect(controller.dockBadgeText, 'CAR');
       expect(controller.clockWallpaperPath, isNull);
       expect(controller.hasCustomClockWallpaper, isFalse);
@@ -35,6 +37,7 @@ void main() {
       await controller.setAppsBackground(BackgroundPreset.emeraldForest);
       await controller.setAppLibraryLayout(AppLibraryLayoutMode.horizontalPaged);
       await controller.setHomeCarModel(HomeCarModel.porsche911Turbo2002);
+      await controller.setForceCar2dDisplay(true);
       await controller.setDockBadgeText('TIGUAN');
       await controller.setClockWallpaperPath('/tmp/clock_wallpaper.jpg');
 
@@ -51,6 +54,7 @@ void main() {
       expect(reloaded.appsBgPreset, BackgroundPreset.emeraldForest);
       expect(reloaded.appLibraryLayout, AppLibraryLayoutMode.horizontalPaged);
       expect(reloaded.homeCarModel, HomeCarModel.porsche911Turbo2002);
+      expect(reloaded.forceCar2dDisplay, isTrue);
       expect(reloaded.dockBadgeText, 'TIGUAN');
       expect(reloaded.clockWallpaperPath, '/tmp/clock_wallpaper.jpg');
       expect(reloaded.hasCustomClockWallpaper, isTrue);
@@ -361,6 +365,108 @@ void main() {
       }
       expect(controller.isDefaultClockWallpaper, isTrue);
       expect(controller.clockWallpaperPath, isNull);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('home shows 2d silhouette when 3d rendering is unsupported', (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      const channel = MethodChannel('daiz_launcher/car3d');
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'init') {
+          return <String, Object>{
+            'supported': false,
+            'loadedSource': '2d_fallback',
+            'reason': '当前设备 GPU 仅支持 OpenGL ES 2.0，已切换 2D 兼容模式',
+          };
+        }
+        return null;
+      });
+      addTearDown(() {
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
+      });
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 120));
+
+      expect(find.byKey(const ValueKey('car-2d-silhouette')), findsOneWidget);
+      expect(find.text('2D 兼容模式'), findsOneWidget);
+      expect(find.text('当前设备 GPU 仅支持 OpenGL ES 2.0，已切换 2D 兼容模式'), findsNothing);
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('settings can force home car view into 2d display', (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const ValueKey('car-2d-silhouette')), findsNothing);
+
+      await tester.tap(find.text('设置'));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.scrollUntilVisible(
+        find.text('使用 2D 车辆展示'),
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(find.text('使用 2D 车辆展示'));
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.tap(find.text('使用 2D 车辆展示'));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.forceCar2dDisplay, isTrue);
+
+      await tester.tap(find.text('主页'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(find.byKey(const ValueKey('car-2d-silhouette')), findsOneWidget);
+      expect(find.text('2D 展示'), findsOneWidget);
+      expect(find.text('已在设置中切换为 2D 展示'), findsNothing);
+      expect(find.text('2014 款大众途观'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('2d silhouette fallback paints a looping body highlight', (tester) async {
+      tester.view.physicalSize = const Size(800, 400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            backgroundColor: Colors.black,
+            body: Car2dSilhouette(
+              settings: controller,
+              animate: true,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(find.byKey(const ValueKey('car-2d-silhouette')), findsOneWidget);
+      expect(find.text('2014 款大众途观'), findsNothing);
+
+      await tester.pump(const Duration(milliseconds: 700));
       expect(tester.takeException(), isNull);
     });
   });

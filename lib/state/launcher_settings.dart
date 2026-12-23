@@ -228,6 +228,7 @@ class LauncherSettingsController extends ChangeNotifier {
   static const _kBgDimOpacity = 'bg_dim_opacity';
   static const _kCustomModelPath = 'custom_model_path';
   static const _kHomeCarModel = 'home_car_model';
+  static const _kForceCar2dDisplay = 'force_car_2d_display';
   static const _kAppLibraryLayout = 'app_library_layout';
   static const _kDockBadgeText = 'dock_badge_text';
   static const _kClockWallpaperPath = 'clock_wallpaper_path';
@@ -254,6 +255,7 @@ class LauncherSettingsController extends ChangeNotifier {
   double _bgDimOpacity = 0.25;
   String? _customModelPath;
   HomeCarModel _homeCarModel = HomeCarModel.tiguan2014;
+  bool _forceCar2dDisplay = false;
   AppLibraryLayoutMode _appLibraryLayout = AppLibraryLayoutMode.verticalScroll;
   String _dockBadgeText = 'CAR';
   String? _clockWallpaperPath;
@@ -277,6 +279,7 @@ class LauncherSettingsController extends ChangeNotifier {
   double get bgDimOpacity => _bgDimOpacity;
   String? get customModelPath => _customModelPath;
   HomeCarModel get homeCarModel => _homeCarModel;
+  bool get forceCar2dDisplay => _forceCar2dDisplay;
   AppLibraryLayoutMode get appLibraryLayout => _appLibraryLayout;
   String get dockBadgeText => _dockBadgeText;
   String? get clockWallpaperPath => _clockWallpaperPath;
@@ -311,6 +314,7 @@ class LauncherSettingsController extends ChangeNotifier {
     _bgDimOpacity = (p.getDouble(_kBgDimOpacity) ?? 0.25).clamp(0.05, 0.75);
     _customModelPath = p.getString(_kCustomModelPath);
     _homeCarModel = HomeCarModel.fromKey(p.getString(_kHomeCarModel));
+    _forceCar2dDisplay = p.getBool(_kForceCar2dDisplay) ?? false;
     _appLibraryLayout = AppLibraryLayoutMode.fromKey(p.getString(_kAppLibraryLayout));
     final rawBadge = p.getString(_kDockBadgeText)?.trim();
     _dockBadgeText = (rawBadge == null || rawBadge.isEmpty) ? 'CAR' : rawBadge;
@@ -443,6 +447,12 @@ class LauncherSettingsController extends ChangeNotifier {
     _customModelPath = null;
     await _prefs?.setString(_kHomeCarModel, model.key);
     await _prefs?.remove(_kCustomModelPath);
+    notifyListeners();
+  }
+
+  Future<void> setForceCar2dDisplay(bool enabled) async {
+    _forceCar2dDisplay = enabled;
+    await _prefs?.setBool(_kForceCar2dDisplay, enabled);
     notifyListeners();
   }
 

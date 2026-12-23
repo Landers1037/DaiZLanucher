@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:daiz_launcher/services/native_bridge.dart';
 import 'package:daiz_launcher/state/launcher_settings.dart';
+import 'package:daiz_launcher/ui/widgets/car_2d_silhouette.dart';
 
 class Car3dViewport extends StatefulWidget {
   const Car3dViewport({
@@ -24,13 +25,16 @@ class Car3dViewportState extends State<Car3dViewport> {
   int? _textureId;
   bool _initializing = false;
   bool _unsupported = false;
-  String? _fallbackReason;
   Size _lastSize = Size.zero;
   double _lastScale = 1.0;
   String? _lastAssetPath;
   String? _lastCustomPath;
   PerformanceTier? _lastTier;
   bool? _lastAutoRotate;
+  bool _lastForce2d = false;
+  String _last3dSource = 'none';
+
+  bool get _show2d => widget.settings.forceCar2dDisplay || _unsupported;
 
   @override
   void initState() {
@@ -39,12 +43,30 @@ class Car3dViewportState extends State<Car3dViewport> {
     _lastAutoRotate = widget.settings.autoRotate3d;
     _lastAssetPath = widget.settings.homeCarModel.assetPath;
     _lastCustomPath = widget.settings.customModelPath;
+    _lastForce2d = widget.settings.forceCar2dDisplay;
+    if (_lastForce2d) {
+      _notifyModelLoaded('2d_fallback');
+    }
   }
 
   @override
   void didUpdateWidget(covariant Car3dViewport oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.isVisible != widget.isVisible) {
+    final force2d = widget.settings.forceCar2dDisplay;
+    if (force2d != _lastForce2d) {
+      _lastForce2d = force2d;
+      if (force2d) {
+        _bridge.setVisibility(false);
+        _notifyModelLoaded('2d_fallback');
+      } else if (_textureId != null && !_unsupported) {
+        _bridge.setVisibility(widget.isVisible);
+        _notifyModelLoaded(_last3dSource);
+      } else if (!_unsupported) {
+        _textureId = null;
+      }
+    }
+
+    if (oldWidget.isVisible != widget.isVisible && !_show2d) {
       _bridge.setVisibility(widget.isVisible);
     }
 
@@ -64,8 +86,16 @@ class Car3dViewportState extends State<Car3dViewport> {
     if (nextAssetPath != _lastAssetPath || nextModelPath != _lastCustomPath) {
       _lastAssetPath = nextAssetPath;
       _lastCustomPath = nextModelPath;
-      _reloadModel();
+      if (!_show2d) {
+        _reloadModel();
+      }
     }
+  }
+
+  void _notifyModelLoaded(String source) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) widget.onModelLoaded?.call(source);
+    });
   }
 
   Future<void> _reloadModel() async {
@@ -74,6 +104,7 @@ class Car3dViewportState extends State<Car3dViewport> {
       customModelPath: widget.settings.customModelPath,
     );
     if (mounted && source != null) {
+      _last3dSource = source;
       widget.onModelLoaded?.call(source);
     }
   }
@@ -81,7 +112,7 @@ class Car3dViewportState extends State<Car3dViewport> {
   Future<void> resetCamera() => _bridge.resetCamera();
 
   Future<void> _ensureInitialized(Size size, double dpr) async {
-    if (_initializing || _textureId != null || _unsupported) return;
+    if (_show2d || _initializing || _textureId != null || _unsupported) return;
     if (size.width < 100 || size.height < 100) return;
 
     _initializing = true;
@@ -102,12 +133,12 @@ class Car3dViewportState extends State<Car3dViewport> {
       if (!result.supported || result.textureId == null) {
         setState(() {
           _unsupported = true;
-          _fallbackReason = result.reason;
         });
         widget.onModelLoaded?.call(result.loadedSource);
         return;
       }
       setState(() => _textureId = result.textureId);
+      _last3dSource = result.loadedSource;
       widget.onModelLoaded?.call(result.loadedSource);
       if (!widget.isVisible) {
         _bridge.setVisibility(false);
@@ -127,12 +158,13 @@ class Car3dViewportState extends State<Car3dViewport> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final size = Size(constraints.maxWidth, constraints.maxHeight);
-        if (_textureId == null) {
+        if (!_show2d && _textureId == null) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted) _ensureInitialized(size, dpr);
           });
-        } else if ((size.width - _lastSize.width).abs() > 2 ||
-            (size.height - _lastSize.height).abs() > 2) {
+        } else if (!_show2d &&
+            ((size.width - _lastSize.width).abs() > 2 ||
+                (size.height - _lastSize.height).abs() > 2)) {
           _lastSize = size;
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted) {
@@ -141,35 +173,10 @@ class Car3dViewportState extends State<Car3dViewport> {
           });
         }
 
-        if (_unsupported) {
-          return Center(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.directions_car_filled_rounded,
-                  size: 88,
-                  color: widget.settings.themePreset.accent.withValues(alpha: 0.78),
-                ),
-                const SizedBox(height: 10),
-                Text(
-                  widget.settings.homeCarModel.label,
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  _fallbackReason ?? '已自动切换 2D 兼容视图（OpenGL ES 2.0）',
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.62),
-                    fontSize: 12,
-                  ),
-                ),
-              ],
-            ),
+        if (_show2d) {
+          return Car2dSilhouette(
+            settings: widget.settings,
+            animate: widget.isVisible,
           );
         }
 

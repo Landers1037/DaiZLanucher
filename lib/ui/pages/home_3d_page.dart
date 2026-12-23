@@ -73,6 +73,9 @@ class _Home3dPageState extends State<Home3dPage> {
   }
 
   String _modelLabel() {
+    if (widget.settings.forceCar2dDisplay) {
+      return '2D 展示';
+    }
     if (_loadedSource == '2d_fallback') {
       return '2D 兼容模式';
     }
