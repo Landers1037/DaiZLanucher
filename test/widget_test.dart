@@ -20,6 +20,10 @@ void main() {
       expect(controller.appLibraryLayout, AppLibraryLayoutMode.verticalScroll);
       expect(controller.homeCarModel, HomeCarModel.tiguan2014);
       expect(controller.dockBadgeText, 'CAR');
+      expect(controller.clockWallpaperPath, isNull);
+      expect(controller.hasCustomClockWallpaper, isFalse);
+      expect(controller.clockBuiltinWallpaper.key, ClockBuiltinWallpaper.defaultWallpaper.key);
+      expect(controller.isDefaultClockWallpaper, isTrue);
 
       await controller.setThemePreset(LauncherThemePreset.amberGold);
       await controller.setCornerRadius(24.0);
@@ -32,6 +36,7 @@ void main() {
       await controller.setAppLibraryLayout(AppLibraryLayoutMode.horizontalPaged);
       await controller.setHomeCarModel(HomeCarModel.porsche911Turbo2002);
       await controller.setDockBadgeText('TIGUAN');
+      await controller.setClockWallpaperPath('/tmp/clock_wallpaper.jpg');
 
       final reloaded = LauncherSettingsController();
       await reloaded.load();
@@ -47,6 +52,21 @@ void main() {
       expect(reloaded.appLibraryLayout, AppLibraryLayoutMode.horizontalPaged);
       expect(reloaded.homeCarModel, HomeCarModel.porsche911Turbo2002);
       expect(reloaded.dockBadgeText, 'TIGUAN');
+      expect(reloaded.clockWallpaperPath, '/tmp/clock_wallpaper.jpg');
+      expect(reloaded.hasCustomClockWallpaper, isTrue);
+
+      await reloaded.setClockBuiltinWallpaper(ClockBuiltinWallpaper.fromKey('pool'));
+      final builtinReloaded = LauncherSettingsController();
+      await builtinReloaded.load();
+      expect(builtinReloaded.clockWallpaperPath, isNull);
+      expect(builtinReloaded.hasCustomClockWallpaper, isFalse);
+      expect(builtinReloaded.clockBuiltinWallpaper.key, 'pool');
+      expect(builtinReloaded.clockBuiltinWallpaperAsset, 'assets/wallpaper/5.jpeg');
+
+      await builtinReloaded.restoreDefaultClockWallpaper();
+      expect(builtinReloaded.clockWallpaperPath, isNull);
+      expect(builtinReloaded.hasCustomClockWallpaper, isFalse);
+      expect(builtinReloaded.isDefaultClockWallpaper, isTrue);
     });
 
     test('autoRotate3d is only active on high tier', () async {
@@ -112,6 +132,8 @@ void main() {
       await tester.tap(find.text('桌面'));
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.text('酷我音乐 · 待机'), findsOneWidget);
+      expect(find.byTooltip('配置时钟壁纸'), findsOneWidget);
+      expect(find.byKey(const ValueKey('clock-wallpaper-default')), findsWidgets);
 
       // 关闭天气显示后验证桌面提示
       await controller.setShowWeather(false);
@@ -123,11 +145,20 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.text('桌面设置'), findsOneWidget);
       await tester.scrollUntilVisible(
-        find.text('性能设置（2GB 车机优化）'),
+        find.text('桌面左侧时钟壁纸'),
         300,
         scrollable: find.byType(Scrollable).first,
       );
-      expect(find.text('性能设置（2GB 车机优化）'), findsOneWidget);
+      expect(find.text('桌面左侧时钟壁纸'), findsOneWidget);
+      expect(find.text('海边依偎'), findsWidgets);
+      expect(find.text('当前使用默认壁纸，已自动铺满组件背景'), findsOneWidget);
+      await tester.ensureVisible(find.byKey(const ValueKey('clock-builtin-meadow')));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.byKey(const ValueKey('clock-builtin-meadow')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.clockBuiltinWallpaper.key, 'meadow');
+      expect(find.text('当前使用内置壁纸「草地骑行」，已自动铺满组件背景'), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('dashboard renders cleanly on compact 800x400 car screen without overflow',
@@ -289,6 +320,47 @@ void main() {
         await tester.pump(const Duration(milliseconds: 50));
       }
       expect(controller.dockBadgeText, 'CAR');
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('clock wallpaper can switch builtin images and restore default',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+      await controller.setClockWallpaperPath('/tmp/custom_clock.jpg');
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await tester.tap(find.text('桌面'));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.byTooltip('配置时钟壁纸'));
+      for (var i = 0; i < 12; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(find.text('切换时钟壁纸'), findsOneWidget);
+      expect(find.text('从本机相册选图'), findsOneWidget);
+      expect(find.text('恢复默认'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('clock-builtin-pool')));
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(controller.hasCustomClockWallpaper, isFalse);
+      expect(controller.clockBuiltinWallpaper.key, 'pool');
+
+      await tester.tap(find.text('恢复默认'));
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(controller.isDefaultClockWallpaper, isTrue);
+      expect(controller.clockWallpaperPath, isNull);
       expect(tester.takeException(), isNull);
     });
   });

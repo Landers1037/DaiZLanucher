@@ -3,6 +3,7 @@ import 'package:daiz_launcher/services/native_bridge.dart';
 import 'package:daiz_launcher/services/weather_service.dart';
 import 'package:daiz_launcher/state/launcher_settings.dart';
 import 'package:daiz_launcher/ui/widgets/car_surface_card.dart';
+import 'package:daiz_launcher/ui/widgets/clock_wallpaper.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({
@@ -49,6 +50,16 @@ class _SettingsPageState extends State<SettingsPage> {
         customPath: path,
       );
     }
+  }
+
+  Future<void> _pickClockWallpaper() async {
+    final path = await _systemBridge.pickWallpaper('clock');
+    if (path == null || !mounted) return;
+    await widget.settings.setClockWallpaperPath(path);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('已更新左侧时钟壁纸')),
+    );
   }
 
   Future<void> _pickCustomGlb() async {
@@ -508,6 +519,15 @@ class _SettingsPageState extends State<SettingsPage> {
                   onSelectPreset: (p) => s.setAppsBackground(p),
                   onPickLocalImage: () => _pickWallpaper(false),
                 ),
+                const SizedBox(height: 16),
+                _ClockWallpaperPicker(
+                  settings: s,
+                  accent: accent,
+                  radius: s.cornerRadius,
+                  onPickLocalImage: _pickClockWallpaper,
+                  onRestoreDefault: () => s.restoreDefaultClockWallpaper(),
+                  onSelectBuiltin: s.setClockBuiltinWallpaper,
+                ),
                 const SizedBox(height: 14),
                 Row(
                   children: [
@@ -735,6 +755,117 @@ class _BackgroundPickerRow extends StatelessWidget {
               style: TextStyle(color: accent, fontSize: 12),
             ),
           ),
+      ],
+    );
+  }
+}
+
+class _ClockWallpaperPicker extends StatelessWidget {
+  const _ClockWallpaperPicker({
+    required this.settings,
+    required this.accent,
+    required this.radius,
+    required this.onPickLocalImage,
+    required this.onRestoreDefault,
+    required this.onSelectBuiltin,
+  });
+
+  final LauncherSettingsController settings;
+  final Color accent;
+  final double radius;
+  final VoidCallback onPickLocalImage;
+  final VoidCallback onRestoreDefault;
+  final ValueChanged<ClockBuiltinWallpaper> onSelectBuiltin;
+
+  String _statusText() {
+    if (settings.hasCustomClockWallpaper) {
+      return '当前使用自定义时钟壁纸，已自动铺满组件背景';
+    }
+    if (settings.isDefaultClockWallpaper) {
+      return '当前使用默认壁纸，已自动铺满组件背景';
+    }
+    return '当前使用内置壁纸「${settings.clockBuiltinWallpaper.label}」，已自动铺满组件背景';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            const Expanded(
+              child: Text(
+                '桌面左侧时钟壁纸',
+                style: TextStyle(color: Colors.white, fontSize: 14),
+              ),
+            ),
+            if (!settings.isDefaultClockWallpaper)
+              TextButton(
+                onPressed: onRestoreDefault,
+                child: const Text('恢复默认'),
+              ),
+            TextButton.icon(
+              onPressed: onPickLocalImage,
+              icon: Icon(Icons.photo_library_outlined, size: 16, color: accent),
+              label: Text('从本机相册选图', style: TextStyle(color: accent, fontSize: 13)),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 10,
+          runSpacing: 10,
+          children: ClockBuiltinWallpaper.values.map((wallpaper) {
+            final selected = !settings.hasCustomClockWallpaper &&
+                settings.clockBuiltinWallpaper.key == wallpaper.key;
+            return ClockBuiltinWallpaperThumb(
+              wallpaper: wallpaper,
+              selected: selected,
+              accent: accent,
+              radius: (radius - 4).clamp(6.0, 18.0),
+              onTap: () => onSelectBuiltin(wallpaper),
+            );
+          }).toList(),
+        ),
+        const SizedBox(height: 10),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(radius),
+          child: SizedBox(
+            height: 148,
+            width: double.infinity,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                ClockWallpaperBackdrop(settings: settings, cacheWidth: 640),
+                const DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [Color(0x33000000), Color(0x99000000)],
+                    ),
+                  ),
+                ),
+                Align(
+                  alignment: Alignment.bottomLeft,
+                  child: Padding(
+                    padding: const EdgeInsets.all(10),
+                    child: Text(
+                      _statusText(),
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        shadows: [Shadow(color: Colors.black54, blurRadius: 8)],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
       ],
     );
   }

@@ -4,6 +4,7 @@ import 'package:daiz_launcher/services/native_bridge.dart';
 import 'package:daiz_launcher/services/weather_service.dart';
 import 'package:daiz_launcher/state/launcher_settings.dart';
 import 'package:daiz_launcher/ui/widgets/car_surface_card.dart';
+import 'package:daiz_launcher/ui/widgets/clock_wallpaper.dart';
 
 class DashboardPage extends StatefulWidget {
   const DashboardPage({
@@ -27,6 +28,7 @@ class DashboardPage extends StatefulWidget {
 
 class _DashboardPageState extends State<DashboardPage> {
   final MediaBridge _mediaBridge = MediaBridge();
+  final SystemBridge _systemBridge = SystemBridge();
   StreamSubscription<MediaPlaybackState>? _mediaSub;
   MediaPlaybackState _media = MediaPlaybackState.empty();
 
@@ -71,6 +73,24 @@ class _DashboardPageState extends State<DashboardPage> {
     _clockTimer.cancel();
     _mediaSub?.cancel();
     super.dispose();
+  }
+
+  Future<void> _pickClockWallpaper() async {
+    final path = await _systemBridge.pickWallpaper('clock');
+    if (path == null || !mounted) return;
+    await widget.settings.setClockWallpaperPath(path);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('已更新左侧时钟壁纸')),
+    );
+  }
+
+  Future<void> _openClockWallpaperPicker() async {
+    await showClockWallpaperPickerDialog(
+      context: context,
+      settings: widget.settings,
+      onPickLocalImage: _pickClockWallpaper,
+    );
   }
 
   @override
@@ -122,7 +142,7 @@ class _DashboardPageState extends State<DashboardPage> {
     final amPm = settings.use24Hour ? '' : (_now.hour >= 12 ? ' PM' : ' AM');
     const weekdays = ['星期一', '星期二', '星期三', '星期四', '星期五', '星期六', '星期日'];
 
-    return CarSurfaceCard(
+    return ClockWallpaperCard(
       settings: settings,
       padding: const EdgeInsets.all(18),
       child: Column(
@@ -137,7 +157,7 @@ class _DashboardPageState extends State<DashboardPage> {
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                     decoration: BoxDecoration(
-                      color: accent.withValues(alpha: 0.18),
+                      color: Colors.black.withValues(alpha: 0.28),
                       borderRadius: BorderRadius.circular(20),
                     ),
                     child: Text(
@@ -153,13 +173,24 @@ class _DashboardPageState extends State<DashboardPage> {
                   ),
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 4),
               Text(
                 settings.use24Hour ? '24H' : '12H',
                 style: TextStyle(
-                  color: Colors.white.withValues(alpha: 0.45),
+                  color: Colors.white.withValues(alpha: 0.72),
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
+                ),
+              ),
+              IconButton(
+                tooltip: '配置时钟壁纸',
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                onPressed: _openClockWallpaperPicker,
+                icon: Icon(
+                  Icons.wallpaper_rounded,
+                  size: 18,
+                  color: Colors.white.withValues(alpha: 0.86),
                 ),
               ),
             ],
@@ -182,6 +213,7 @@ class _DashboardPageState extends State<DashboardPage> {
                     fontWeight: FontWeight.w300,
                     letterSpacing: 2,
                     height: 1.0,
+                    shadows: [Shadow(color: Colors.black54, blurRadius: 10)],
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -198,7 +230,7 @@ class _DashboardPageState extends State<DashboardPage> {
           ),
 
           const SizedBox(height: 14),
-          Divider(color: Colors.white.withValues(alpha: 0.1), height: 1),
+          Divider(color: Colors.white.withValues(alpha: 0.22), height: 1),
           const SizedBox(height: 14),
 
           // 天气卡片区域
@@ -221,7 +253,11 @@ class _DashboardPageState extends State<DashboardPage> {
           const SizedBox(width: 10),
           Text(
             '天气显示已关闭',
-            style: TextStyle(color: Colors.white.withValues(alpha: 0.6), fontSize: 14),
+            style: TextStyle(
+              color: Colors.white.withValues(alpha: 0.82),
+              fontSize: 14,
+              shadows: const [Shadow(color: Colors.black54, blurRadius: 8)],
+            ),
           ),
           const SizedBox(width: 10),
           TextButton(
@@ -247,7 +283,11 @@ class _DashboardPageState extends State<DashboardPage> {
               widget.weatherLoading
                   ? '正在获取 ${settings.weatherCity} 实时天气...'
                   : '${settings.weatherCity} 暂无天气缓存，点击右侧刷新',
-              style: TextStyle(color: Colors.white.withValues(alpha: 0.78), fontSize: 14),
+              style: TextStyle(
+                color: Colors.white.withValues(alpha: 0.9),
+                fontSize: 14,
+                shadows: const [Shadow(color: Colors.black54, blurRadius: 8)],
+              ),
             ),
           ),
           IconButton(
@@ -275,6 +315,7 @@ class _DashboardPageState extends State<DashboardPage> {
                 color: Colors.white,
                 fontSize: 38,
                 fontWeight: FontWeight.w600,
+                shadows: [Shadow(color: Colors.black54, blurRadius: 8)],
               ),
             ),
             const SizedBox(width: 12),
@@ -288,14 +329,16 @@ class _DashboardPageState extends State<DashboardPage> {
                       color: Colors.white,
                       fontSize: 17,
                       fontWeight: FontWeight.w600,
+                      shadows: [Shadow(color: Colors.black54, blurRadius: 8)],
                     ),
                   ),
                   if (settings.weatherFormat != WeatherDisplayFormat.compact)
                     Text(
                       '${w.cityName}${w.isCached ? " (缓存)" : ""}',
                       style: TextStyle(
-                        color: Colors.white.withValues(alpha: 0.65),
+                        color: Colors.white.withValues(alpha: 0.82),
                         fontSize: 13,
+                        shadows: const [Shadow(color: Colors.black54, blurRadius: 8)],
                       ),
                     ),
                 ],
@@ -588,7 +631,7 @@ class _WeatherMetaChip extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.08),
+        color: Colors.black.withValues(alpha: 0.28),
         borderRadius: BorderRadius.circular(10),
       ),
       child: Row(

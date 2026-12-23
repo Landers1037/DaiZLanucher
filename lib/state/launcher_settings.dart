@@ -158,6 +158,36 @@ enum HomeCarModel {
   }
 }
 
+class ClockBuiltinWallpaper {
+  const ClockBuiltinWallpaper(this.key, this.label, this.assetPath);
+
+  final String key;
+  final String label;
+  final String assetPath;
+
+  static const values = [
+    ClockBuiltinWallpaper('default', '海边依偎', 'assets/wallpaper/wallpaper.jpg'),
+    ClockBuiltinWallpaper('meadow', '草地骑行', 'assets/wallpaper/1.jpg'),
+    ClockBuiltinWallpaper('flowers', '花田小憩', 'assets/wallpaper/2.jpg'),
+    ClockBuiltinWallpaper('ferris', '摩天轮', 'assets/wallpaper/3.jpg'),
+    ClockBuiltinWallpaper('stickers', '圆点贴纸', 'assets/wallpaper/4.jpeg'),
+    ClockBuiltinWallpaper('pool', '泳池时光', 'assets/wallpaper/5.jpeg'),
+  ];
+
+  static const defaultWallpaper = ClockBuiltinWallpaper(
+    'default',
+    '海边依偎',
+    'assets/wallpaper/wallpaper.jpg',
+  );
+
+  static ClockBuiltinWallpaper fromKey(String? key) {
+    return values.firstWhere(
+      (e) => e.key == key,
+      orElse: () => defaultWallpaper,
+    );
+  }
+}
+
 enum BackgroundPreset {
   skyHorizon('sky_horizon', '晴空海平线（图1风格）', [Color(0xFF0C5D99), Color(0xFF2187C6), Color(0xFF91CEEE)]),
   deepNight('deep_night', '深夜极光暗调', [Color(0xFF050A14), Color(0xFF0D1B2A), Color(0xFF1B263B)]),
@@ -200,6 +230,9 @@ class LauncherSettingsController extends ChangeNotifier {
   static const _kHomeCarModel = 'home_car_model';
   static const _kAppLibraryLayout = 'app_library_layout';
   static const _kDockBadgeText = 'dock_badge_text';
+  static const _kClockWallpaperPath = 'clock_wallpaper_path';
+  static const _kClockBuiltinWallpaper = 'clock_builtin_wallpaper';
+  static const defaultClockWallpaperAsset = 'assets/wallpaper/wallpaper.jpg';
 
   SharedPreferences? _prefs;
 
@@ -223,6 +256,8 @@ class LauncherSettingsController extends ChangeNotifier {
   HomeCarModel _homeCarModel = HomeCarModel.tiguan2014;
   AppLibraryLayoutMode _appLibraryLayout = AppLibraryLayoutMode.verticalScroll;
   String _dockBadgeText = 'CAR';
+  String? _clockWallpaperPath;
+  ClockBuiltinWallpaper _clockBuiltinWallpaper = ClockBuiltinWallpaper.defaultWallpaper;
 
   LauncherThemePreset get themePreset => _themePreset;
   double get cornerRadius => _cornerRadius;
@@ -244,6 +279,14 @@ class LauncherSettingsController extends ChangeNotifier {
   HomeCarModel get homeCarModel => _homeCarModel;
   AppLibraryLayoutMode get appLibraryLayout => _appLibraryLayout;
   String get dockBadgeText => _dockBadgeText;
+  String? get clockWallpaperPath => _clockWallpaperPath;
+  ClockBuiltinWallpaper get clockBuiltinWallpaper => _clockBuiltinWallpaper;
+  String get clockBuiltinWallpaperAsset => _clockBuiltinWallpaper.assetPath;
+  bool get hasCustomClockWallpaper =>
+      _clockWallpaperPath != null && _clockWallpaperPath!.isNotEmpty;
+  bool get isDefaultClockWallpaper =>
+      !hasCustomClockWallpaper &&
+      _clockBuiltinWallpaper.key == ClockBuiltinWallpaper.defaultWallpaper.key;
 
   bool get enableBlurEffects => _performanceTier == PerformanceTier.high;
 
@@ -271,6 +314,11 @@ class LauncherSettingsController extends ChangeNotifier {
     _appLibraryLayout = AppLibraryLayoutMode.fromKey(p.getString(_kAppLibraryLayout));
     final rawBadge = p.getString(_kDockBadgeText)?.trim();
     _dockBadgeText = (rawBadge == null || rawBadge.isEmpty) ? 'CAR' : rawBadge;
+    final rawClockWallpaper = p.getString(_kClockWallpaperPath)?.trim();
+    _clockWallpaperPath =
+        (rawClockWallpaper == null || rawClockWallpaper.isEmpty) ? null : rawClockWallpaper;
+    _clockBuiltinWallpaper =
+        ClockBuiltinWallpaper.fromKey(p.getString(_kClockBuiltinWallpaper));
 
     _applyImageCachePolicy();
     notifyListeners();
@@ -409,5 +457,28 @@ class LauncherSettingsController extends ChangeNotifier {
     _dockBadgeText = cleaned.isEmpty ? 'CAR' : cleaned;
     await _prefs?.setString(_kDockBadgeText, _dockBadgeText);
     notifyListeners();
+  }
+
+  Future<void> setClockWallpaperPath(String? path) async {
+    final cleaned = path?.trim();
+    _clockWallpaperPath = (cleaned == null || cleaned.isEmpty) ? null : cleaned;
+    if (_clockWallpaperPath == null) {
+      await _prefs?.remove(_kClockWallpaperPath);
+    } else {
+      await _prefs?.setString(_kClockWallpaperPath, _clockWallpaperPath!);
+    }
+    notifyListeners();
+  }
+
+  Future<void> setClockBuiltinWallpaper(ClockBuiltinWallpaper wallpaper) async {
+    _clockBuiltinWallpaper = wallpaper;
+    _clockWallpaperPath = null;
+    await _prefs?.setString(_kClockBuiltinWallpaper, wallpaper.key);
+    await _prefs?.remove(_kClockWallpaperPath);
+    notifyListeners();
+  }
+
+  Future<void> restoreDefaultClockWallpaper() async {
+    await setClockBuiltinWallpaper(ClockBuiltinWallpaper.defaultWallpaper);
   }
 }
