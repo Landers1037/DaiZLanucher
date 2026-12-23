@@ -21,7 +21,7 @@ class CarSurfaceCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final radius = BorderRadius.circular(settings.cornerRadius);
-    final preset = settings.themePreset;
+    final preset = settings.theme;
 
     final cardContent = Material(
       color: preset.surfaceCard.withValues(alpha: alpha),

@@ -66,7 +66,7 @@ class _Car2dSilhouetteState extends State<Car2dSilhouette>
 
   @override
   Widget build(BuildContext context) {
-    final accent = widget.settings.themePreset.accent;
+    final accent = widget.settings.theme.accent;
 
     return RepaintBoundary(
       child: AnimatedBuilder(

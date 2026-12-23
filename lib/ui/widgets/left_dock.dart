@@ -54,7 +54,7 @@ class _LeftDockState extends State<LeftDock> {
 
   @override
   Widget build(BuildContext context) {
-    final preset = widget.settings.themePreset;
+    final preset = widget.settings.theme;
     final radius = widget.settings.cornerRadius;
 
     return Container(

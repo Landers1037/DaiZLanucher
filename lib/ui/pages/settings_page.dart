@@ -4,6 +4,7 @@ import 'package:daiz_launcher/services/weather_service.dart';
 import 'package:daiz_launcher/state/launcher_settings.dart';
 import 'package:daiz_launcher/ui/widgets/car_surface_card.dart';
 import 'package:daiz_launcher/ui/widgets/clock_wallpaper.dart';
+import 'package:daiz_launcher/ui/widgets/theme_color_picker.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({
@@ -78,7 +79,7 @@ class _SettingsPageState extends State<SettingsPage> {
       context: context,
       builder: (_) => _DockBadgeDialog(
         initialText: widget.settings.dockBadgeText,
-        surfaceColor: widget.settings.themePreset.surfaceCard,
+        surfaceColor: widget.settings.theme.surfaceCard,
         cornerRadius: widget.settings.cornerRadius,
       ),
     );
@@ -86,13 +87,30 @@ class _SettingsPageState extends State<SettingsPage> {
     await widget.settings.setDockBadgeText(result);
   }
 
+  Future<void> _showThemeColorPicker() async {
+    final selected = await showThemeColorPickerDialog(
+      context: context,
+      initialAccent: widget.settings.theme.accent,
+      initialSurfaceBase: widget.settings.theme.surfaceBase,
+      initialSurfaceCard: widget.settings.theme.surfaceCard,
+      surfaceColor: widget.settings.theme.surfaceCard,
+      cornerRadius: widget.settings.cornerRadius,
+    );
+    if (selected == null || !mounted) return;
+    await widget.settings.setCustomThemePalette(
+      accent: selected.accent,
+      surfaceBase: selected.surfaceBase,
+      surfaceCard: selected.surfaceCard,
+    );
+  }
+
   Future<void> _showCityPickerDialog() async {
     final selected = await showDialog<CityPreset>(
       context: context,
       builder: (_) => _CityPickerDialog(
         currentCity: widget.settings.weatherCity,
-        accent: widget.settings.themePreset.accent,
-        surfaceColor: widget.settings.themePreset.surfaceCard,
+        accent: widget.settings.theme.accent,
+        surfaceColor: widget.settings.theme.surfaceCard,
         cornerRadius: widget.settings.cornerRadius,
         weatherService: widget.weatherService,
       ),
@@ -105,7 +123,7 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   Widget build(BuildContext context) {
     final s = widget.settings;
-    final preset = s.themePreset;
+    final preset = s.theme;
     final accent = preset.accent;
 
     return Container(
@@ -153,21 +171,59 @@ class _SettingsPageState extends State<SettingsPage> {
                 Wrap(
                   spacing: 10,
                   runSpacing: 10,
-                  children: LauncherThemePreset.values.map((item) {
-                    final selected = item == s.themePreset;
-                    return InkWell(
-                      onTap: () => s.setThemePreset(item),
+                  children: [
+                    ...LauncherThemePreset.values.map((item) {
+                      final selected = !s.useCustomTheme && item == s.themePreset;
+                      return InkWell(
+                        onTap: () => s.setThemePreset(item),
+                        borderRadius: BorderRadius.circular(s.cornerRadius),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                          decoration: BoxDecoration(
+                            color: selected
+                                ? item.accent.withValues(alpha: 0.22)
+                                : Colors.white.withValues(alpha: 0.06),
+                            borderRadius: BorderRadius.circular(s.cornerRadius),
+                            border: Border.all(
+                              color: selected ? item.accent : Colors.white.withValues(alpha: 0.12),
+                              width: selected ? 1.5 : 1,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                width: 16,
+                                height: 16,
+                                decoration: BoxDecoration(
+                                  color: item.accent,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Text(
+                                item.label,
+                                style: const TextStyle(color: Colors.white, fontSize: 13.5),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    }),
+                    InkWell(
+                      key: const ValueKey('theme-custom-color'),
+                      onTap: _showThemeColorPicker,
                       borderRadius: BorderRadius.circular(s.cornerRadius),
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                         decoration: BoxDecoration(
-                          color: selected
-                              ? item.accent.withValues(alpha: 0.22)
+                          color: s.useCustomTheme
+                              ? accent.withValues(alpha: 0.22)
                               : Colors.white.withValues(alpha: 0.06),
                           borderRadius: BorderRadius.circular(s.cornerRadius),
                           border: Border.all(
-                            color: selected ? item.accent : Colors.white.withValues(alpha: 0.12),
-                            width: selected ? 1.5 : 1,
+                            color: s.useCustomTheme ? accent : Colors.white.withValues(alpha: 0.12),
+                            width: s.useCustomTheme ? 1.5 : 1,
                           ),
                         ),
                         child: Row(
@@ -177,20 +233,37 @@ class _SettingsPageState extends State<SettingsPage> {
                               width: 16,
                               height: 16,
                               decoration: BoxDecoration(
-                                color: item.accent,
                                 shape: BoxShape.circle,
+                                gradient: s.useCustomTheme
+                                    ? null
+                                    : const SweepGradient(
+                                        colors: [
+                                          Color(0xFFFF4D4D),
+                                          Color(0xFFFFD84D),
+                                          Color(0xFF3DDC84),
+                                          Color(0xFF38BDF8),
+                                          Color(0xFF8B7CFF),
+                                          Color(0xFFFF4D4D),
+                                        ],
+                                      ),
+                                color: s.useCustomTheme ? s.theme.accent : null,
+                                border: Border.all(
+                                  color: Colors.white.withValues(alpha: 0.35),
+                                ),
                               ),
                             ),
                             const SizedBox(width: 8),
                             Text(
-                              item.label,
+                              s.useCustomTheme
+                                  ? '自定义 ${colorToHex(s.theme.accent)}'
+                                  : '色盘自定义',
                               style: const TextStyle(color: Colors.white, fontSize: 13.5),
                             ),
                           ],
                         ),
                       ),
-                    );
-                  }).toList(),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 18),
                 Row(

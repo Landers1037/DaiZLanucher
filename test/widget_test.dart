@@ -15,6 +15,8 @@ void main() {
       await controller.load();
 
       expect(controller.themePreset, LauncherThemePreset.hyperBlue);
+      expect(controller.useCustomTheme, isFalse);
+      expect(controller.theme.accent, LauncherThemePreset.hyperBlue.accent);
       expect(controller.cornerRadius, 18.0);
       expect(controller.showWeather, isTrue);
       expect(controller.performanceTier, PerformanceTier.medium);
@@ -44,6 +46,8 @@ void main() {
       final reloaded = LauncherSettingsController();
       await reloaded.load();
       expect(reloaded.themePreset, LauncherThemePreset.amberGold);
+      expect(reloaded.useCustomTheme, isFalse);
+      expect(reloaded.theme.accent, LauncherThemePreset.amberGold.accent);
       expect(reloaded.cornerRadius, 24.0);
       expect(reloaded.showWeather, isFalse);
       expect(reloaded.weatherFormat, WeatherDisplayFormat.detailed);
@@ -71,6 +75,47 @@ void main() {
       expect(builtinReloaded.clockWallpaperPath, isNull);
       expect(builtinReloaded.hasCustomClockWallpaper, isFalse);
       expect(builtinReloaded.isDefaultClockWallpaper, isTrue);
+    });
+
+    test('persists custom palette theme color and can switch back to preset', () async {
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+
+      const custom = Color(0xFFA855F7);
+      await controller.setCustomThemeColor(custom);
+      expect(controller.useCustomTheme, isTrue);
+      expect(controller.customAccent, custom);
+      expect(controller.theme.accent, custom);
+      expect(controller.theme.surfaceBase, isNot(LauncherThemePreset.hyperBlue.surfaceBase));
+
+      final reloaded = LauncherSettingsController();
+      await reloaded.load();
+      expect(reloaded.useCustomTheme, isTrue);
+      expect(reloaded.customAccent, custom);
+      expect(reloaded.theme.accent, custom);
+
+      const customBase = Color(0xFF1A1024);
+      const customCard = Color(0xFF2A1838);
+      await reloaded.setCustomThemePalette(
+        accent: custom,
+        surfaceBase: customBase,
+        surfaceCard: customCard,
+      );
+      final paletteReloaded = LauncherSettingsController();
+      await paletteReloaded.load();
+      expect(paletteReloaded.theme.surfaceBase, customBase);
+      expect(paletteReloaded.theme.surfaceCard, customCard);
+
+      await reloaded.setThemePreset(LauncherThemePreset.crimsonSport);
+      expect(reloaded.useCustomTheme, isFalse);
+      expect(reloaded.theme.accent, LauncherThemePreset.crimsonSport.accent);
+
+      final presetReloaded = LauncherSettingsController();
+      await presetReloaded.load();
+      expect(presetReloaded.useCustomTheme, isFalse);
+      expect(presetReloaded.themePreset, LauncherThemePreset.crimsonSport);
+      expect(presetReloaded.customAccent, custom);
     });
 
     test('autoRotate3d is only active on high tier', () async {
@@ -162,6 +207,80 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       expect(controller.clockBuiltinWallpaper.key, 'meadow');
       expect(find.text('当前使用内置壁纸「草地骑行」，已自动铺满组件背景'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('settings can apply a custom theme color from the palette dialog',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await tester.tap(find.text('设置'));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('色盘自定义'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('theme-custom-color')));
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(find.text('色盘自定义主题'), findsOneWidget);
+      expect(find.byKey(const ValueKey('theme-color-sv-panel')), findsOneWidget);
+      expect(find.byKey(const ValueKey('theme-color-hue-slider')), findsOneWidget);
+      expect(find.byKey(const ValueKey('theme-role-accent')), findsOneWidget);
+      expect(find.byKey(const ValueKey('theme-role-surface-base')), findsOneWidget);
+      expect(find.byKey(const ValueKey('theme-role-surface-card')), findsOneWidget);
+      final hueRect = tester.getRect(find.byKey(const ValueKey('theme-color-hue-slider')));
+      expect(hueRect.top, greaterThanOrEqualTo(0));
+      expect(hueRect.bottom, lessThanOrEqualTo(720));
+
+      await tester.enterText(find.byKey(const ValueKey('theme-color-hex')), '#A855F7');
+      await tester.pump();
+      await tester.tap(find.text('应用配色'));
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+
+      expect(controller.useCustomTheme, isTrue);
+      expect(controller.theme.accent, const Color(0xFFA855F7));
+      expect(find.text('自定义 #A855F7'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('custom palette dialog keeps hue slider visible on compact car screens',
+        (tester) async {
+      tester.view.physicalSize = const Size(800, 400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.text('设置'));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.byKey(const ValueKey('theme-custom-color')));
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+
+      expect(find.text('色盘自定义主题'), findsOneWidget);
+      final hueRect = tester.getRect(find.byKey(const ValueKey('theme-color-hue-slider')));
+      expect(hueRect.height, greaterThan(20));
+      expect(hueRect.top, greaterThanOrEqualTo(0));
+      expect(hueRect.bottom, lessThanOrEqualTo(400));
+      expect(find.byKey(const ValueKey('theme-role-surface-base')), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 

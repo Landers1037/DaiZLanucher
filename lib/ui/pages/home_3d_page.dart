@@ -91,7 +91,7 @@ class _Home3dPageState extends State<Home3dPage> {
   @override
   Widget build(BuildContext context) {
     final radius = widget.settings.cornerRadius;
-    final accent = widget.settings.themePreset.accent;
+    final accent = widget.settings.theme.accent;
 
     return ClipRRect(
       borderRadius: BorderRadius.circular(radius),
@@ -292,7 +292,7 @@ class _PillIconButton extends StatelessWidget {
     return Tooltip(
       message: tooltip,
       child: Material(
-        color: settings.themePreset.surfaceCard.withValues(alpha: 0.62),
+        color: settings.theme.surfaceCard.withValues(alpha: 0.62),
         borderRadius: radius,
         child: InkWell(
           onTap: onTap,
@@ -329,11 +329,11 @@ class _QuickActionPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final radius = BorderRadius.circular(settings.cornerRadius);
-    final accent = settings.themePreset.accent;
+    final accent = settings.theme.accent;
     return Material(
       color: accentHighlight
           ? accent.withValues(alpha: 0.28)
-          : settings.themePreset.surfaceCard.withValues(alpha: 0.68),
+          : settings.theme.surfaceCard.withValues(alpha: 0.68),
       borderRadius: radius,
       child: InkWell(
         onTap: onTap,

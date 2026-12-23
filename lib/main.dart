@@ -23,7 +23,7 @@ class DaiZLauncherApp extends StatelessWidget {
     return ListenableBuilder(
       listenable: settings,
       builder: (context, _) {
-        final preset = settings.themePreset;
+        final preset = settings.theme;
         return MaterialApp(
           title: 'DaiZLauncher',
           debugShowCheckedModeBanner: false,

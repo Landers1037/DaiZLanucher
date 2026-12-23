@@ -82,7 +82,7 @@ class _AppLibraryPageState extends State<AppLibraryPage> {
   @override
   Widget build(BuildContext context) {
     final s = widget.settings;
-    final accent = s.themePreset.accent;
+    final accent = s.theme.accent;
     final filtered = _query.trim().isEmpty
         ? _allApps
         : _allApps
@@ -350,7 +350,7 @@ class _AppTile extends StatelessWidget {
     final hasIconFile = app.iconPath.isNotEmpty && File(app.iconPath).existsSync();
 
     return Material(
-      color: settings.themePreset.surfaceCard.withValues(alpha: 0.66),
+      color: settings.theme.surfaceCard.withValues(alpha: 0.66),
       borderRadius: radius,
       child: InkWell(
         onTap: onTap,
@@ -382,7 +382,7 @@ class _AppTile extends StatelessWidget {
                         : Icon(
                             Icons.android_rounded,
                             size: compact ? 34 : 48,
-                            color: settings.themePreset.accent,
+                            color: settings.theme.accent,
                           ),
                   ),
                   SizedBox(height: compact ? 4 : 8),

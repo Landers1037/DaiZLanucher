@@ -129,7 +129,7 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
 
   @override
   Widget build(BuildContext context) {
-    final preset = widget.settings.themePreset;
+    final preset = widget.settings.theme;
     return Container(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(widget.settings.cornerRadius),
@@ -169,7 +169,7 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
 
   Widget _buildLeftClockAndWeather() {
     final settings = widget.settings;
-    final accent = settings.themePreset.accent;
+    final accent = settings.theme.accent;
     final hour = settings.use24Hour
         ? _now.hour
         : (_now.hour % 12 == 0 ? 12 : _now.hour % 12);
@@ -412,7 +412,7 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
 
   Widget _buildRightMusicPlayer() {
     final settings = widget.settings;
-    final accent = settings.themePreset.accent;
+    final accent = settings.theme.accent;
     final radius = (settings.cornerRadius - 4).clamp(6.0, 24.0);
 
     final progress = _media.durationMs > 0

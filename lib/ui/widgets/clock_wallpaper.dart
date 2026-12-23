@@ -189,9 +189,9 @@ Future<void> showClockWallpaperPickerDialog({
       return ListenableBuilder(
         listenable: settings,
         builder: (context, _) {
-          final accent = settings.themePreset.accent;
+          final accent = settings.theme.accent;
           return AlertDialog(
-            backgroundColor: settings.themePreset.surfaceCard,
+            backgroundColor: settings.theme.surfaceCard,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(settings.cornerRadius),
             ),

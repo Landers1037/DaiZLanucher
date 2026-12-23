@@ -87,6 +87,59 @@ enum LauncherThemePreset {
   }
 }
 
+class LauncherTheme {
+  const LauncherTheme({
+    required this.accent,
+    required this.accentDeep,
+    required this.surfaceBase,
+    required this.surfaceCard,
+  });
+
+  final Color accent;
+  final Color accentDeep;
+  final Color surfaceBase;
+  final Color surfaceCard;
+
+  factory LauncherTheme.fromPreset(LauncherThemePreset preset) {
+    return LauncherTheme(
+      accent: preset.accent,
+      accentDeep: preset.accentDeep,
+      surfaceBase: preset.surfaceBase,
+      surfaceCard: preset.surfaceCard,
+    );
+  }
+
+  /// 根据用户在色盘中选定的强调色，生成配套的深色表面与高亮色。
+  factory LauncherTheme.fromAccent(Color color) {
+    final opaque = color.withValues(alpha: 1);
+    final hsv = HSVColor.fromColor(opaque);
+    final accentHsv = hsv.value < 0.52 ? hsv.withValue(0.58) : hsv;
+    final accent = hsv.value < 0.52 ? accentHsv.toColor() : opaque;
+    final accentDeep = accentHsv
+        .withSaturation(accentHsv.saturation.clamp(0.28, 1.0))
+        .withValue((accentHsv.value * 0.82).clamp(0.42, 0.90))
+        .toColor();
+    final surfaceBase = HSVColor.fromAHSV(
+      1,
+      accentHsv.hue,
+      (accentHsv.saturation * 0.52).clamp(0.10, 0.58),
+      0.10,
+    ).toColor();
+    final surfaceCard = HSVColor.fromAHSV(
+      1,
+      accentHsv.hue,
+      (accentHsv.saturation * 0.46).clamp(0.08, 0.52),
+      0.16,
+    ).toColor();
+    return LauncherTheme(
+      accent: accent,
+      accentDeep: accentDeep,
+      surfaceBase: surfaceBase,
+      surfaceCard: surfaceCard,
+    );
+  }
+}
+
 enum WeatherDisplayFormat {
   compact('compact', '简洁（仅温度与天气）'),
   standard('standard', '标准（图标+城市+温度）'),
@@ -211,6 +264,10 @@ enum BackgroundPreset {
 
 class LauncherSettingsController extends ChangeNotifier {
   static const _kThemePreset = 'theme_preset';
+  static const _kUseCustomTheme = 'use_custom_theme';
+  static const _kCustomThemeAccent = 'custom_theme_accent';
+  static const _kCustomThemeSurfaceBase = 'custom_theme_surface_base';
+  static const _kCustomThemeSurfaceCard = 'custom_theme_surface_card';
   static const _kCornerRadius = 'corner_radius';
   static const _kShowWeather = 'show_weather';
   static const _kWeatherFormat = 'weather_format';
@@ -238,6 +295,10 @@ class LauncherSettingsController extends ChangeNotifier {
   SharedPreferences? _prefs;
 
   LauncherThemePreset _themePreset = LauncherThemePreset.hyperBlue;
+  bool _useCustomTheme = false;
+  Color _customAccent = LauncherThemePreset.hyperBlue.accent;
+  Color? _customSurfaceBase;
+  Color? _customSurfaceCard;
   double _cornerRadius = 18.0;
   bool _showWeather = true;
   WeatherDisplayFormat _weatherFormat = WeatherDisplayFormat.standard;
@@ -262,6 +323,20 @@ class LauncherSettingsController extends ChangeNotifier {
   ClockBuiltinWallpaper _clockBuiltinWallpaper = ClockBuiltinWallpaper.defaultWallpaper;
 
   LauncherThemePreset get themePreset => _themePreset;
+  bool get useCustomTheme => _useCustomTheme;
+  Color get customAccent => _customAccent;
+  Color? get customSurfaceBase => _customSurfaceBase;
+  Color? get customSurfaceCard => _customSurfaceCard;
+  LauncherTheme get theme {
+    if (!_useCustomTheme) return LauncherTheme.fromPreset(_themePreset);
+    final generated = LauncherTheme.fromAccent(_customAccent);
+    return LauncherTheme(
+      accent: generated.accent,
+      accentDeep: generated.accentDeep,
+      surfaceBase: _customSurfaceBase ?? generated.surfaceBase,
+      surfaceCard: _customSurfaceCard ?? generated.surfaceCard,
+    );
+  }
   double get cornerRadius => _cornerRadius;
   bool get showWeather => _showWeather;
   WeatherDisplayFormat get weatherFormat => _weatherFormat;
@@ -297,6 +372,10 @@ class LauncherSettingsController extends ChangeNotifier {
     _prefs = injectedPrefs ?? await SharedPreferences.getInstance();
     final p = _prefs!;
     _themePreset = LauncherThemePreset.fromKey(p.getString(_kThemePreset));
+    _useCustomTheme = p.getBool(_kUseCustomTheme) ?? false;
+    _customAccent = _colorFromStorage(p.getString(_kCustomThemeAccent), _themePreset.accent);
+    _customSurfaceBase = _optionalColorFromStorage(p.getString(_kCustomThemeSurfaceBase));
+    _customSurfaceCard = _optionalColorFromStorage(p.getString(_kCustomThemeSurfaceCard));
     _cornerRadius = (p.getDouble(_kCornerRadius) ?? 18.0).clamp(8.0, 28.0);
     _showWeather = p.getBool(_kShowWeather) ?? true;
     _weatherFormat = WeatherDisplayFormat.fromKey(p.getString(_kWeatherFormat));
@@ -345,8 +424,54 @@ class LauncherSettingsController extends ChangeNotifier {
 
   Future<void> setThemePreset(LauncherThemePreset preset) async {
     _themePreset = preset;
+    _useCustomTheme = false;
     await _prefs?.setString(_kThemePreset, preset.key);
+    await _prefs?.setBool(_kUseCustomTheme, false);
     notifyListeners();
+  }
+
+  Future<void> setCustomThemeColor(Color color) async {
+    await setCustomThemePalette(accent: color);
+  }
+
+  Future<void> setCustomThemePalette({
+    required Color accent,
+    Color? surfaceBase,
+    Color? surfaceCard,
+  }) async {
+    _customAccent = accent.withValues(alpha: 1);
+    _customSurfaceBase = surfaceBase?.withValues(alpha: 1);
+    _customSurfaceCard = surfaceCard?.withValues(alpha: 1);
+    _useCustomTheme = true;
+    await _prefs?.setString(_kCustomThemeAccent, _colorToStorage(_customAccent));
+    await _writeOptionalColor(_kCustomThemeSurfaceBase, _customSurfaceBase);
+    await _writeOptionalColor(_kCustomThemeSurfaceCard, _customSurfaceCard);
+    await _prefs?.setBool(_kUseCustomTheme, true);
+    notifyListeners();
+  }
+
+  static String _colorToStorage(Color color) {
+    final value = color.toARGB32() & 0xFFFFFF;
+    return value.toRadixString(16).padLeft(6, '0');
+  }
+
+  static Color _colorFromStorage(String? raw, Color fallback) {
+    return _optionalColorFromStorage(raw) ?? fallback;
+  }
+
+  static Color? _optionalColorFromStorage(String? raw) {
+    if (raw == null || raw.isEmpty) return null;
+    final value = int.tryParse(raw.replaceAll('#', ''), radix: 16);
+    if (value == null) return null;
+    return Color(0xFF000000 | (value & 0xFFFFFF));
+  }
+
+  Future<void> _writeOptionalColor(String key, Color? color) async {
+    if (color == null) {
+      await _prefs?.remove(key);
+    } else {
+      await _prefs?.setString(key, _colorToStorage(color));
+    }
   }
 
   Future<void> setCornerRadius(double value) async {
