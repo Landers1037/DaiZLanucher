@@ -205,13 +205,14 @@ class _Home3dPageState extends State<Home3dPage> with WidgetsBindingObserver {
                   children: [
                     Text(
                       _timeStr(),
-                      style: const TextStyle(
+                      key: const ValueKey('home-clock-time'),
+                      style: TextStyle(
                         color: Colors.white,
-                        fontSize: 52,
-                        fontWeight: FontWeight.w300,
+                        fontSize: widget.settings.homeClockFontSize,
+                        fontWeight: widget.settings.homeClockFontWeightValue,
                         height: 1.0,
                         letterSpacing: 1.5,
-                        shadows: [Shadow(color: Colors.black38, blurRadius: 12)],
+                        shadows: const [Shadow(color: Colors.black38, blurRadius: 12)],
                       ),
                     ),
                     const SizedBox(height: 6),
@@ -221,8 +222,10 @@ class _Home3dPageState extends State<Home3dPage> with WidgetsBindingObserver {
                           _dateStr(),
                           style: TextStyle(
                             color: Colors.white.withValues(alpha: 0.92),
-                            fontSize: 18,
-                            fontWeight: FontWeight.w500,
+                            fontSize: widget.settings.homeClockDateFontSize,
+                            fontWeight: widget.settings.homeClockFontWeight >= 500
+                                ? widget.settings.homeClockFontWeightValue
+                                : FontWeight.w500,
                             shadows: const [Shadow(color: Colors.black38, blurRadius: 8)],
                           ),
                         ),
@@ -230,7 +233,7 @@ class _Home3dPageState extends State<Home3dPage> with WidgetsBindingObserver {
                           const SizedBox(width: 14),
                           Icon(
                             widget.weather!.conditionIcon,
-                            size: 18,
+                            size: widget.settings.homeClockDateFontSize,
                             color: accent,
                           ),
                           const SizedBox(width: 5),
@@ -238,8 +241,10 @@ class _Home3dPageState extends State<Home3dPage> with WidgetsBindingObserver {
                             '${widget.weather!.displayTemp(widget.settings.useFahrenheit).round()}° ${widget.weather!.conditionText}',
                             style: TextStyle(
                               color: Colors.white.withValues(alpha: 0.9),
-                              fontSize: 16,
-                              fontWeight: FontWeight.w500,
+                              fontSize: widget.settings.homeClockWeatherFontSize,
+                              fontWeight: widget.settings.homeClockFontWeight >= 500
+                                  ? widget.settings.homeClockFontWeightValue
+                                  : FontWeight.w500,
                             ),
                           ),
                         ],

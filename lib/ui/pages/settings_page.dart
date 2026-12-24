@@ -858,6 +858,10 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
           const SizedBox(height: 16),
           _ClockFontControls(settings: s, accent: accent),
+          const SizedBox(height: 14),
+          const Divider(color: Colors.white12),
+          const SizedBox(height: 12),
+          _HomeClockFontControls(settings: s, accent: accent),
         ],
       ),
     );
@@ -1852,6 +1856,126 @@ class _ClockFontControls extends StatelessWidget {
                 color: selected ? accent : Colors.white.withValues(alpha: 0.14),
               ),
               onSelected: (_) => settings.setClockFontWeight(weight),
+            );
+          }).toList(),
+        ),
+      ],
+    );
+  }
+}
+
+class _HomeClockFontControls extends StatelessWidget {
+  const _HomeClockFontControls({required this.settings, required this.accent});
+
+  final LauncherSettingsController settings;
+  final Color accent;
+
+  static const _weightLabels = _ClockFontControls._weightLabels;
+
+  @override
+  Widget build(BuildContext context) {
+    final innerRadius = (settings.cornerRadius - 4).clamp(6.0, 20.0);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          '主页左上角时间样式',
+          style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 8),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(innerRadius),
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: settings.homeBgPreset.gradientColors,
+            ),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+          ),
+          foregroundDecoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(innerRadius),
+            color: Colors.black.withValues(alpha: settings.bgDimOpacity * 0.6),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Text(
+                '18:32',
+                key: const ValueKey('home-clock-font-preview'),
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: settings.homeClockFontSize.clamp(24.0, 56.0),
+                  fontWeight: settings.homeClockFontWeightValue,
+                  letterSpacing: 1.5,
+                  height: 1.0,
+                  shadows: const [Shadow(color: Colors.black38, blurRadius: 10)],
+                ),
+              ),
+              const SizedBox(width: 14),
+              Text(
+                '周四 · 12/24',
+                style: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.86),
+                  fontSize: 13,
+                  fontWeight: settings.homeClockFontWeight >= 500
+                      ? settings.homeClockFontWeightValue
+                      : FontWeight.w500,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            const Text('主页时间字体大小', style: TextStyle(color: Colors.white, fontSize: 14)),
+            const Spacer(),
+            Text(
+              '${settings.homeClockFontSize.round()}',
+              style: TextStyle(color: accent, fontWeight: FontWeight.w600),
+            ),
+          ],
+        ),
+        Slider(
+          key: const ValueKey('home-clock-font-size-slider'),
+          value: settings.homeClockFontSize,
+          min: LauncherSettingsController.minHomeClockFontSize,
+          max: LauncherSettingsController.maxHomeClockFontSize,
+          divisions: 26,
+          activeColor: accent,
+          onChanged: (value) => settings.setHomeClockFontSize(value, persist: false),
+          onChangeEnd: (value) => settings.setHomeClockFontSize(value),
+        ),
+        const SizedBox(height: 4),
+        const Text('主页时间字体粗细', style: TextStyle(color: Colors.white, fontSize: 14)),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: LauncherSettingsController.clockFontWeightOptions.map((weight) {
+            final selected = weight == settings.homeClockFontWeight;
+            return ChoiceChip(
+              key: ValueKey('home-clock-font-weight-$weight'),
+              label: Text(_weightLabels[weight] ?? '$weight'),
+              selected: selected,
+              selectedColor: accent.withValues(alpha: 0.28),
+              backgroundColor: Colors.white.withValues(alpha: 0.06),
+              labelStyle: TextStyle(
+                color: selected ? Colors.white : Colors.white70,
+                fontSize: 12.5,
+                fontWeight: FontWeight.values.firstWhere(
+                  (item) => item.value == weight,
+                  orElse: () => FontWeight.w400,
+                ),
+              ),
+              side: BorderSide(
+                color: selected ? accent : Colors.white.withValues(alpha: 0.14),
+              ),
+              onSelected: (_) => settings.setHomeClockFontWeight(weight),
             );
           }).toList(),
         ),

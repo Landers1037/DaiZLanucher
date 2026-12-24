@@ -382,6 +382,8 @@ class LauncherSettingsController extends ChangeNotifier {
   static const _kClockBuiltinWallpaper = 'clock_builtin_wallpaper';
   static const _kClockFontSize = 'clock_font_size';
   static const _kClockFontWeight = 'clock_font_weight';
+  static const _kHomeClockFontSize = 'home_clock_font_size';
+  static const _kHomeClockFontWeight = 'home_clock_font_weight';
   static const _kArtworkFetchSource = 'artwork_fetch_source';
   static const _kCustomArtworkExtraKeys = 'custom_artwork_extra_keys';
   static const _kDefaultArtworkStyle = 'default_artwork_style';
@@ -395,6 +397,10 @@ class LauncherSettingsController extends ChangeNotifier {
   static const defaultClockFontWeight = 300;
   static const minClockFontSize = 40.0;
   static const maxClockFontSize = 92.0;
+  static const defaultHomeClockFontSize = 52.0;
+  static const defaultHomeClockFontWeight = 300;
+  static const minHomeClockFontSize = 32.0;
+  static const maxHomeClockFontSize = 84.0;
   static const clockFontWeightOptions = [200, 300, 400, 500, 600, 700];
 
   SharedPreferences? _prefs;
@@ -429,6 +435,8 @@ class LauncherSettingsController extends ChangeNotifier {
   ClockBuiltinWallpaper _clockBuiltinWallpaper = ClockBuiltinWallpaper.defaultWallpaper;
   double _clockFontSize = defaultClockFontSize;
   int _clockFontWeight = defaultClockFontWeight;
+  double _homeClockFontSize = defaultHomeClockFontSize;
+  int _homeClockFontWeight = defaultHomeClockFontWeight;
   MediaArtworkSource _artworkFetchSource = MediaArtworkSource.auto;
   List<String> _customArtworkExtraKeys = const [];
   DefaultArtworkStyle _defaultArtworkStyle = DefaultArtworkStyle.vinylTurntable;
@@ -485,6 +493,14 @@ class LauncherSettingsController extends ChangeNotifier {
       );
   double get clockSecondsFontSize => (_clockFontSize * 22 / 64).clamp(14.0, 34.0);
   double get clockDateFontSize => (_clockFontSize * 13 / 64).clamp(11.0, 18.0);
+  double get homeClockFontSize => _homeClockFontSize;
+  int get homeClockFontWeight => _homeClockFontWeight;
+  FontWeight get homeClockFontWeightValue => FontWeight.values.firstWhere(
+        (weight) => weight.value == _homeClockFontWeight,
+        orElse: () => FontWeight.w300,
+      );
+  double get homeClockDateFontSize => (_homeClockFontSize * 18 / 52).clamp(13.0, 24.0);
+  double get homeClockWeatherFontSize => (_homeClockFontSize * 16 / 52).clamp(12.0, 22.0);
   bool get hasCustomClockWallpaper =>
       _clockWallpaperPath != null && _clockWallpaperPath!.isNotEmpty;
   bool get isDefaultClockWallpaper =>
@@ -545,6 +561,11 @@ class LauncherSettingsController extends ChangeNotifier {
         .clamp(minClockFontSize, maxClockFontSize);
     _clockFontWeight = _normalizeClockFontWeight(
       p.getInt(_kClockFontWeight) ?? defaultClockFontWeight,
+    );
+    _homeClockFontSize = (p.getDouble(_kHomeClockFontSize) ?? defaultHomeClockFontSize)
+        .clamp(minHomeClockFontSize, maxHomeClockFontSize);
+    _homeClockFontWeight = _normalizeClockFontWeight(
+      p.getInt(_kHomeClockFontWeight) ?? defaultHomeClockFontWeight,
     );
     _artworkFetchSource = MediaArtworkSource.fromKey(p.getString(_kArtworkFetchSource));
     _customArtworkExtraKeys = parseCustomArtworkExtraKeys(
@@ -797,6 +818,20 @@ class LauncherSettingsController extends ChangeNotifier {
   Future<void> setClockFontWeight(int value) async {
     _clockFontWeight = _normalizeClockFontWeight(value);
     await _prefs?.setInt(_kClockFontWeight, _clockFontWeight);
+    notifyListeners();
+  }
+
+  Future<void> setHomeClockFontSize(double value, {bool persist = true}) async {
+    _homeClockFontSize = value.clamp(minHomeClockFontSize, maxHomeClockFontSize);
+    if (persist) {
+      await _prefs?.setDouble(_kHomeClockFontSize, _homeClockFontSize);
+    }
+    notifyListeners();
+  }
+
+  Future<void> setHomeClockFontWeight(int value) async {
+    _homeClockFontWeight = _normalizeClockFontWeight(value);
+    await _prefs?.setInt(_kHomeClockFontWeight, _homeClockFontWeight);
     notifyListeners();
   }
 

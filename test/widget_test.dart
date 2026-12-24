@@ -33,6 +33,8 @@ void main() {
       expect(controller.isDefaultClockWallpaper, isTrue);
       expect(controller.clockFontSize, LauncherSettingsController.defaultClockFontSize);
       expect(controller.clockFontWeight, LauncherSettingsController.defaultClockFontWeight);
+      expect(controller.homeClockFontSize, LauncherSettingsController.defaultHomeClockFontSize);
+      expect(controller.homeClockFontWeight, LauncherSettingsController.defaultHomeClockFontWeight);
       expect(controller.artworkFetchSource, MediaArtworkSource.auto);
       expect(controller.customArtworkExtraKeys, isEmpty);
       expect(controller.defaultArtworkStyle, DefaultArtworkStyle.vinylTurntable);
@@ -57,6 +59,8 @@ void main() {
       await controller.setClockWallpaperPath('/tmp/clock_wallpaper.jpg');
       await controller.setClockFontSize(80);
       await controller.setClockFontWeight(600);
+      await controller.setHomeClockFontSize(72);
+      await controller.setHomeClockFontWeight(700);
       await controller.setArtworkFetchSource(MediaArtworkSource.notificationRemoteViews);
       await controller.setCustomArtworkExtraKeys('play_music_pic, cover_url; play_music_pic');
       await controller.setDefaultArtworkStyle(DefaultArtworkStyle.classicIcon);
@@ -85,6 +89,8 @@ void main() {
       expect(reloaded.hasCustomClockWallpaper, isTrue);
       expect(reloaded.clockFontSize, 80);
       expect(reloaded.clockFontWeight, 600);
+      expect(reloaded.homeClockFontSize, 72);
+      expect(reloaded.homeClockFontWeight, 700);
       expect(reloaded.artworkFetchSource, MediaArtworkSource.notificationRemoteViews);
       expect(reloaded.customArtworkExtraKeys, ['play_music_pic', 'cover_url']);
       expect(reloaded.defaultArtworkStyle, DefaultArtworkStyle.classicIcon);
@@ -1624,6 +1630,64 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('clock-builtin-pool')));
       await tester.pump(const Duration(milliseconds: 100));
       expect(controller.clockBuiltinWallpaper.key, 'pool');
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('settings can adjust home clock font size and weight',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await tester.tap(find.byKey(const ValueKey('dock-tab-settings')));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.scrollUntilVisible(
+        find.text('主页时间字体大小'),
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('主页时间字体大小'), findsOneWidget);
+      expect(find.text('主页时间字体粗细'), findsOneWidget);
+      expect(find.byKey(const ValueKey('home-clock-font-preview')), findsOneWidget);
+
+      await tester.ensureVisible(find.byKey(const ValueKey('home-clock-font-weight-600')));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.byKey(const ValueKey('home-clock-font-weight-600')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.homeClockFontWeight, 600);
+
+      // 拖动主页时间字号滑块并在松手后验证持久化
+      await tester.ensureVisible(find.byKey(const ValueKey('home-clock-font-size-slider')));
+      await tester.pump();
+      final sliderBox = tester.getRect(find.byKey(const ValueKey('home-clock-font-size-slider')));
+      final gesture = await tester.startGesture(sliderBox.center);
+      await gesture.moveTo(Offset(sliderBox.right - 20, sliderBox.center.dy));
+      await tester.pump();
+
+      expect(controller.homeClockFontSize, greaterThan(52.0));
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getDouble('home_clock_font_size'), isNull);
+
+      await gesture.up();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(prefs.getDouble('home_clock_font_size'), closeTo(controller.homeClockFontSize, 0.01));
+
+      final preview = tester.widget<Text>(find.byKey(const ValueKey('home-clock-font-preview')));
+      expect(preview.style?.fontWeight, FontWeight.w600);
+
+      await tester.tap(find.byKey(const ValueKey('dock-tab-home')));
+      await tester.pump(const Duration(milliseconds: 100));
+      final homeClock = tester.widget<Text>(find.byKey(const ValueKey('home-clock-time')));
+      expect(homeClock.style?.fontSize, closeTo(controller.homeClockFontSize, 0.01));
+      expect(homeClock.style?.fontWeight, FontWeight.w600);
       expect(tester.takeException(), isNull);
     });
   });
