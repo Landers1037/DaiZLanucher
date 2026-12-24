@@ -650,6 +650,41 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('2d silhouette marquee keeps looping when system animations are disabled',
+        (tester) async {
+      tester.view.physicalSize = const Size(800, 400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            backgroundColor: Colors.black,
+            body: Car2dSilhouette(
+              settings: controller,
+              animate: true,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(find.byKey(const ValueKey('car-2d-silhouette')), findsOneWidget);
+      expect(tester.hasRunningAnimations, isTrue);
+
+      await tester.pump(const Duration(milliseconds: 700));
+      expect(tester.hasRunningAnimations, isTrue);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('dashboard refreshes media state on resume and when returning to dashboard tab',
         (tester) async {
       tester.view.physicalSize = const Size(1280, 720);

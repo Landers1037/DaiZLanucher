@@ -29,12 +29,9 @@ class _Car2dSilhouetteState extends State<Car2dSilhouette>
     _controller = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 2800),
+      // 车机常把「过渡动画缩放」关成 0，跑马灯仍需按原周期循环。
+      animationBehavior: AnimationBehavior.preserve,
     );
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
     _syncAnimation();
   }
 
@@ -47,9 +44,7 @@ class _Car2dSilhouetteState extends State<Car2dSilhouette>
   }
 
   void _syncAnimation() {
-    final disableAnimations = MediaQuery.disableAnimationsOf(context);
-    final shouldRun = widget.animate && !disableAnimations;
-    if (shouldRun) {
+    if (widget.animate) {
       if (!_controller.isAnimating) {
         _controller.repeat();
       }
