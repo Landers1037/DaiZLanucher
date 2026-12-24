@@ -319,6 +319,38 @@ enum TurntableCoverSize {
   }
 }
 
+enum VinylTurntablePreset {
+  pearlWhite('pearl_white', '珍珠白', Color(0xFFF1F4F8), Color(0xFFDDE2E8)),
+  obsidianBlack('obsidian_black', '经典黑胶', Color(0xFF1A1E26), Color(0xFF2B313D)),
+  champagneGold('champagne_gold', '香槟流金', Color(0xFFF6EFE2), Color(0xFFE3D5BE)),
+  sakuraPink('sakura_pink', '樱花粉釉', Color(0xFFFCEFF4), Color(0xFFEBD2DD)),
+  mintCyan('mint_cyan', '冰川薄荷', Color(0xFFECF8F6), Color(0xFFCFE6E3)),
+  midnightBlue('midnight_blue', '深海靛蓝', Color(0xFF1E3252), Color(0xFF15233A));
+
+  const VinylTurntablePreset(this.key, this.label, this.discColor, this.baseColor);
+
+  final String key;
+  final String label;
+  final Color discColor;
+  final Color baseColor;
+
+  static VinylTurntablePreset fromKey(String? key) {
+    return VinylTurntablePreset.values.firstWhere(
+      (e) => e.key == key,
+      orElse: () => VinylTurntablePreset.pearlWhite,
+    );
+  }
+}
+
+Color deriveTurntableBaseColor(Color discColor) {
+  final opaque = discColor.withValues(alpha: 1);
+  final isDark = opaque.computeLuminance() < 0.35;
+  if (isDark) {
+    return Color.lerp(opaque, const Color(0xFF475569), 0.34)!;
+  }
+  return Color.lerp(opaque, const Color(0xFF94A3B8), 0.24)!;
+}
+
 class LauncherSettingsController extends ChangeNotifier {
   static const _kThemePreset = 'theme_preset';
   static const _kUseCustomTheme = 'use_custom_theme';
@@ -354,6 +386,10 @@ class LauncherSettingsController extends ChangeNotifier {
   static const _kCustomArtworkExtraKeys = 'custom_artwork_extra_keys';
   static const _kDefaultArtworkStyle = 'default_artwork_style';
   static const _kTurntableCoverSize = 'turntable_cover_size';
+  static const _kTurntableColorPreset = 'turntable_color_preset';
+  static const _kUseCustomTurntableColor = 'use_custom_turntable_color';
+  static const _kCustomTurntableDiscColor = 'custom_turntable_disc_color';
+  static const _kCustomTurntableBaseColor = 'custom_turntable_base_color';
   static const defaultClockWallpaperAsset = 'assets/wallpaper/wallpaper.jpg';
   static const defaultClockFontSize = 64.0;
   static const defaultClockFontWeight = 300;
@@ -397,6 +433,10 @@ class LauncherSettingsController extends ChangeNotifier {
   List<String> _customArtworkExtraKeys = const [];
   DefaultArtworkStyle _defaultArtworkStyle = DefaultArtworkStyle.vinylTurntable;
   TurntableCoverSize _turntableCoverSize = TurntableCoverSize.compact;
+  VinylTurntablePreset _turntableColorPreset = VinylTurntablePreset.pearlWhite;
+  bool _useCustomTurntableColor = false;
+  Color _customTurntableDiscColor = VinylTurntablePreset.pearlWhite.discColor;
+  Color? _customTurntableBaseColor;
 
   LauncherThemePreset get themePreset => _themePreset;
   bool get useCustomTheme => _useCustomTheme;
@@ -455,6 +495,14 @@ class LauncherSettingsController extends ChangeNotifier {
   String get customArtworkExtraKeysText => _customArtworkExtraKeys.join(', ');
   DefaultArtworkStyle get defaultArtworkStyle => _defaultArtworkStyle;
   TurntableCoverSize get turntableCoverSize => _turntableCoverSize;
+  VinylTurntablePreset get turntableColorPreset => _turntableColorPreset;
+  bool get useCustomTurntableColor => _useCustomTurntableColor;
+  Color get turntableDiscColor =>
+      _useCustomTurntableColor ? _customTurntableDiscColor : _turntableColorPreset.discColor;
+  Color get turntableBaseColor => _useCustomTurntableColor
+      ? (_customTurntableBaseColor ?? deriveTurntableBaseColor(_customTurntableDiscColor))
+      : _turntableColorPreset.baseColor;
+  Color? get customTurntableBaseColor => _customTurntableBaseColor;
 
   bool get enableBlurEffects => _performanceTier == PerformanceTier.high;
 
@@ -504,6 +552,15 @@ class LauncherSettingsController extends ChangeNotifier {
     );
     _defaultArtworkStyle = DefaultArtworkStyle.fromKey(p.getString(_kDefaultArtworkStyle));
     _turntableCoverSize = TurntableCoverSize.fromKey(p.getString(_kTurntableCoverSize));
+    _turntableColorPreset = VinylTurntablePreset.fromKey(p.getString(_kTurntableColorPreset));
+    _useCustomTurntableColor = p.getBool(_kUseCustomTurntableColor) ?? false;
+    _customTurntableDiscColor = _colorFromStorage(
+      p.getString(_kCustomTurntableDiscColor),
+      _turntableColorPreset.discColor,
+    );
+    _customTurntableBaseColor = _optionalColorFromStorage(
+      p.getString(_kCustomTurntableBaseColor),
+    );
 
     _applyImageCachePolicy();
     notifyListeners();
@@ -761,6 +818,30 @@ class LauncherSettingsController extends ChangeNotifier {
   Future<void> setTurntableCoverSize(TurntableCoverSize size) async {
     _turntableCoverSize = size;
     await _prefs?.setString(_kTurntableCoverSize, size.key);
+    notifyListeners();
+  }
+
+  Future<void> setTurntableColorPreset(VinylTurntablePreset preset) async {
+    _turntableColorPreset = preset;
+    _useCustomTurntableColor = false;
+    await _prefs?.setString(_kTurntableColorPreset, preset.key);
+    await _prefs?.setBool(_kUseCustomTurntableColor, false);
+    notifyListeners();
+  }
+
+  Future<void> setCustomTurntableColors({
+    required Color discColor,
+    Color? baseColor,
+  }) async {
+    _customTurntableDiscColor = discColor.withValues(alpha: 1);
+    _customTurntableBaseColor = baseColor?.withValues(alpha: 1);
+    _useCustomTurntableColor = true;
+    await _prefs?.setString(
+      _kCustomTurntableDiscColor,
+      _colorToStorage(_customTurntableDiscColor),
+    );
+    await _writeOptionalColor(_kCustomTurntableBaseColor, _customTurntableBaseColor);
+    await _prefs?.setBool(_kUseCustomTurntableColor, true);
     notifyListeners();
   }
 

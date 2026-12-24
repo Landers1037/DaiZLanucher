@@ -752,6 +752,8 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
         isPlaying: _media.isPlaying,
         isVisible: widget.isVisible,
         cornerRadius: radius,
+        discColor: settings.turntableDiscColor,
+        baseColor: settings.turntableBaseColor,
       );
     }
     return Icon(

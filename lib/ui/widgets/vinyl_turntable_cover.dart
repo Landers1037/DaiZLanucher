@@ -10,12 +10,16 @@ class VinylTurntableCover extends StatefulWidget {
     required this.isPlaying,
     this.isVisible = true,
     this.cornerRadius = 14.0,
+    this.discColor = const Color(0xFFF1F4F8),
+    this.baseColor = const Color(0xFFDDE2E8),
   });
 
   final Color accent;
   final bool isPlaying;
   final bool isVisible;
   final double cornerRadius;
+  final Color discColor;
+  final Color baseColor;
 
   @override
   State<VinylTurntableCover> createState() => _VinylTurntableCoverState();
@@ -72,6 +76,8 @@ class _VinylTurntableCoverState extends State<VinylTurntableCover>
               accent: widget.accent,
               isPlaying: widget.isPlaying,
               cornerRadius: widget.cornerRadius,
+              discColor: widget.discColor,
+              baseColor: widget.baseColor,
             ),
             child: const SizedBox.expand(),
           );
@@ -87,17 +93,52 @@ class _VinylTurntablePainter extends CustomPainter {
     required this.accent,
     required this.isPlaying,
     required this.cornerRadius,
+    required this.discColor,
+    required this.baseColor,
   });
 
   final double rotationTurns;
   final Color accent;
   final bool isPlaying;
   final double cornerRadius;
+  final Color discColor;
+  final Color baseColor;
 
   @override
   void paint(Canvas canvas, Size size) {
     final side = math.min(size.width, size.height);
     if (side <= 0) return;
+
+    final isPearlDefault =
+        discColor.toARGB32() == 0xFFF1F4F8 && baseColor.toARGB32() == 0xFFDDE2E8;
+    final discIsDark = discColor.computeLuminance() < 0.35;
+    final baseIsDark = baseColor.computeLuminance() < 0.35;
+
+    final baseGradColors = isPearlDefault
+        ? const [
+            Color(0xFFECEFF3),
+            Color(0xFFDDE2E8),
+            Color(0xFFCFD6DF),
+          ]
+        : [
+            Color.lerp(baseColor, Colors.white, baseIsDark ? 0.14 : 0.28)!,
+            baseColor,
+            Color.lerp(baseColor, Colors.black, baseIsDark ? 0.22 : 0.10)!,
+          ];
+
+    final discGradColors = isPearlDefault
+        ? const [
+            Color(0xFFFBFCFE),
+            Color(0xFFF1F4F8),
+            Color(0xFFE6EAF0),
+            Color(0xFFF5F7FA),
+          ]
+        : [
+            Color.lerp(discColor, Colors.white, discIsDark ? 0.14 : 0.30)!,
+            discColor,
+            Color.lerp(discColor, Colors.black, discIsDark ? 0.24 : 0.10)!,
+            Color.lerp(discColor, Colors.white, discIsDark ? 0.10 : 0.20)!,
+          ];
 
     final rect = Offset.zero & size;
     final rrect = RRect.fromRectAndRadius(
@@ -105,16 +146,12 @@ class _VinylTurntablePainter extends CustomPainter {
       Radius.circular(cornerRadius.clamp(6.0, side * 0.24)),
     );
 
-    // 1. 唱机底座（图2风格银白磨砂质感）
+    // 1. 唱机底座
     final basePaint = Paint()
-      ..shader = const LinearGradient(
+      ..shader = LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
-        colors: [
-          Color(0xFFECEFF3),
-          Color(0xFFDDE2E8),
-          Color(0xFFCFD6DF),
-        ],
+        colors: baseGradColors,
       ).createShader(rect);
     canvas.drawRRect(rrect, basePaint);
 
@@ -122,7 +159,7 @@ class _VinylTurntablePainter extends CustomPainter {
     final rimPaint = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = (side * 0.015).clamp(0.8, 1.8)
-      ..color = Colors.white.withValues(alpha: 0.72);
+      ..color = Colors.white.withValues(alpha: baseIsDark ? 0.22 : 0.72);
     canvas.drawRRect(rrect.deflate(0.6), rimPaint);
 
     // 2. 唱片参数（居中略偏左，右侧给唱臂留出空间；宽屏底座时保持正圆且唱臂贴合盘面）
@@ -137,11 +174,11 @@ class _VinylTurntablePainter extends CustomPainter {
       discCenter + Offset(0, side * 0.018),
       discRadius * 1.015,
       Paint()
-        ..color = Colors.black.withValues(alpha: 0.16)
+        ..color = Colors.black.withValues(alpha: baseIsDark ? 0.34 : 0.16)
         ..maskFilter = MaskFilter.blur(BlurStyle.normal, side * 0.03),
     );
 
-    // 3. 旋转中的白胶唱片盘面
+    // 3. 旋转中的唱片盘面
     canvas.save();
     canvas.translate(discCenter.dx, discCenter.dy);
     canvas.rotate(rotationTurns * 2 * math.pi);
@@ -149,26 +186,23 @@ class _VinylTurntablePainter extends CustomPainter {
     // 盘面底色渐变
     final discRect = Rect.fromCircle(center: Offset.zero, radius: discRadius);
     final discPaint = Paint()
-      ..shader = const RadialGradient(
-        colors: [
-          Color(0xFFFBFCFE),
-          Color(0xFFF1F4F8),
-          Color(0xFFE6EAF0),
-          Color(0xFFF5F7FA),
-        ],
-        stops: [0.0, 0.45, 0.88, 1.0],
+      ..shader = RadialGradient(
+        colors: discGradColors,
+        stops: const [0.0, 0.45, 0.88, 1.0],
       ).createShader(discRect);
     canvas.drawCircle(Offset.zero, discRadius, discPaint);
 
     // 光泽反光扇区（旋转时产生细腻流光感）
+    final sheenAlphaPrimary = discIsDark ? 0.16 : 0.52;
+    final sheenAlphaSecondary = discIsDark ? 0.12 : 0.42;
     final sheenPaint = Paint()
       ..shader = SweepGradient(
         colors: [
           Colors.white.withValues(alpha: 0.0),
-          Colors.white.withValues(alpha: 0.52),
+          Colors.white.withValues(alpha: sheenAlphaPrimary),
           Colors.white.withValues(alpha: 0.0),
-          Colors.black.withValues(alpha: 0.05),
-          Colors.white.withValues(alpha: 0.42),
+          Colors.black.withValues(alpha: discIsDark ? 0.14 : 0.05),
+          Colors.white.withValues(alpha: sheenAlphaSecondary),
           Colors.white.withValues(alpha: 0.0),
         ],
         stops: const [0.0, 0.16, 0.34, 0.54, 0.72, 1.0],
@@ -179,19 +213,26 @@ class _VinylTurntablePainter extends CustomPainter {
     final groovePaint = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = (side * 0.006).clamp(0.4, 0.9);
+    final grooveColor = discIsDark
+        ? Colors.white.withValues(alpha: 0.13)
+        : const Color(0xFF94A3B8).withValues(alpha: 0.22);
     for (var f = 0.44; f <= 0.94; f += 0.055) {
-      groovePaint.color = const Color(0xFF94A3B8).withValues(alpha: 0.22);
+      groovePaint.color = grooveColor;
       canvas.drawCircle(Offset.zero, discRadius * f, groovePaint);
     }
 
-    // 唱片外圈浅灰边
+    // 唱片外圈描边
     canvas.drawCircle(
       Offset.zero,
       discRadius,
       Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = (side * 0.012).clamp(0.7, 1.4)
-        ..color = const Color(0xFFCBD5E1),
+        ..color = isPearlDefault
+            ? const Color(0xFFCBD5E1)
+            : (discIsDark
+                ? Colors.white.withValues(alpha: 0.18)
+                : Color.lerp(discColor, const Color(0xFF94A3B8), 0.35)!),
     );
 
     // 中心纯色圆标（不放封面图）
@@ -201,10 +242,15 @@ class _VinylTurntablePainter extends CustomPainter {
       labelRadius,
       Paint()
         ..shader = RadialGradient(
-          colors: [
-            Color.lerp(const Color(0xFFF8FAFC), accent, 0.14)!,
-            Color.lerp(const Color(0xFFE2E8F0), accent, 0.24)!,
-          ],
+          colors: isPearlDefault
+              ? [
+                  Color.lerp(const Color(0xFFF8FAFC), accent, 0.14)!,
+                  Color.lerp(const Color(0xFFE2E8F0), accent, 0.24)!,
+                ]
+              : [
+                  Color.lerp(discColor, accent, discIsDark ? 0.28 : 0.16)!,
+                  Color.lerp(discColor, accent, discIsDark ? 0.42 : 0.26)!,
+                ],
         ).createShader(Rect.fromCircle(center: Offset.zero, radius: labelRadius)),
     );
 
@@ -215,12 +261,12 @@ class _VinylTurntablePainter extends CustomPainter {
       Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = (side * 0.008).clamp(0.5, 1.0)
-        ..color = accent.withValues(alpha: 0.45),
+        ..color = accent.withValues(alpha: discIsDark ? 0.65 : 0.45),
     );
     canvas.drawCircle(
       Offset(labelRadius * 0.62, 0),
       (side * 0.015).clamp(1.0, 2.0),
-      Paint()..color = accent.withValues(alpha: 0.75),
+      Paint()..color = accent.withValues(alpha: discIsDark ? 0.9 : 0.75),
     );
 
     // 中心金属转轴
@@ -254,7 +300,12 @@ class _VinylTurntablePainter extends CustomPainter {
         ),
         Radius.circular(side * 0.07),
       ),
-      Paint()..color = const Color(0xFFD5DCE4),
+      Paint()
+        ..color = isPearlDefault
+            ? const Color(0xFFD5DCE4)
+            : (baseIsDark
+                ? Colors.white.withValues(alpha: 0.14)
+                : Color.lerp(baseColor, Colors.black, 0.08)!),
     );
 
     // 顶部金属配重锤
@@ -366,6 +417,8 @@ class _VinylTurntablePainter extends CustomPainter {
     return oldDelegate.rotationTurns != rotationTurns ||
         oldDelegate.accent != accent ||
         oldDelegate.isPlaying != isPlaying ||
-        oldDelegate.cornerRadius != cornerRadius;
+        oldDelegate.cornerRadius != cornerRadius ||
+        oldDelegate.discColor != discColor ||
+        oldDelegate.baseColor != baseColor;
   }
 }

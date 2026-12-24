@@ -37,6 +37,9 @@ void main() {
       expect(controller.customArtworkExtraKeys, isEmpty);
       expect(controller.defaultArtworkStyle, DefaultArtworkStyle.vinylTurntable);
       expect(controller.turntableCoverSize, TurntableCoverSize.compact);
+      expect(controller.turntableColorPreset, VinylTurntablePreset.pearlWhite);
+      expect(controller.useCustomTurntableColor, isFalse);
+      expect(controller.turntableDiscColor, VinylTurntablePreset.pearlWhite.discColor);
 
       await controller.setThemePreset(LauncherThemePreset.amberGold);
       await controller.setCornerRadius(24.0);
@@ -58,6 +61,7 @@ void main() {
       await controller.setCustomArtworkExtraKeys('play_music_pic, cover_url; play_music_pic');
       await controller.setDefaultArtworkStyle(DefaultArtworkStyle.classicIcon);
       await controller.setTurntableCoverSize(TurntableCoverSize.large);
+      await controller.setTurntableColorPreset(VinylTurntablePreset.obsidianBlack);
 
       final reloaded = LauncherSettingsController();
       await reloaded.load();
@@ -85,6 +89,18 @@ void main() {
       expect(reloaded.customArtworkExtraKeys, ['play_music_pic', 'cover_url']);
       expect(reloaded.defaultArtworkStyle, DefaultArtworkStyle.classicIcon);
       expect(reloaded.turntableCoverSize, TurntableCoverSize.large);
+      expect(reloaded.turntableColorPreset, VinylTurntablePreset.obsidianBlack);
+      expect(reloaded.useCustomTurntableColor, isFalse);
+
+      await reloaded.setCustomTurntableColors(
+        discColor: const Color(0xFFFF6B6B),
+        baseColor: const Color(0xFF3B1D24),
+      );
+      final customTurntableReloaded = LauncherSettingsController();
+      await customTurntableReloaded.load();
+      expect(customTurntableReloaded.useCustomTurntableColor, isTrue);
+      expect(customTurntableReloaded.turntableDiscColor, const Color(0xFFFF6B6B));
+      expect(customTurntableReloaded.turntableBaseColor, const Color(0xFF3B1D24));
 
       await reloaded.setClockBuiltinWallpaper(ClockBuiltinWallpaper.fromKey('pool'));
       final builtinReloaded = LauncherSettingsController();
@@ -1266,7 +1282,10 @@ void main() {
       expect(controller.artworkFetchSource, MediaArtworkSource.kuwoBroadcastExtra);
       expect(syncedSource, 'kuwo_broadcast_extra');
 
-      await tester.ensureVisible(find.byKey(const ValueKey('artwork-custom-extra-keys')));
+      await Scrollable.ensureVisible(
+        tester.element(find.byKey(const ValueKey('save-artwork-extra-keys'))),
+        alignment: 0.5,
+      );
       await tester.pump(const Duration(milliseconds: 100));
       await tester.enterText(
         find.byKey(const ValueKey('artwork-custom-extra-keys')),
@@ -1282,6 +1301,69 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('default-artwork-classic_icon')));
       await tester.pump(const Duration(milliseconds: 100));
       expect(controller.defaultArtworkStyle, DefaultArtworkStyle.classicIcon);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('settings switches turntable color presets and customizes via color wheel',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await tester.tap(find.text('设置'));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('turntable-custom-color')),
+        350,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(find.byKey(const ValueKey('turntable-color-pearl_white')));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('唱片机颜色'), findsOneWidget);
+      expect(find.text('珍珠白'), findsOneWidget);
+      expect(find.text('经典黑胶'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('turntable-color-obsidian_black')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.useCustomTurntableColor, isFalse);
+      expect(controller.turntableColorPreset, VinylTurntablePreset.obsidianBlack);
+
+      await tester.ensureVisible(find.byKey(const ValueKey('turntable-custom-color')));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.byKey(const ValueKey('turntable-custom-color')));
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+
+      expect(find.text('色盘自定义唱片颜色'), findsOneWidget);
+      expect(find.byKey(const ValueKey('turntable-color-sv-panel')), findsOneWidget);
+      expect(find.byKey(const ValueKey('turntable-color-hue-slider')), findsOneWidget);
+      expect(find.byKey(const ValueKey('turntable-role-disc')), findsOneWidget);
+      expect(find.byKey(const ValueKey('turntable-role-base')), findsOneWidget);
+
+      final hueRect = tester.getRect(find.byKey(const ValueKey('turntable-color-hue-slider')));
+      expect(hueRect.top, greaterThanOrEqualTo(0));
+      expect(hueRect.bottom, lessThanOrEqualTo(720));
+
+      await tester.enterText(find.byKey(const ValueKey('turntable-color-hex')), '#FF6B6B');
+      await tester.pump();
+      await tester.tap(find.text('应用配色'));
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+
+      expect(controller.useCustomTurntableColor, isTrue);
+      expect(controller.turntableDiscColor, const Color(0xFFFF6B6B));
+      expect(find.text('自定义 #FF6B6B'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });

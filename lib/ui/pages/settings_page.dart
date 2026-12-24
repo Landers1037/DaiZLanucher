@@ -179,6 +179,22 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
+  Future<void> _showTurntableColorPicker() async {
+    final selected = await showTurntableColorPickerDialog(
+      context: context,
+      initialDiscColor: widget.settings.turntableDiscColor,
+      initialBaseColor: widget.settings.turntableBaseColor,
+      accent: widget.settings.theme.accent,
+      surfaceColor: widget.settings.theme.surfaceCard,
+      cornerRadius: widget.settings.cornerRadius,
+    );
+    if (selected == null || !mounted) return;
+    await widget.settings.setCustomTurntableColors(
+      discColor: selected.discColor,
+      baseColor: selected.baseColor,
+    );
+  }
+
   Future<void> _showCityPickerDialog() async {
     final selected = await showDialog<CityPreset>(
       context: context,
@@ -1069,6 +1085,8 @@ class _SettingsPageState extends State<SettingsPage> {
                                     isPlaying: false,
                                     isVisible: false,
                                     cornerRadius: 10,
+                                    discColor: s.turntableDiscColor,
+                                    baseColor: s.turntableBaseColor,
                                   )
                                 : Container(
                                     decoration: BoxDecoration(
@@ -1187,6 +1205,127 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
               );
             }).toList(),
+          ),
+          const SizedBox(height: 12),
+          const Text(
+            '唱片机颜色',
+            style: TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '选择预设唱片颜色，或打开色盘自由调节唱片盘面与底座颜色',
+            style: TextStyle(color: Colors.white.withValues(alpha: 0.58), fontSize: 12),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              ...VinylTurntablePreset.values.map((item) {
+                final selected = !s.useCustomTurntableColor && item == s.turntableColorPreset;
+                final enabled = s.defaultArtworkStyle == DefaultArtworkStyle.vinylTurntable;
+                return InkWell(
+                  key: ValueKey('turntable-color-${item.key}'),
+                  onTap: enabled ? () => s.setTurntableColorPreset(item) : null,
+                  borderRadius: BorderRadius.circular(s.cornerRadius),
+                  child: Opacity(
+                    opacity: enabled ? 1.0 : 0.45,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: selected && enabled
+                            ? accent.withValues(alpha: 0.22)
+                            : Colors.white.withValues(alpha: 0.06),
+                        borderRadius: BorderRadius.circular(s.cornerRadius),
+                        border: Border.all(
+                          color: selected && enabled
+                              ? accent
+                              : Colors.white.withValues(alpha: 0.12),
+                          width: selected && enabled ? 1.5 : 1,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 16,
+                            height: 16,
+                            decoration: BoxDecoration(
+                              color: item.discColor,
+                              shape: BoxShape.circle,
+                              border: Border.all(color: Colors.white.withValues(alpha: 0.4)),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            item.label,
+                            style: const TextStyle(color: Colors.white, fontSize: 13.5),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              }),
+              InkWell(
+                key: const ValueKey('turntable-custom-color'),
+                onTap: s.defaultArtworkStyle == DefaultArtworkStyle.vinylTurntable
+                    ? _showTurntableColorPicker
+                    : null,
+                borderRadius: BorderRadius.circular(s.cornerRadius),
+                child: Opacity(
+                  opacity: s.defaultArtworkStyle == DefaultArtworkStyle.vinylTurntable ? 1.0 : 0.45,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: s.useCustomTurntableColor
+                          ? accent.withValues(alpha: 0.22)
+                          : Colors.white.withValues(alpha: 0.06),
+                      borderRadius: BorderRadius.circular(s.cornerRadius),
+                      border: Border.all(
+                        color: s.useCustomTurntableColor
+                            ? accent
+                            : Colors.white.withValues(alpha: 0.12),
+                        width: s.useCustomTurntableColor ? 1.5 : 1,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 16,
+                          height: 16,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            gradient: s.useCustomTurntableColor
+                                ? null
+                                : const SweepGradient(
+                                    colors: [
+                                      Color(0xFFEF4444),
+                                      Color(0xFFF59E0B),
+                                      Color(0xFF10B981),
+                                      Color(0xFF38BDF8),
+                                      Color(0xFFA855F7),
+                                      Color(0xFFEF4444),
+                                    ],
+                                  ),
+                            color: s.useCustomTurntableColor ? s.turntableDiscColor : null,
+                            border: Border.all(color: Colors.white.withValues(alpha: 0.4)),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          s.useCustomTurntableColor
+                              ? '自定义 ${colorToHex(s.turntableDiscColor)}'
+                              : '色盘自定义',
+                          style: const TextStyle(color: Colors.white, fontSize: 13.5),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
         ],
       ),

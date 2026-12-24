@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:daiz_launcher/state/launcher_settings.dart';
+import 'package:daiz_launcher/ui/widgets/vinyl_turntable_cover.dart';
 
 class ThemePaletteSelection {
   const ThemePaletteSelection({
@@ -435,7 +436,7 @@ class _PreviewSwatch extends StatelessWidget {
 }
 
 class _SatValPanel extends StatelessWidget {
-  const _SatValPanel({required this.hsv, required this.onChanged});
+  const _SatValPanel({super.key, required this.hsv, required this.onChanged});
 
   final HSVColor hsv;
   final ValueChanged<HSVColor> onChanged;
@@ -517,7 +518,7 @@ class _SatValPainter extends CustomPainter {
 }
 
 class _HueSlider extends StatelessWidget {
-  const _HueSlider({required this.hue, required this.onChanged});
+  const _HueSlider({super.key, required this.hue, required this.onChanged});
 
   final double hue;
   final ValueChanged<double> onChanged;
@@ -580,4 +581,318 @@ class _HueSliderPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _HueSliderPainter oldDelegate) => oldDelegate.hue != hue;
+}
+
+class TurntableColorSelection {
+  const TurntableColorSelection({
+    required this.discColor,
+    required this.baseColor,
+  });
+
+  final Color discColor;
+  final Color baseColor;
+}
+
+Future<TurntableColorSelection?> showTurntableColorPickerDialog({
+  required BuildContext context,
+  required Color initialDiscColor,
+  required Color initialBaseColor,
+  required Color accent,
+  required Color surfaceColor,
+  required double cornerRadius,
+}) {
+  return showDialog<TurntableColorSelection>(
+    context: context,
+    builder: (_) => TurntableColorPickerDialog(
+      initialDiscColor: initialDiscColor,
+      initialBaseColor: initialBaseColor,
+      accent: accent,
+      surfaceColor: surfaceColor,
+      cornerRadius: cornerRadius,
+    ),
+  );
+}
+
+enum _TurntableColorRole { disc, base }
+
+class TurntableColorPickerDialog extends StatefulWidget {
+  const TurntableColorPickerDialog({
+    super.key,
+    required this.initialDiscColor,
+    required this.initialBaseColor,
+    required this.accent,
+    required this.surfaceColor,
+    required this.cornerRadius,
+  });
+
+  final Color initialDiscColor;
+  final Color initialBaseColor;
+  final Color accent;
+  final Color surfaceColor;
+  final double cornerRadius;
+
+  @override
+  State<TurntableColorPickerDialog> createState() => _TurntableColorPickerDialogState();
+}
+
+class _TurntableColorPickerDialogState extends State<TurntableColorPickerDialog> {
+  late Color _discColor;
+  late Color _baseColor;
+  late HSVColor _hsv;
+  late final TextEditingController _hexCtrl;
+  _TurntableColorRole _role = _TurntableColorRole.disc;
+  bool _baseCustomized = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _discColor = widget.initialDiscColor.withValues(alpha: 1);
+    _baseColor = widget.initialBaseColor.withValues(alpha: 1);
+    _hsv = HSVColor.fromColor(_discColor);
+    final derived = deriveTurntableBaseColor(_discColor);
+    _baseCustomized = colorToHex(_baseColor) != colorToHex(derived);
+    _hexCtrl = TextEditingController(text: colorToHex(_currentColor));
+  }
+
+  @override
+  void dispose() {
+    _hexCtrl.dispose();
+    super.dispose();
+  }
+
+  Color get _currentColor => _role == _TurntableColorRole.disc ? _discColor : _baseColor;
+
+  void _syncHex() {
+    final hex = colorToHex(_currentColor);
+    if (_hexCtrl.text.toUpperCase() != hex) {
+      _hexCtrl.value = TextEditingValue(
+        text: hex,
+        selection: TextSelection.collapsed(offset: hex.length),
+      );
+    }
+  }
+
+  void _selectRole(_TurntableColorRole role) {
+    setState(() {
+      _role = role;
+      _hsv = HSVColor.fromColor(_currentColor);
+    });
+    _syncHex();
+  }
+
+  void _applyRoleColor(Color color, {bool syncHex = true}) {
+    final opaque = color.withValues(alpha: 1);
+    setState(() {
+      if (_role == _TurntableColorRole.disc) {
+        _discColor = opaque;
+        if (!_baseCustomized) {
+          _baseColor = deriveTurntableBaseColor(_discColor);
+        }
+      } else {
+        _baseColor = opaque;
+        _baseCustomized = true;
+      }
+      _hsv = HSVColor.fromColor(_currentColor);
+    });
+    if (syncHex) _syncHex();
+  }
+
+  void _setHsv(HSVColor next) {
+    _applyRoleColor(next.withAlpha(1).toColor());
+  }
+
+  void _applyHex(String raw) {
+    final parsed = parseHexColor(raw);
+    if (parsed == null) return;
+    _applyRoleColor(parsed, syncHex: false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+    final maxWidth = (media.size.width - 32).clamp(320.0, 760.0);
+    final availableHeight = media.size.height - media.padding.vertical - 24;
+    final dialogHeight = availableHeight.clamp(280.0, 480.0);
+
+    return Dialog(
+      backgroundColor: widget.surfaceColor,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(widget.cornerRadius),
+      ),
+      child: SizedBox(
+        width: maxWidth,
+        height: dialogHeight,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 12, 18, 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                '色盘自定义唱片颜色',
+                style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                '可分别调整唱片盘面与唱机底座颜色，调整盘面时会自动生成协调底座。',
+                style: TextStyle(color: Colors.white.withValues(alpha: 0.68), fontSize: 12.5),
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  _RoleChip(
+                    key: const ValueKey('turntable-role-disc'),
+                    label: '唱片盘面',
+                    color: _discColor,
+                    selected: _role == _TurntableColorRole.disc,
+                    onTap: () => _selectRole(_TurntableColorRole.disc),
+                  ),
+                  _RoleChip(
+                    key: const ValueKey('turntable-role-base'),
+                    label: '唱机底座',
+                    color: _baseColor,
+                    selected: _role == _TurntableColorRole.base,
+                    onTap: () => _selectRole(_TurntableColorRole.base),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Text(
+                '色相',
+                style: TextStyle(color: Colors.white.withValues(alpha: 0.72), fontSize: 12),
+              ),
+              const SizedBox(height: 6),
+              _HueSlider(
+                key: const ValueKey('turntable-color-hue-slider'),
+                hue: _hsv.hue,
+                onChanged: (hue) => _setHsv(_hsv.withHue(hue)),
+              ),
+              const SizedBox(height: 10),
+              Expanded(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      child: _SatValPanel(
+                        key: const ValueKey('turntable-color-sv-panel'),
+                        hsv: _hsv,
+                        onChanged: _setHsv,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    SizedBox(
+                      width: 196,
+                      child: SingleChildScrollView(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Row(
+                              children: [
+                                Container(
+                                  width: 36,
+                                  height: 36,
+                                  decoration: BoxDecoration(
+                                    color: _currentColor,
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: Colors.white.withValues(alpha: 0.28),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: TextField(
+                                    key: const ValueKey('turntable-color-hex'),
+                                    controller: _hexCtrl,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 13,
+                                      letterSpacing: 0.4,
+                                    ),
+                                    textCapitalization: TextCapitalization.characters,
+                                    decoration: InputDecoration(
+                                      isDense: true,
+                                      labelText: '颜色值',
+                                      labelStyle: TextStyle(
+                                        color: Colors.white.withValues(alpha: 0.6),
+                                        fontSize: 12,
+                                      ),
+                                      hintText: '#F1F4F8',
+                                      hintStyle: TextStyle(
+                                        color: Colors.white.withValues(alpha: 0.35),
+                                      ),
+                                      filled: true,
+                                      fillColor: Colors.white.withValues(alpha: 0.08),
+                                      border: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(12),
+                                        borderSide: BorderSide.none,
+                                      ),
+                                    ),
+                                    onChanged: _applyHex,
+                                    onSubmitted: (value) {
+                                      final parsed = parseHexColor(value);
+                                      if (parsed != null) {
+                                        _applyRoleColor(parsed);
+                                      } else {
+                                        _syncHex();
+                                      }
+                                    },
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            Center(
+                              child: SizedBox(
+                                width: 96,
+                                height: 96,
+                                child: VinylTurntableCover(
+                                  accent: widget.accent,
+                                  isPlaying: false,
+                                  isVisible: false,
+                                  cornerRadius: 12,
+                                  discColor: _discColor,
+                                  baseColor: _baseColor,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            _PreviewSwatch(label: '唱片盘面', color: _discColor),
+                            const SizedBox(height: 4),
+                            _PreviewSwatch(label: '唱机底座', color: _baseColor),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  TextButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    child: const Text('取消'),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: () => Navigator.of(context).pop(
+                      TurntableColorSelection(
+                        discColor: _discColor,
+                        baseColor: _baseColor,
+                      ),
+                    ),
+                    child: const Text('应用配色'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
