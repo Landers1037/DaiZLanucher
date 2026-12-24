@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:daiz_launcher/main.dart';
+import 'package:daiz_launcher/services/native_bridge.dart';
 import 'package:daiz_launcher/services/weather_service.dart';
 import 'package:daiz_launcher/state/launcher_settings.dart';
 import 'package:daiz_launcher/ui/widgets/car_2d_silhouette.dart';
@@ -21,6 +22,7 @@ void main() {
       expect(controller.showWeather, isTrue);
       expect(controller.performanceTier, PerformanceTier.medium);
       expect(controller.appLibraryLayout, AppLibraryLayoutMode.verticalScroll);
+      expect(controller.defaultEntryPage, DefaultEntryPage.home);
       expect(controller.homeCarModel, HomeCarModel.tiguan2014);
       expect(controller.forceCar2dDisplay, isFalse);
       expect(controller.dockBadgeText, 'CAR');
@@ -40,6 +42,7 @@ void main() {
       await controller.setHomeBackground(BackgroundPreset.deepNight);
       await controller.setAppsBackground(BackgroundPreset.emeraldForest);
       await controller.setAppLibraryLayout(AppLibraryLayoutMode.horizontalPaged);
+      await controller.setDefaultEntryPage(DefaultEntryPage.apps);
       await controller.setHomeCarModel(HomeCarModel.porsche911Turbo2002);
       await controller.setForceCar2dDisplay(true);
       await controller.setDockBadgeText('TIGUAN');
@@ -61,6 +64,7 @@ void main() {
       expect(reloaded.homeBgPreset, BackgroundPreset.deepNight);
       expect(reloaded.appsBgPreset, BackgroundPreset.emeraldForest);
       expect(reloaded.appLibraryLayout, AppLibraryLayoutMode.horizontalPaged);
+      expect(reloaded.defaultEntryPage, DefaultEntryPage.apps);
       expect(reloaded.homeCarModel, HomeCarModel.porsche911Turbo2002);
       expect(reloaded.forceCar2dDisplay, isTrue);
       expect(reloaded.dockBadgeText, 'TIGUAN');
@@ -276,6 +280,13 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       await tester.tap(find.text('设置'));
       await tester.pump(const Duration(milliseconds: 100));
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('theme-custom-color')),
+        180,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(find.byKey(const ValueKey('theme-custom-color')));
+      await tester.pump(const Duration(milliseconds: 100));
       await tester.tap(find.byKey(const ValueKey('theme-custom-color')));
       for (var i = 0; i < 10; i++) {
         await tester.pump(const Duration(milliseconds: 50));
@@ -326,7 +337,7 @@ void main() {
       final preview = tester.widget<Text>(find.byKey(const ValueKey('clock-font-preview')));
       expect(preview.style?.fontWeight, FontWeight.w700);
 
-      await tester.tap(find.text('桌面'));
+      await tester.tap(find.byKey(const ValueKey('dock-tab-dashboard')));
       await tester.pump(const Duration(milliseconds: 100));
       final clock = tester.widget<Text>(find.byKey(const ValueKey('dashboard-clock-time')));
       expect(clock.style?.fontSize, 84);
@@ -408,7 +419,7 @@ void main() {
       expect(controller.appLibraryLayout, AppLibraryLayoutMode.horizontalPaged);
 
       // 返回应用库，验证分页模式和翻页
-      await tester.tap(find.text('应用库'));
+      await tester.tap(find.byKey(const ValueKey('dock-tab-apps')));
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.byType(PageView), findsOneWidget);
       expect(find.text('1 / 2'), findsOneWidget);
@@ -600,7 +611,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       expect(controller.forceCar2dDisplay, isTrue);
 
-      await tester.tap(find.text('主页'));
+      await tester.tap(find.byKey(const ValueKey('dock-tab-home')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 120));
       expect(find.byKey(const ValueKey('car-2d-silhouette')), findsOneWidget);
@@ -837,5 +848,103 @@ void main() {
       expect(testedCalls, ['kuwo_broadcast:playPause']);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('settings can change default entry and launcher opens on that page',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('高德地图'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('dock-tab-settings')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('默认入口'), findsOneWidget);
+      expect(find.text('打开桌面或从其他应用返回桌面后停留的页面'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('default-entry-dashboard')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.defaultEntryPage, DefaultEntryPage.dashboard);
+      expect(find.text('桌面设置'), findsOneWidget);
+
+      final reloaded = LauncherSettingsController();
+      await reloaded.load();
+      expect(reloaded.defaultEntryPage, DefaultEntryPage.dashboard);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(DaiZLauncherApp(settings: reloaded));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('媒体播放 · 待机'), findsOneWidget);
+
+      await reloaded.setDefaultEntryPage(DefaultEntryPage.apps);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(DaiZLauncherApp(settings: reloaded));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('全部应用 (0)'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('returning to launcher restores the configured default entry',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(SystemBridge.consumeInternalReturn);
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+      await controller.setDefaultEntryPage(DefaultEntryPage.dashboard);
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('媒体播放 · 待机'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('dock-tab-settings')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('桌面设置'), findsOneWidget);
+
+      await _leaveAndReturnToLauncher(tester);
+      expect(find.text('媒体播放 · 待机'), findsOneWidget);
+      expect(find.text('桌面设置'), findsNothing);
+
+      await tester.tap(find.byKey(const ValueKey('dock-tab-apps')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('全部应用 (0)'), findsOneWidget);
+
+      const codec = StandardMethodCodec();
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        'daiz_launcher/system',
+        codec.encodeMethodCall(const MethodCall('onHomeIntent')),
+        (_) {},
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('媒体播放 · 待机'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('dock-tab-settings')));
+      await tester.pump(const Duration(milliseconds: 100));
+      SystemBridge.markInternalActivity();
+      await _leaveAndReturnToLauncher(tester);
+      expect(find.text('桌面设置'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
   });
+}
+
+Future<void> _leaveAndReturnToLauncher(WidgetTester tester) async {
+  tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+  tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+  tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+  tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+  tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+  tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+  await tester.pump(const Duration(milliseconds: 100));
 }

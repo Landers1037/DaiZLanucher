@@ -158,6 +158,25 @@ enum WeatherDisplayFormat {
   }
 }
 
+enum DefaultEntryPage {
+  home('home', '主页', '打开桌面或从其他应用返回后停留在主页'),
+  dashboard('dashboard', '桌面', '打开桌面或从其他应用返回后停留在分屏桌面'),
+  apps('apps', '应用库', '打开桌面或从其他应用返回后停留在应用库');
+
+  const DefaultEntryPage(this.key, this.label, this.description);
+
+  final String key;
+  final String label;
+  final String description;
+
+  static DefaultEntryPage fromKey(String? key) {
+    return DefaultEntryPage.values.firstWhere(
+      (e) => e.key == key,
+      orElse: () => DefaultEntryPage.home,
+    );
+  }
+}
+
 enum AppLibraryLayoutMode {
   verticalScroll('vertical_scroll', '上下垂直滚动', '单页纵向网格连续滑动浏览全部应用'),
   horizontalPaged('horizontal_paged', '横向分页切换', '左右滑动翻页切换，底部带页码指示器');
@@ -287,6 +306,7 @@ class LauncherSettingsController extends ChangeNotifier {
   static const _kHomeCarModel = 'home_car_model';
   static const _kForceCar2dDisplay = 'force_car_2d_display';
   static const _kAppLibraryLayout = 'app_library_layout';
+  static const _kDefaultEntryPage = 'default_entry_page';
   static const _kDockBadgeText = 'dock_badge_text';
   static const _kClockWallpaperPath = 'clock_wallpaper_path';
   static const _kClockBuiltinWallpaper = 'clock_builtin_wallpaper';
@@ -325,6 +345,7 @@ class LauncherSettingsController extends ChangeNotifier {
   HomeCarModel _homeCarModel = HomeCarModel.tiguan2014;
   bool _forceCar2dDisplay = false;
   AppLibraryLayoutMode _appLibraryLayout = AppLibraryLayoutMode.verticalScroll;
+  DefaultEntryPage _defaultEntryPage = DefaultEntryPage.home;
   String _dockBadgeText = 'CAR';
   String? _clockWallpaperPath;
   ClockBuiltinWallpaper _clockBuiltinWallpaper = ClockBuiltinWallpaper.defaultWallpaper;
@@ -365,6 +386,7 @@ class LauncherSettingsController extends ChangeNotifier {
   HomeCarModel get homeCarModel => _homeCarModel;
   bool get forceCar2dDisplay => _forceCar2dDisplay;
   AppLibraryLayoutMode get appLibraryLayout => _appLibraryLayout;
+  DefaultEntryPage get defaultEntryPage => _defaultEntryPage;
   String get dockBadgeText => _dockBadgeText;
   String? get clockWallpaperPath => _clockWallpaperPath;
   ClockBuiltinWallpaper get clockBuiltinWallpaper => _clockBuiltinWallpaper;
@@ -412,6 +434,7 @@ class LauncherSettingsController extends ChangeNotifier {
     _homeCarModel = HomeCarModel.fromKey(p.getString(_kHomeCarModel));
     _forceCar2dDisplay = p.getBool(_kForceCar2dDisplay) ?? false;
     _appLibraryLayout = AppLibraryLayoutMode.fromKey(p.getString(_kAppLibraryLayout));
+    _defaultEntryPage = DefaultEntryPage.fromKey(p.getString(_kDefaultEntryPage));
     final rawBadge = p.getString(_kDockBadgeText)?.trim();
     _dockBadgeText = (rawBadge == null || rawBadge.isEmpty) ? 'CAR' : rawBadge;
     final rawClockWallpaper = p.getString(_kClockWallpaperPath)?.trim();
@@ -606,6 +629,12 @@ class LauncherSettingsController extends ChangeNotifier {
   Future<void> setAppLibraryLayout(AppLibraryLayoutMode mode) async {
     _appLibraryLayout = mode;
     await _prefs?.setString(_kAppLibraryLayout, mode.key);
+    notifyListeners();
+  }
+
+  Future<void> setDefaultEntryPage(DefaultEntryPage page) async {
+    _defaultEntryPage = page;
+    await _prefs?.setString(_kDefaultEntryPage, page.key);
     notifyListeners();
   }
 

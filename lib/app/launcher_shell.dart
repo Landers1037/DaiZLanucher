@@ -28,16 +28,46 @@ class _LauncherShellState extends State<LauncherShell> with WidgetsBindingObserv
   final SystemBridge _systemBridge = SystemBridge();
   final Car3dBridge _car3dBridge = Car3dBridge();
 
-  LauncherTab _activeTab = LauncherTab.home;
+  late LauncherTab _activeTab;
   bool _appForeground = true;
+  bool _leftForeground = false;
   WeatherSnapshot? _weather;
   bool _weatherLoading = false;
   Timer? _weatherTimer;
 
+  LauncherTab _tabForDefaultEntry([DefaultEntryPage? page]) {
+    switch (page ?? widget.settings.defaultEntryPage) {
+      case DefaultEntryPage.home:
+        return LauncherTab.home;
+      case DefaultEntryPage.dashboard:
+        return LauncherTab.dashboard;
+      case DefaultEntryPage.apps:
+        return LauncherTab.apps;
+    }
+  }
+
+  void _goToDefaultEntry() {
+    final next = _tabForDefaultEntry();
+    _car3dBridge.setVisibility(next == LauncherTab.home && _appForeground);
+    if (mounted) {
+      setState(() => _activeTab = next);
+    }
+  }
+
+  void _onReturnedToLauncher() {
+    if (!mounted) return;
+    if (SystemBridge.consumeInternalReturn()) return;
+    _leftForeground = false;
+    _appForeground = true;
+    _goToDefaultEntry();
+  }
+
   @override
   void initState() {
     super.initState();
+    _activeTab = _tabForDefaultEntry();
     WidgetsBinding.instance.addObserver(this);
+    SystemBridge.setLauncherReturnHandler(_onReturnedToLauncher);
     _initWeather();
     _weatherTimer = Timer.periodic(const Duration(minutes: 30), (_) {
       if (widget.settings.showWeather && _appForeground) {
@@ -77,12 +107,20 @@ class _LauncherShellState extends State<LauncherShell> with WidgetsBindingObserv
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached) {
       _appForeground = false;
+      _leftForeground = true;
       _car3dBridge.onBackgrounded();
       if (widget.settings.performanceTier == PerformanceTier.low) {
         PaintingBinding.instance.imageCache.clear();
       }
     } else if (state == AppLifecycleState.resumed) {
       _appForeground = true;
+      if (_leftForeground) {
+        _leftForeground = false;
+        if (!SystemBridge.consumeInternalReturn()) {
+          _goToDefaultEntry();
+          return;
+        }
+      }
       _car3dBridge.setVisibility(_activeTab == LauncherTab.home);
       if (mounted) setState(() {});
     }
@@ -91,6 +129,7 @@ class _LauncherShellState extends State<LauncherShell> with WidgetsBindingObserv
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    SystemBridge.setLauncherReturnHandler(null);
     _weatherTimer?.cancel();
     super.dispose();
   }
@@ -113,8 +152,9 @@ class _LauncherShellState extends State<LauncherShell> with WidgetsBindingObserv
         return PopScope(
           canPop: false,
           onPopInvokedWithResult: (didPop, _) {
-            if (!didPop && _activeTab != LauncherTab.home) {
-              setState(() => _activeTab = LauncherTab.home);
+            final defaultTab = _tabForDefaultEntry();
+            if (!didPop && _activeTab != defaultTab) {
+              setState(() => _activeTab = defaultTab);
             }
           },
           child: Scaffold(

@@ -26,6 +26,7 @@ class MainActivity : FlutterActivity() {
     private var pendingWallpaperResult: MethodChannel.Result? = null
     private var pendingWallpaperTargetKey: String = "home"
     private var pendingGlbResult: MethodChannel.Result? = null
+    private var systemChannel: MethodChannel? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -193,7 +194,8 @@ class MainActivity : FlutterActivity() {
         )
 
         // 3. 应用库 / 系统设置 / 本地壁纸 / 内存通道
-        MethodChannel(messenger, "daiz_launcher/system").setMethodCallHandler { call, result ->
+        systemChannel = MethodChannel(messenger, "daiz_launcher/system")
+        systemChannel!!.setMethodCallHandler { call, result ->
             when (call.method) {
                 "getInstalledApps" -> {
                     ioExecutor.execute {
@@ -280,9 +282,23 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (isLauncherEntryIntent(intent)) {
+            systemChannel?.invokeMethod("onHomeIntent", null)
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         CarMediaNotificationService.onHostResumed(applicationContext)
+    }
+
+    private fun isLauncherEntryIntent(intent: Intent?): Boolean {
+        if (intent?.action != Intent.ACTION_MAIN) return false
+        return intent.hasCategory(Intent.CATEGORY_HOME) ||
+            intent.hasCategory(Intent.CATEGORY_LAUNCHER)
     }
 
     override fun onStop() {
@@ -292,6 +308,8 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         CarMediaNotificationService.setStateListener(applicationContext, null)
+        systemChannel?.setMethodCallHandler(null)
+        systemChannel = null
         car3dRenderer?.dispose()
         car3dRenderer = null
         ioExecutor.shutdownNow()

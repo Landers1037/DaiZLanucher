@@ -520,6 +520,30 @@ class SystemMemoryInfo {
 
 class SystemBridge {
   static const _channel = MethodChannel('daiz_launcher/system');
+  static bool _expectInternalReturn = false;
+  static VoidCallback? _launcherReturnHandler;
+
+  static void markInternalActivity() {
+    _expectInternalReturn = true;
+  }
+
+  static bool consumeInternalReturn() {
+    final skip = _expectInternalReturn;
+    _expectInternalReturn = false;
+    return skip;
+  }
+
+  static void setLauncherReturnHandler(VoidCallback? handler) {
+    _launcherReturnHandler = handler;
+    _channel.setMethodCallHandler(handler == null ? null : _handleNativeCall);
+  }
+
+  static Future<dynamic> _handleNativeCall(MethodCall call) async {
+    if (call.method == 'onHomeIntent') {
+      _launcherReturnHandler?.call();
+    }
+    return null;
+  }
 
   Future<List<InstalledAppItem>> getInstalledApps() async {
     try {
@@ -549,10 +573,15 @@ class SystemBridge {
   Future<bool> openHomeSettings() async =>
       (await _invokeSafely<bool>(_channel, 'openHomeSettings')) ?? false;
 
-  Future<String?> pickWallpaper(String targetKey) =>
-      _invokeSafely<String>(_channel, 'pickWallpaper', {'targetKey': targetKey});
+  Future<String?> pickWallpaper(String targetKey) {
+    markInternalActivity();
+    return _invokeSafely<String>(_channel, 'pickWallpaper', {'targetKey': targetKey});
+  }
 
-  Future<String?> pickGlbModel() => _invokeSafely<String>(_channel, 'pickGlbModel');
+  Future<String?> pickGlbModel() {
+    markInternalActivity();
+    return _invokeSafely<String>(_channel, 'pickGlbModel');
+  }
 
   Future<SystemMemoryInfo?> getMemoryInfo() async {
     try {

@@ -117,6 +117,7 @@ class _LeftDockState extends State<LeftDock> {
                   children: [
                     Flexible(
                       child: _DockButton(
+                        key: const ValueKey('dock-tab-home'),
                         icon: Icons.directions_car_filled_rounded,
                         label: '主页',
                         selected: widget.activeTab == LauncherTab.home,
@@ -128,6 +129,7 @@ class _LeftDockState extends State<LeftDock> {
                     ),
                     Flexible(
                       child: _DockButton(
+                        key: const ValueKey('dock-tab-dashboard'),
                         icon: Icons.dashboard_rounded,
                         label: '桌面',
                         selected: widget.activeTab == LauncherTab.dashboard,
@@ -139,6 +141,7 @@ class _LeftDockState extends State<LeftDock> {
                     ),
                     Flexible(
                       child: _DockButton(
+                        key: const ValueKey('dock-tab-settings'),
                         icon: Icons.tune_rounded,
                         label: '设置',
                         selected: widget.activeTab == LauncherTab.settings,
@@ -161,6 +164,7 @@ class _LeftDockState extends State<LeftDock> {
                     ),
                     Flexible(
                       child: _DockButton(
+                        key: const ValueKey('dock-tab-apps'),
                         icon: Icons.apps_rounded,
                         label: '应用库',
                         selected: widget.activeTab == LauncherTab.apps,
@@ -183,6 +187,7 @@ class _LeftDockState extends State<LeftDock> {
 
 class _DockButton extends StatelessWidget {
   const _DockButton({
+    super.key,
     required this.icon,
     required this.label,
     required this.selected,

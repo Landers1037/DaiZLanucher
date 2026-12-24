@@ -201,6 +201,74 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
           const SizedBox(height: 16),
 
+          // 默认入口：打开桌面或从其他应用返回后停留的页面
+          CarSurfaceCard(
+            settings: s,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _SectionTitle(icon: Icons.login_rounded, title: '默认入口', accent: accent),
+                const SizedBox(height: 8),
+                Text(
+                  '打开桌面或从其他应用返回桌面后停留的页面',
+                  style: TextStyle(color: Colors.white.withValues(alpha: 0.68), fontSize: 12.5),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: DefaultEntryPage.values.map((page) {
+                    final selected = page == s.defaultEntryPage;
+                    final isLast = page == DefaultEntryPage.values.last;
+                    return Expanded(
+                      child: Padding(
+                        padding: EdgeInsets.only(right: isLast ? 0 : 10),
+                        child: InkWell(
+                          key: ValueKey('default-entry-${page.key}'),
+                          onTap: () => s.setDefaultEntryPage(page),
+                          borderRadius: BorderRadius.circular(s.cornerRadius),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                            decoration: BoxDecoration(
+                              color: selected
+                                  ? accent.withValues(alpha: 0.18)
+                                  : Colors.white.withValues(alpha: 0.05),
+                              borderRadius: BorderRadius.circular(s.cornerRadius),
+                              border: Border.all(
+                                color: selected ? accent : Colors.white.withValues(alpha: 0.12),
+                                width: selected ? 1.5 : 1,
+                              ),
+                            ),
+                            child: Column(
+                              children: [
+                                Icon(
+                                  switch (page) {
+                                    DefaultEntryPage.home => Icons.directions_car_filled_rounded,
+                                    DefaultEntryPage.dashboard => Icons.dashboard_rounded,
+                                    DefaultEntryPage.apps => Icons.apps_rounded,
+                                  },
+                                  color: selected ? accent : Colors.white60,
+                                ),
+                                const SizedBox(height: 8),
+                                Text(
+                                  page.label,
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                                    fontSize: 14,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+
           // 1. 主题配色与圆角大小
           CarSurfaceCard(
             settings: s,
