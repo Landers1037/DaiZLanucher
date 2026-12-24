@@ -160,6 +160,20 @@ class MainActivity : FlutterActivity() {
                 "openPlayer" -> {
                     result.success(CarMediaNotificationService.openKuwoOrActivePlayer(applicationContext))
                 }
+                "getMediaDiagnostics" -> {
+                    result.success(CarMediaNotificationService.getDiagnostics(applicationContext))
+                }
+                "setMediaControlChannel" -> {
+                    val channel = call.argument<String>("channel") ?: CarMediaNotificationService.CHANNEL_AUTO
+                    result.success(CarMediaNotificationService.setPreferredChannel(applicationContext, channel))
+                }
+                "testMediaChannel" -> {
+                    val channel = call.argument<String>("channel") ?: ""
+                    val command = call.argument<String>("command") ?: ""
+                    result.success(
+                        CarMediaNotificationService.testChannelCommand(applicationContext, channel, command)
+                    )
+                }
                 else -> result.notImplemented()
             }
         }

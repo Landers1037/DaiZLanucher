@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:daiz_launcher/services/native_bridge.dart';
 import 'package:daiz_launcher/services/weather_service.dart';
 import 'package:daiz_launcher/state/launcher_settings.dart';
@@ -10,11 +11,13 @@ class SettingsPage extends StatefulWidget {
   const SettingsPage({
     super.key,
     required this.settings,
+    this.isVisible = true,
     required this.weatherService,
     required this.onCityChanged,
   });
 
   final LauncherSettingsController settings;
+  final bool isVisible;
   final WeatherService weatherService;
   final VoidCallback onCityChanged;
 
@@ -24,17 +27,55 @@ class SettingsPage extends StatefulWidget {
 
 class _SettingsPageState extends State<SettingsPage> {
   final SystemBridge _systemBridge = SystemBridge();
+  final MediaBridge _mediaBridge = MediaBridge();
   SystemMemoryInfo? _memoryInfo;
+  MediaDiagnostics? _mediaDiagnostics;
 
   @override
   void initState() {
     super.initState();
     _loadMemory();
+    _loadMediaDiagnostics();
+  }
+
+  @override
+  void didUpdateWidget(covariant SettingsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!oldWidget.isVisible && widget.isVisible) {
+      _loadMemory();
+      _loadMediaDiagnostics();
+    }
   }
 
   Future<void> _loadMemory() async {
     final mem = await _systemBridge.getMemoryInfo();
     if (mounted) setState(() => _memoryInfo = mem);
+  }
+
+  Future<void> _loadMediaDiagnostics() async {
+    final diag = await _mediaBridge.getMediaDiagnostics();
+    if (mounted) setState(() => _mediaDiagnostics = diag);
+  }
+
+  Future<void> _selectMediaChannel(MediaControlChannel channel) async {
+    await _mediaBridge.setMediaControlChannel(channel.key);
+    await _loadMediaDiagnostics();
+  }
+
+  Future<void> _showMediaDiagnosticsDialog() async {
+    await _loadMediaDiagnostics();
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (_) => _MediaDiagnosticsDialog(
+        mediaBridge: _mediaBridge,
+        initialDiagnostics: _mediaDiagnostics,
+        accent: widget.settings.theme.accent,
+        surfaceColor: widget.settings.theme.surfaceCard,
+        cornerRadius: widget.settings.cornerRadius,
+      ),
+    );
+    await _loadMediaDiagnostics();
   }
 
   Future<void> _pickWallpaper(bool isHome) async {
@@ -735,6 +776,117 @@ class _SettingsPageState extends State<SettingsPage> {
               ],
             ),
           ),
+          const SizedBox(height: 14),
+
+          // 6. 媒体播控与诊断（酷我车机版适配）
+          _buildMediaDiagnosticsCard(s, accent),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMediaDiagnosticsCard(LauncherSettingsController s, Color accent) {
+    final diag = _mediaDiagnostics;
+    final currentChannel = MediaControlChannel.fromKey(diag?.preferredChannel);
+    final verifiedChannel = diag != null && diag.verifiedChannel.isNotEmpty
+        ? MediaControlChannel.fromKey(diag.verifiedChannel).label
+        : null;
+
+    return CarSurfaceCard(
+      settings: s,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              _SectionTitle(
+                icon: Icons.music_note_rounded,
+                title: '媒体诊断与播控通道（酷我车机）',
+                accent: accent,
+              ),
+              const Spacer(),
+              IconButton(
+                tooltip: '刷新媒体诊断',
+                onPressed: _loadMediaDiagnostics,
+                icon: Icon(Icons.refresh_rounded, size: 18, color: accent),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            '自动模式会优先向酷我车机发送车载广播，播控未生效时自动尝试系统媒体键与媒体会话并记住可用通道。',
+            style: TextStyle(color: Colors.white.withValues(alpha: 0.68), fontSize: 12.5),
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: MediaControlChannel.values.map((channel) {
+              final selected = channel == currentChannel;
+              return ChoiceChip(
+                key: ValueKey('media-channel-${channel.key}'),
+                label: Text(channel.label),
+                selected: selected,
+                selectedColor: accent.withValues(alpha: 0.28),
+                backgroundColor: Colors.white.withValues(alpha: 0.06),
+                labelStyle: TextStyle(
+                  color: selected ? Colors.white : Colors.white70,
+                  fontSize: 12.5,
+                ),
+                side: BorderSide(
+                  color: selected ? accent : Colors.white.withValues(alpha: 0.14),
+                ),
+                onSelected: (_) => _selectMediaChannel(channel),
+              );
+            }).toList(),
+          ),
+          const SizedBox(height: 10),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.05),
+              borderRadius: BorderRadius.circular((s.cornerRadius - 4).clamp(6.0, 20.0)),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  diag == null
+                      ? '当前环境暂无原生诊断数据（可在 Android 车机上查看实时状态）'
+                      : '通知权限：${diag.hasPermission ? "已授权" : "未授权"} · '
+                          '活跃会话：${diag.activeSessions.length} · '
+                          '酷我广播收包：${diag.kuwoBroadcast.receivedCount}',
+                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                ),
+                if (verifiedChannel != null) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    '已记住有效通道：$verifiedChannel',
+                    style: TextStyle(color: accent, fontSize: 12.5, fontWeight: FontWeight.w600),
+                  ),
+                ],
+                if (diag != null && diag.lastCommandSummary.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    '最近播控：${diag.lastCommandSummary}',
+                    style: TextStyle(color: Colors.white.withValues(alpha: 0.72), fontSize: 12),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          Align(
+            alignment: Alignment.centerRight,
+            child: FilledButton.tonalIcon(
+              key: const ValueKey('open-media-diagnostics'),
+              onPressed: _showMediaDiagnosticsDialog,
+              icon: const Icon(Icons.bug_report_outlined, size: 17),
+              label: const Text('打开媒体诊断详情'),
+            ),
+          ),
         ],
       ),
     );
@@ -1270,4 +1422,380 @@ class _CityPickerDialogState extends State<_CityPickerDialog> {
       ],
     );
   }
+}
+
+class _MediaDiagnosticsDialog extends StatefulWidget {
+  const _MediaDiagnosticsDialog({
+    required this.mediaBridge,
+    required this.initialDiagnostics,
+    required this.accent,
+    required this.surfaceColor,
+    required this.cornerRadius,
+  });
+
+  final MediaBridge mediaBridge;
+  final MediaDiagnostics? initialDiagnostics;
+  final Color accent;
+  final Color surfaceColor;
+  final double cornerRadius;
+
+  @override
+  State<_MediaDiagnosticsDialog> createState() => _MediaDiagnosticsDialogState();
+}
+
+class _MediaDiagnosticsDialogState extends State<_MediaDiagnosticsDialog> {
+  MediaDiagnostics? _diag;
+  String _testCommand = 'playPause';
+  String? _testingChannel;
+  bool _loading = false;
+
+  static const _testCommands = [
+    ('playPause', '播放/暂停'),
+    ('pause', '暂停'),
+    ('play', '播放'),
+    ('next', '下一首'),
+    ('previous', '上一首'),
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _diag = widget.initialDiagnostics;
+    _refresh();
+  }
+
+  Future<void> _refresh() async {
+    if (mounted) setState(() => _loading = true);
+    final latest = await widget.mediaBridge.getMediaDiagnostics();
+    if (!mounted) return;
+    setState(() {
+      _diag = latest ?? _diag;
+      _loading = false;
+    });
+  }
+
+  Future<void> _runChannelTest(MediaControlChannel channel) async {
+    setState(() => _testingChannel = channel.key);
+    await widget.mediaBridge.testMediaChannel(channel.key, _testCommand);
+    await Future<void>.delayed(const Duration(milliseconds: 450));
+    await _refresh();
+    if (mounted) setState(() => _testingChannel = null);
+  }
+
+  Future<void> _copyReport() async {
+    final report = _diag?.toReportText();
+    if (report == null || report.isEmpty) return;
+    await Clipboard.setData(ClipboardData(text: report));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('已复制媒体诊断信息')),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final diag = _diag;
+    final screen = MediaQuery.of(context).size;
+    final maxWidth = (screen.width - 48).clamp(320.0, 720.0);
+    final maxHeight = (screen.height - 140).clamp(220.0, 500.0);
+
+    return AlertDialog(
+      backgroundColor: widget.surfaceColor,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(widget.cornerRadius),
+      ),
+      title: Row(
+        children: [
+          Icon(Icons.bug_report_outlined, color: widget.accent, size: 22),
+          const SizedBox(width: 8),
+          const Expanded(
+            child: Text(
+              '媒体诊断与通道测试',
+              style: TextStyle(color: Colors.white, fontSize: 18),
+            ),
+          ),
+          if (_loading)
+            SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(strokeWidth: 2, color: widget.accent),
+            )
+          else
+            IconButton(
+              tooltip: '刷新',
+              onPressed: _refresh,
+              icon: Icon(Icons.refresh_rounded, color: widget.accent, size: 20),
+            ),
+        ],
+      ),
+      content: SizedBox(
+        width: maxWidth,
+        height: maxHeight,
+        child: diag == null
+            ? const Center(
+                child: Text(
+                  '未获取到诊断数据，请点击右上角刷新重试',
+                  style: TextStyle(color: Colors.white70),
+                ),
+              )
+            : SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _DiagBlock(
+                      title: '1. 通道测试（逐条验证哪条能控制酷我）',
+                      accent: widget.accent,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: _testCommands.map((item) {
+                              final selected = _testCommand == item.$1;
+                              return ChoiceChip(
+                                label: Text(item.$2),
+                                selected: selected,
+                                selectedColor: widget.accent.withValues(alpha: 0.28),
+                                backgroundColor: Colors.white.withValues(alpha: 0.06),
+                                labelStyle: TextStyle(
+                                  color: selected ? Colors.white : Colors.white70,
+                                  fontSize: 12,
+                                ),
+                                side: BorderSide(
+                                  color: selected
+                                      ? widget.accent
+                                      : Colors.white.withValues(alpha: 0.14),
+                                ),
+                                onSelected: (_) => setState(() => _testCommand = item.$1),
+                              );
+                            }).toList(),
+                          ),
+                          const SizedBox(height: 10),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              MediaControlChannel.kuwoBroadcast,
+                              MediaControlChannel.mediaKey,
+                              MediaControlChannel.transportControls,
+                            ].map((ch) {
+                              final busy = _testingChannel == ch.key;
+                              return FilledButton.tonal(
+                                key: ValueKey('test-media-${ch.key}'),
+                                onPressed: _testingChannel != null
+                                    ? null
+                                    : () => _runChannelTest(ch),
+                                child: Text(busy ? '测试中...' : '测：${ch.label}'),
+                              );
+                            }).toList(),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            '当前策略：${MediaControlChannel.fromKey(diag.preferredChannel).label} · '
+                            '已记住有效通道：${diag.verifiedChannel.isEmpty ? "无" : MediaControlChannel.fromKey(diag.verifiedChannel).label}',
+                            style: TextStyle(color: widget.accent, fontSize: 12.5),
+                          ),
+                          if (diag.lastCommandSummary.isNotEmpty) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              '最近执行：${diag.lastCommandSummary}',
+                              style: const TextStyle(color: Colors.white70, fontSize: 12),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    _DiagBlock(
+                      title: '2. 权限与酷我安装信息',
+                      accent: widget.accent,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _DiagLine(
+                            '通知使用权',
+                            diag.hasPermission ? '已授权' : '未授权',
+                          ),
+                          _DiagLine(
+                            '监听服务连接',
+                            diag.serviceConnected ? '已连接' : '未连接（依赖系统重绑）',
+                          ),
+                          _DiagLine(
+                            '系统音频激活',
+                            diag.isSystemMusicActive ? '播放中' : '空闲',
+                          ),
+                          _DiagLine(
+                            '酷我安装包',
+                            diag.kuwoBroadcast.installedApps.isEmpty
+                                ? '未检测到已知酷我包名'
+                                : diag.kuwoBroadcast.installedApps
+                                    .map((e) =>
+                                        '${e.packageName} v${e.versionName} (${e.versionCode})')
+                                    .join('\n'),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    _DiagBlock(
+                      title: '3. 酷我车载广播 (PLAYER_STATUS / MEDIA_BUTTON)',
+                      accent: widget.accent,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _DiagLine('接收器注册', diag.kuwoBroadcast.registered ? '已注册' : '未注册'),
+                          _DiagLine('收包计数', '${diag.kuwoBroadcast.receivedCount}'),
+                          _DiagLine(
+                            '最近 Action / 状态',
+                            '${diag.kuwoBroadcast.lastAction.isEmpty ? "无" : diag.kuwoBroadcast.lastAction} · ${diag.kuwoBroadcast.statusName}',
+                          ),
+                          _DiagLine('歌名', diag.kuwoBroadcast.title.ifEmpty('(空)')),
+                          _DiagLine('歌手', diag.kuwoBroadcast.artist.ifEmpty('(空)')),
+                          _DiagLine('专辑', diag.kuwoBroadcast.album.ifEmpty('(空)')),
+                          _DiagLine(
+                            '最近发送',
+                            diag.kuwoBroadcast.lastSentCommand.isEmpty
+                                ? '无'
+                                : '${diag.kuwoBroadcast.lastSentCommand} -> ${diag.kuwoBroadcast.lastSentTargets}',
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    _DiagBlock(
+                      title: '4. 媒体会话 (${diag.activeSessions.length})',
+                      accent: widget.accent,
+                      child: diag.activeSessions.isEmpty
+                          ? const Text('无活跃 MediaSession', style: TextStyle(color: Colors.white60, fontSize: 12.5))
+                          : Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: diag.activeSessions.map((s) {
+                                return Padding(
+                                  padding: const EdgeInsets.only(bottom: 8),
+                                  child: Text(
+                                    '${s.packageName}${s.isPreferred ? " [当前选中]" : ""}\n'
+                                    '状态: ${s.playbackState} | 进度: ${s.positionMs}/${s.durationMs}ms\n'
+                                    'Actions: ${s.actions}\n'
+                                    '歌名: ${s.title.ifEmpty("(空)")} | 歌手: ${s.artist.ifEmpty("(空)")} | 专辑: ${s.album.ifEmpty("(空)")}',
+                                    style: const TextStyle(color: Colors.white70, fontSize: 12),
+                                  ),
+                                );
+                              }).toList(),
+                            ),
+                    ),
+                    const SizedBox(height: 10),
+                    _DiagBlock(
+                      title: '5. 通知监听缓存 (${diag.notifications.length})',
+                      accent: widget.accent,
+                      child: diag.notifications.isEmpty
+                          ? const Text('无媒体通知缓存', style: TextStyle(color: Colors.white60, fontSize: 12.5))
+                          : Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: diag.notifications.map((n) {
+                                return Padding(
+                                  padding: const EdgeInsets.only(bottom: 8),
+                                  child: Text(
+                                    '${n.packageName} (MediaStyle=${n.isMediaStyle}, Token=${n.hasSessionToken}, 封面=${n.hasArtwork})\n'
+                                    '歌名: ${n.title.ifEmpty("(空)")} | 歌手: ${n.artist.ifEmpty("(空)")} | 歌词提示: ${n.lyricHint.ifEmpty("(空)")}',
+                                    style: const TextStyle(color: Colors.white70, fontSize: 12),
+                                  ),
+                                );
+                              }).toList(),
+                            ),
+                    ),
+                  ],
+                ),
+              ),
+      ),
+      actions: [
+        if (diag != null)
+          TextButton.icon(
+            onPressed: _copyReport,
+            icon: const Icon(Icons.copy_rounded, size: 16),
+            label: const Text('复制诊断'),
+          ),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('关闭'),
+        ),
+      ],
+    );
+  }
+}
+
+class _DiagBlock extends StatelessWidget {
+  const _DiagBlock({
+    required this.title,
+    required this.accent,
+    required this.child,
+  });
+
+  final String title;
+  final Color accent;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.05),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            style: TextStyle(
+              color: accent,
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 6),
+          child,
+        ],
+      ),
+    );
+  }
+}
+
+class _DiagLine extends StatelessWidget {
+  const _DiagLine(this.label, this.value);
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 3),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 112,
+            child: Text(
+              '$label：',
+              style: TextStyle(color: Colors.white.withValues(alpha: 0.6), fontSize: 12),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              value,
+              style: const TextStyle(color: Colors.white, fontSize: 12),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+extension _DiagStringExt on String {
+  String ifEmpty(String fallback) => isEmpty ? fallback : this;
 }

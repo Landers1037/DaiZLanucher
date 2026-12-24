@@ -205,6 +205,235 @@ class MediaPlaybackState {
   final Uint8List? artworkBytes;
 }
 
+enum MediaControlChannel {
+  auto('auto', '自动选择（推荐）', '酷我优先车载广播，播控失败自动尝试媒体键与会话控制'),
+  kuwoBroadcast('kuwo_broadcast', '酷我车载广播', '发送 cn.kuwo.kwmusicauto.action.MEDIA_BUTTON'),
+  mediaKey('media_key', '系统媒体键', 'AudioManager.dispatchMediaKeyEvent'),
+  transportControls('transport_controls', '媒体会话控制', 'MediaController.transportControls');
+
+  const MediaControlChannel(this.key, this.label, this.description);
+
+  final String key;
+  final String label;
+  final String description;
+
+  static MediaControlChannel fromKey(String? key) {
+    return MediaControlChannel.values.firstWhere(
+      (e) => e.key == key,
+      orElse: () => MediaControlChannel.auto,
+    );
+  }
+}
+
+class MediaSessionDiagnostic {
+  const MediaSessionDiagnostic({
+    required this.packageName,
+    required this.appName,
+    required this.isPreferred,
+    required this.playbackState,
+    required this.positionMs,
+    required this.actions,
+    required this.title,
+    required this.artist,
+    required this.album,
+    required this.durationMs,
+  });
+
+  factory MediaSessionDiagnostic.fromMap(Map<dynamic, dynamic> map) {
+    return MediaSessionDiagnostic(
+      packageName: map['packageName'] as String? ?? '',
+      appName: map['appName'] as String? ?? '',
+      isPreferred: map['isPreferred'] as bool? ?? false,
+      playbackState: map['playbackState'] as String? ?? 'null',
+      positionMs: (map['positionMs'] as num?)?.toInt() ?? 0,
+      actions: map['actions'] as String? ?? 'NONE',
+      title: map['title'] as String? ?? '',
+      artist: map['artist'] as String? ?? '',
+      album: map['album'] as String? ?? '',
+      durationMs: (map['durationMs'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  final String packageName;
+  final String appName;
+  final bool isPreferred;
+  final String playbackState;
+  final int positionMs;
+  final String actions;
+  final String title;
+  final String artist;
+  final String album;
+  final int durationMs;
+}
+
+class MediaNotificationDiagnostic {
+  const MediaNotificationDiagnostic({
+    required this.packageName,
+    required this.isMediaStyle,
+    required this.hasSessionToken,
+    required this.title,
+    required this.artist,
+    required this.album,
+    required this.lyricHint,
+    required this.hasArtwork,
+  });
+
+  factory MediaNotificationDiagnostic.fromMap(Map<dynamic, dynamic> map) {
+    return MediaNotificationDiagnostic(
+      packageName: map['packageName'] as String? ?? '',
+      isMediaStyle: map['isMediaStyle'] as bool? ?? false,
+      hasSessionToken: map['hasSessionToken'] as bool? ?? false,
+      title: map['title'] as String? ?? '',
+      artist: map['artist'] as String? ?? '',
+      album: map['album'] as String? ?? '',
+      lyricHint: map['lyricHint'] as String? ?? '',
+      hasArtwork: map['hasArtwork'] as bool? ?? false,
+    );
+  }
+
+  final String packageName;
+  final bool isMediaStyle;
+  final bool hasSessionToken;
+  final String title;
+  final String artist;
+  final String album;
+  final String lyricHint;
+  final bool hasArtwork;
+}
+
+class KuwoInstalledDiagnostic {
+  const KuwoInstalledDiagnostic({
+    required this.packageName,
+    required this.versionName,
+    required this.versionCode,
+  });
+
+  factory KuwoInstalledDiagnostic.fromMap(Map<dynamic, dynamic> map) {
+    return KuwoInstalledDiagnostic(
+      packageName: map['packageName'] as String? ?? '',
+      versionName: map['versionName'] as String? ?? '',
+      versionCode: (map['versionCode'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  final String packageName;
+  final String versionName;
+  final int versionCode;
+}
+
+class KuwoBroadcastDiagnostic {
+  const KuwoBroadcastDiagnostic({
+    required this.registered,
+    required this.installedApps,
+    required this.receivedCount,
+    required this.lastAction,
+    required this.statusCode,
+    required this.statusName,
+    required this.title,
+    required this.artist,
+    required this.album,
+    required this.lastSentCommand,
+    required this.lastSentTargets,
+  });
+
+  factory KuwoBroadcastDiagnostic.fromMap(Map<dynamic, dynamic> map) {
+    final rawApps = map['installedApps'] as List<dynamic>? ?? const [];
+    return KuwoBroadcastDiagnostic(
+      registered: map['registered'] as bool? ?? false,
+      installedApps: rawApps
+          .whereType<Map<dynamic, dynamic>>()
+          .map(KuwoInstalledDiagnostic.fromMap)
+          .toList(),
+      receivedCount: (map['receivedCount'] as num?)?.toInt() ?? 0,
+      lastAction: map['lastAction'] as String? ?? '',
+      statusCode: (map['statusCode'] as num?)?.toInt() ?? -1,
+      statusName: map['statusName'] as String? ?? 'NONE',
+      title: map['title'] as String? ?? '',
+      artist: map['artist'] as String? ?? '',
+      album: map['album'] as String? ?? '',
+      lastSentCommand: map['lastSentCommand'] as String? ?? '',
+      lastSentTargets: map['lastSentTargets'] as String? ?? '',
+    );
+  }
+
+  final bool registered;
+  final List<KuwoInstalledDiagnostic> installedApps;
+  final int receivedCount;
+  final String lastAction;
+  final int statusCode;
+  final String statusName;
+  final String title;
+  final String artist;
+  final String album;
+  final String lastSentCommand;
+  final String lastSentTargets;
+}
+
+class MediaDiagnostics {
+  const MediaDiagnostics({
+    required this.hasPermission,
+    required this.serviceConnected,
+    required this.isSystemMusicActive,
+    required this.preferredChannel,
+    required this.verifiedChannel,
+    required this.lastCommandSummary,
+    required this.activeSessions,
+    required this.notifications,
+    required this.kuwoBroadcast,
+  });
+
+  factory MediaDiagnostics.fromMap(Map<dynamic, dynamic> map) {
+    final sessions = (map['activeSessions'] as List<dynamic>? ?? const [])
+        .whereType<Map<dynamic, dynamic>>()
+        .map(MediaSessionDiagnostic.fromMap)
+        .toList();
+    final notifs = (map['notifications'] as List<dynamic>? ?? const [])
+        .whereType<Map<dynamic, dynamic>>()
+        .map(MediaNotificationDiagnostic.fromMap)
+        .toList();
+    final kuwoMap = map['kuwoBroadcast'] as Map<dynamic, dynamic>? ?? const {};
+    return MediaDiagnostics(
+      hasPermission: map['hasPermission'] as bool? ?? false,
+      serviceConnected: map['serviceConnected'] as bool? ?? false,
+      isSystemMusicActive: map['isSystemMusicActive'] as bool? ?? false,
+      preferredChannel: map['preferredChannel'] as String? ?? 'auto',
+      verifiedChannel: map['verifiedChannel'] as String? ?? '',
+      lastCommandSummary: map['lastCommandSummary'] as String? ?? '',
+      activeSessions: sessions,
+      notifications: notifs,
+      kuwoBroadcast: KuwoBroadcastDiagnostic.fromMap(kuwoMap),
+    );
+  }
+
+  final bool hasPermission;
+  final bool serviceConnected;
+  final bool isSystemMusicActive;
+  final String preferredChannel;
+  final String verifiedChannel;
+  final String lastCommandSummary;
+  final List<MediaSessionDiagnostic> activeSessions;
+  final List<MediaNotificationDiagnostic> notifications;
+  final KuwoBroadcastDiagnostic kuwoBroadcast;
+
+  String toReportText() {
+    final buf = StringBuffer()
+      ..writeln('权限与服务: 通知权限=${hasPermission ? "已授权" : "未授权"}, 监听服务=${serviceConnected ? "已连接" : "未连接"}, 系统音频=${isSystemMusicActive ? "播放中" : "空闲"}')
+      ..writeln('播控通道: 当前策略=$preferredChannel, 已验证=${verifiedChannel.isEmpty ? "无" : verifiedChannel}')
+      ..writeln('最近指令: ${lastCommandSummary.isEmpty ? "无" : lastCommandSummary}')
+      ..writeln('酷我安装包: ${kuwoBroadcast.installedApps.isEmpty ? "未检测到" : kuwoBroadcast.installedApps.map((e) => "${e.packageName} v${e.versionName}(${e.versionCode})").join("; ")}')
+      ..writeln('酷我广播: 已注册=${kuwoBroadcast.registered}, 收包=${kuwoBroadcast.receivedCount}, Action=${kuwoBroadcast.lastAction}, 状态=${kuwoBroadcast.statusName}, 歌名="${kuwoBroadcast.title}", 歌手="${kuwoBroadcast.artist}", 专辑="${kuwoBroadcast.album}", 最近发送=${kuwoBroadcast.lastSentCommand}->${kuwoBroadcast.lastSentTargets}')
+      ..writeln('媒体会话(${activeSessions.length}):');
+    for (final s in activeSessions) {
+      buf.writeln('  - ${s.packageName}${s.isPreferred ? " [当前]" : ""}: state=${s.playbackState}, actions=${s.actions}, title="${s.title}", artist="${s.artist}", album="${s.album}"');
+    }
+    buf.writeln('通知缓存(${notifications.length}):');
+    for (final n in notifications) {
+      buf.writeln('  - ${n.packageName}: mediaStyle=${n.isMediaStyle}, token=${n.hasSessionToken}, title="${n.title}", artist="${n.artist}", lyric="${n.lyricHint}"');
+    }
+    return buf.toString().trim();
+  }
+}
+
 class MediaBridge {
   static const _method = MethodChannel('daiz_launcher/media');
   static const _events = EventChannel('daiz_launcher/media_events');
@@ -238,6 +467,31 @@ class MediaBridge {
 
   Future<void> openNotificationPermission() =>
       _invokeSafely<void>(_method, 'openNotificationPermission');
+
+  Future<MediaDiagnostics?> getMediaDiagnostics() async {
+    try {
+      final res = await _method.invokeMapMethod<dynamic, dynamic>('getMediaDiagnostics');
+      if (res == null) return null;
+      return MediaDiagnostics.fromMap(res);
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  Future<bool> setMediaControlChannel(String channel) async =>
+      (await _invokeSafely<bool>(_method, 'setMediaControlChannel', {
+            'channel': channel,
+          })) ??
+      false;
+
+  Future<bool> testMediaChannel(String channel, String command) async =>
+      (await _invokeSafely<bool>(_method, 'testMediaChannel', {
+            'channel': channel,
+            'command': command,
+          })) ??
+      false;
 }
 
 class InstalledAppItem {

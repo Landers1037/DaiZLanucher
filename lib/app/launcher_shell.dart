@@ -152,6 +152,7 @@ class _LauncherShellState extends State<LauncherShell> with WidgetsBindingObserv
                           ),
                           SettingsPage(
                             settings: s,
+                            isVisible: _activeTab == LauncherTab.settings && _appForeground,
                             weatherService: _weatherService,
                             onCityChanged: _refreshWeather,
                           ),

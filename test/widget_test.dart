@@ -728,5 +728,114 @@ void main() {
       expect(find.text('江南'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('settings media diagnostics displays status, switches channel, and tests channels',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      const mediaChannel = MethodChannel('daiz_launcher/media');
+      var preferredChannel = 'auto';
+      final testedCalls = <String>[];
+
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(mediaChannel, (call) async {
+        if (call.method == 'getMediaDiagnostics') {
+          return <String, Object?>{
+            'hasPermission': true,
+            'serviceConnected': true,
+            'isSystemMusicActive': true,
+            'preferredChannel': preferredChannel,
+            'verifiedChannel': 'kuwo_broadcast',
+            'lastCommandSummary': 'pause -> kuwo_broadcast (已生效)',
+            'activeSessions': [
+              <String, Object?>{
+                'packageName': 'cn.kuwo.kwmusiccar',
+                'appName': '酷我音乐车机版',
+                'isPreferred': true,
+                'playbackState': 'PLAYING(3)',
+                'positionMs': 12000,
+                'actions': 'PLAY|PAUSE|NEXT|PREV',
+                'title': '',
+                'artist': '',
+                'album': '',
+                'durationMs': 0,
+              },
+            ],
+            'notifications': const <Object?>[],
+            'kuwoBroadcast': <String, Object?>{
+              'registered': true,
+              'installedApps': [
+                <String, Object?>{
+                  'packageName': 'cn.kuwo.kwmusiccar',
+                  'versionName': '6.4.8.23',
+                  'versionCode': 64823,
+                },
+              ],
+              'receivedCount': 2,
+              'lastAction': 'PLAYER_STATUS',
+              'statusCode': 1,
+              'statusName': 'PLAYING(1)',
+              'title': '晴天',
+              'artist': '周杰伦',
+              'album': '叶惠美',
+              'lastSentCommand': 'MEDIA_PAUSE',
+              'lastSentTargets': 'cn.kuwo.kwmusiccar',
+            },
+          };
+        }
+        if (call.method == 'setMediaControlChannel') {
+          final args = call.arguments as Map<dynamic, dynamic>;
+          preferredChannel = args['channel'] as String;
+          return true;
+        }
+        if (call.method == 'testMediaChannel') {
+          final args = call.arguments as Map<dynamic, dynamic>;
+          testedCalls.add('${args['channel']}:${args['command']}');
+          return true;
+        }
+        return null;
+      });
+      addTearDown(() {
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(mediaChannel, null);
+      });
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await tester.tap(find.text('设置'));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('open-media-diagnostics')),
+        350,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('媒体诊断与播控通道（酷我车机）'), findsOneWidget);
+      expect(find.text('已记住有效通道：酷我车载广播'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('media-channel-media_key')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(preferredChannel, 'media_key');
+
+      await tester.tap(find.byKey(const ValueKey('open-media-diagnostics')));
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(find.text('媒体诊断与通道测试'), findsOneWidget);
+      expect(find.text('晴天'), findsOneWidget);
+      expect(find.text('周杰伦'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('test-media-kuwo_broadcast')));
+      for (var i = 0; i < 12; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(testedCalls, ['kuwo_broadcast:playPause']);
+      expect(tester.takeException(), isNull);
+    });
   });
 }
