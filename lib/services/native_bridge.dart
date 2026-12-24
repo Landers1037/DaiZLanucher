@@ -520,6 +520,7 @@ class SystemMemoryInfo {
 
 class SystemBridge {
   static const _channel = MethodChannel('daiz_launcher/system');
+  static const _wifiEvents = EventChannel('daiz_launcher/wifi_events');
   static bool _expectInternalReturn = false;
   static VoidCallback? _launcherReturnHandler;
 
@@ -572,6 +573,17 @@ class SystemBridge {
 
   Future<bool> openHomeSettings() async =>
       (await _invokeSafely<bool>(_channel, 'openHomeSettings')) ?? false;
+
+  Future<bool> getWifiConnected() async =>
+      (await _invokeSafely<bool>(_channel, 'getWifiConnected')) ?? false;
+
+  Future<bool> openWifiSettings() async =>
+      (await _invokeSafely<bool>(_channel, 'openWifiSettings')) ?? false;
+
+  Stream<bool> get wifiConnectedStream => _wifiEvents
+      .receiveBroadcastStream()
+      .map((event) => event == true)
+      .handleError((_) {});
 
   Future<String?> pickWallpaper(String targetKey) {
     markInternalActivity();

@@ -936,6 +936,55 @@ void main() {
       expect(find.text('桌面设置'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('home shows wifi status and opens system wifi settings', (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      const channel = MethodChannel('daiz_launcher/system');
+      var wifiConnected = false;
+      var openedWifiSettings = false;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        (call) async {
+          if (call.method == 'getWifiConnected') return wifiConnected;
+          if (call.method == 'openWifiSettings') {
+            openedWifiSettings = true;
+            return true;
+          }
+          return null;
+        },
+      );
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null);
+      });
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+      await controller.setPerformanceTier(PerformanceTier.low);
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('低档（2GB 极速）'), findsNothing);
+      expect(find.text('WiFi 未连接'), findsOneWidget);
+      expect(find.byKey(const ValueKey('home-wifi-status')), findsOneWidget);
+
+      wifiConnected = true;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('WiFi 已连接'), findsOneWidget);
+      expect(find.text('WiFi 未连接'), findsNothing);
+
+      await tester.tap(find.byKey(const ValueKey('home-wifi-status')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(openedWifiSettings, isTrue);
+      expect(tester.takeException(), isNull);
+    });
   });
 }
 

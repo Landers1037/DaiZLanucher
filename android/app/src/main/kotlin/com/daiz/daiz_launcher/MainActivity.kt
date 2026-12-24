@@ -6,6 +6,7 @@ import android.os.Bundle
 import com.daiz.daiz_launcher.apps.AppLibraryManager
 import com.daiz.daiz_launcher.filament.Car3dRenderer
 import com.daiz.daiz_launcher.media.CarMediaNotificationService
+import com.daiz.daiz_launcher.network.WifiStatusMonitor
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -21,6 +22,7 @@ class MainActivity : FlutterActivity() {
 
     private var car3dRenderer: Car3dRenderer? = null
     private lateinit var appLibraryManager: AppLibraryManager
+    private lateinit var wifiStatusMonitor: WifiStatusMonitor
     private val ioExecutor = Executors.newSingleThreadExecutor()
 
     private var pendingWallpaperResult: MethodChannel.Result? = null
@@ -31,12 +33,16 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         appLibraryManager = AppLibraryManager(applicationContext)
+        wifiStatusMonitor = WifiStatusMonitor(applicationContext)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         if (!::appLibraryManager.isInitialized) {
             appLibraryManager = AppLibraryManager(applicationContext)
+        }
+        if (!::wifiStatusMonitor.isInitialized) {
+            wifiStatusMonitor = WifiStatusMonitor(applicationContext)
         }
 
         val messenger = flutterEngine.dartExecutor.binaryMessenger
@@ -213,6 +219,12 @@ class MainActivity : FlutterActivity() {
                 "openHomeSettings" -> {
                     result.success(appLibraryManager.openHomeDefaultSettings())
                 }
+                "getWifiConnected" -> {
+                    result.success(wifiStatusMonitor.isWifiConnected())
+                }
+                "openWifiSettings" -> {
+                    result.success(wifiStatusMonitor.openWifiSettings())
+                }
                 "pickWallpaper" -> {
                     val targetKey = call.argument<String>("targetKey") ?: "home"
                     if (pendingWallpaperResult != null) {
@@ -245,6 +257,20 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+
+        EventChannel(messenger, "daiz_launcher/wifi_events").setStreamHandler(
+            object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    wifiStatusMonitor.setListener { connected ->
+                        events?.success(connected)
+                    }
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    wifiStatusMonitor.setListener(null)
+                }
+            }
+        )
     }
 
     @Suppress("DEPRECATION")
@@ -308,6 +334,10 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         CarMediaNotificationService.setStateListener(applicationContext, null)
+        if (::wifiStatusMonitor.isInitialized) {
+            wifiStatusMonitor.setListener(null)
+            wifiStatusMonitor.stop()
+        }
         systemChannel?.setMethodCallHandler(null)
         systemChannel = null
         car3dRenderer?.dispose()

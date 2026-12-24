@@ -27,26 +27,69 @@ class Home3dPage extends StatefulWidget {
   State<Home3dPage> createState() => _Home3dPageState();
 }
 
-class _Home3dPageState extends State<Home3dPage> {
+class _Home3dPageState extends State<Home3dPage> with WidgetsBindingObserver {
   final GlobalKey<Car3dViewportState> _viewportKey = GlobalKey<Car3dViewportState>();
   final SystemBridge _systemBridge = SystemBridge();
 
   late Timer _clockTimer;
+  StreamSubscription<bool>? _wifiSub;
   DateTime _now = DateTime.now();
   String _loadedSource = 'demo_suv';
+  bool _wifiConnected = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _clockTimer = Timer.periodic(const Duration(seconds: 15), (_) {
       if (mounted) setState(() => _now = DateTime.now());
     });
+    _refreshWifiStatus();
+    _wifiSub = _systemBridge.wifiConnectedStream.listen(
+      (connected) {
+        if (!mounted) return;
+        setState(() => _wifiConnected = connected);
+      },
+      onError: (_) {},
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant Home3dPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!oldWidget.isVisible && widget.isVisible) {
+      _refreshWifiStatus();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _refreshWifiStatus();
+    }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _wifiSub?.cancel();
     _clockTimer.cancel();
     super.dispose();
+  }
+
+  Future<void> _refreshWifiStatus() async {
+    final connected = await _systemBridge.getWifiConnected();
+    if (!mounted) return;
+    setState(() => _wifiConnected = connected);
+  }
+
+  Future<void> _openWifiSettings() async {
+    final ok = await _systemBridge.openWifiSettings();
+    if (!ok && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('无法打开系统 WiFi 设置')),
+      );
+    }
   }
 
   String _timeStr() {
@@ -216,24 +259,10 @@ class _Home3dPageState extends State<Home3dPage> {
               bottom: 18,
               child: Row(
                 children: [
-                  CarSurfaceCard(
+                  _WifiStatusButton(
                     settings: widget.settings,
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-                    alpha: 0.62,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.speed_rounded, size: 16, color: accent),
-                        const SizedBox(width: 6),
-                        Text(
-                          widget.settings.performanceTier.label,
-                          style: TextStyle(
-                            color: Colors.white.withValues(alpha: 0.9),
-                            fontSize: 12,
-                          ),
-                        ),
-                      ],
-                    ),
+                    connected: _wifiConnected,
+                    onTap: _openWifiSettings,
                   ),
                   const Spacer(),
                   _QuickActionPill(
@@ -304,6 +333,63 @@ class _PillIconButton extends StatelessWidget {
               border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
             ),
             child: Icon(icon, color: Colors.white, size: 18),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _WifiStatusButton extends StatelessWidget {
+  const _WifiStatusButton({
+    required this.settings,
+    required this.connected,
+    required this.onTap,
+  });
+
+  final LauncherSettingsController settings;
+  final bool connected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final radius = BorderRadius.circular(settings.cornerRadius);
+    final accent = settings.theme.accent;
+    final label = connected ? 'WiFi 已连接' : 'WiFi 未连接';
+    return Tooltip(
+      message: '打开系统 WiFi 设置',
+      child: Material(
+        color: settings.theme.surfaceCard.withValues(alpha: 0.68),
+        borderRadius: radius,
+        child: InkWell(
+          key: const ValueKey('home-wifi-status'),
+          onTap: onTap,
+          borderRadius: radius,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+            decoration: BoxDecoration(
+              borderRadius: radius,
+              border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  connected ? Icons.wifi_rounded : Icons.wifi_off_rounded,
+                  size: 16,
+                  color: connected ? accent : Colors.white70,
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  label,
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.92),
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
