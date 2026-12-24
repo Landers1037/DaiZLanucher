@@ -130,47 +130,65 @@ class ClockBuiltinWallpaperThumb extends StatelessWidget {
   final Color accent;
   final double radius;
   final VoidCallback onTap;
-  final double width;
-  final double height;
+  final double? width;
+  final double? height;
 
   @override
   Widget build(BuildContext context) {
     final dpr = MediaQuery.devicePixelRatioOf(context);
-    final displayWidth = width.isFinite ? width : 168.0;
-    final decodeWidth = (displayWidth * dpr).round().clamp(64, 240);
+    final fixedWidth = width != null && width!.isFinite ? width : null;
+
+    Widget buildImage(double resolvedWidth) {
+      final decodeWidth = (resolvedWidth * dpr).round().clamp(64, 240);
+      return Container(
+        width: double.infinity,
+        height: height,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(radius),
+          border: Border.all(
+            color: selected ? accent : Colors.white.withValues(alpha: 0.18),
+            width: selected ? 2 : 1,
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Image.asset(
+          wallpaper.assetPath,
+          fit: BoxFit.cover,
+          cacheWidth: decodeWidth,
+          filterQuality: FilterQuality.low,
+        ),
+      );
+    }
 
     return InkWell(
       key: ValueKey('clock-builtin-${wallpaper.key}'),
       onTap: onTap,
       borderRadius: BorderRadius.circular(radius),
       child: SizedBox(
-        width: width,
+        width: fixedWidth,
         child: Column(
-          mainAxisSize: MainAxisSize.min,
+          mainAxisSize: height == null ? MainAxisSize.max : MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Container(
-              width: width.isFinite ? width : null,
-              height: height,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(radius),
-                border: Border.all(
-                  color: selected ? accent : Colors.white.withValues(alpha: 0.18),
-                  width: selected ? 2 : 1,
+            if (height == null)
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final resolved = constraints.maxWidth.isFinite
+                        ? constraints.maxWidth
+                        : 168.0;
+                    return buildImage(resolved);
+                  },
                 ),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: Image.asset(
-                wallpaper.assetPath,
-                fit: BoxFit.cover,
-                cacheWidth: decodeWidth,
-                filterQuality: FilterQuality.low,
-              ),
-            ),
+              )
+            else
+              buildImage(fixedWidth ?? 168.0),
             const SizedBox(height: 6),
             Text(
               wallpaper.label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
               style: TextStyle(
                 color: selected ? accent : Colors.white.withValues(alpha: 0.82),
                 fontSize: 12,
@@ -191,76 +209,127 @@ Future<void> showClockWallpaperPickerDialog({
 }) {
   return showDialog<void>(
     context: context,
-    builder: (dialogContext) {
-      return ListenableBuilder(
-        listenable: settings,
-        builder: (context, _) {
-          final accent = settings.theme.accent;
-          return AlertDialog(
-            backgroundColor: settings.theme.surfaceCard,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(settings.cornerRadius),
-            ),
-            title: const Text('切换时钟壁纸', style: TextStyle(color: Colors.white)),
-            content: SizedBox(
-              width: 560,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '内置壁纸',
-                    style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.72),
-                      fontSize: 13,
+    builder: (dialogContext) => _ClockWallpaperPickerDialog(
+      settings: settings,
+      onPickLocalImage: onPickLocalImage,
+    ),
+  );
+}
+
+class _ClockWallpaperPickerDialog extends StatefulWidget {
+  const _ClockWallpaperPickerDialog({
+    required this.settings,
+    required this.onPickLocalImage,
+  });
+
+  final LauncherSettingsController settings;
+  final Future<void> Function() onPickLocalImage;
+
+  @override
+  State<_ClockWallpaperPickerDialog> createState() =>
+      _ClockWallpaperPickerDialogState();
+}
+
+class _ClockWallpaperPickerDialogState
+    extends State<_ClockWallpaperPickerDialog> {
+  final ScrollController _scrollController = ScrollController();
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final screen = MediaQuery.sizeOf(context);
+    final dialogWidth = (screen.width - 72).clamp(280.0, 560.0);
+    final maxContentHeight = (screen.height - 200).clamp(140.0, 420.0);
+    final crossAxisCount = dialogWidth < 360 ? 2 : 3;
+
+    return ListenableBuilder(
+      listenable: widget.settings,
+      builder: (context, _) {
+        final s = widget.settings;
+        final accent = s.theme.accent;
+        return AlertDialog(
+          backgroundColor: s.theme.surfaceCard,
+          insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
+          titlePadding: const EdgeInsets.fromLTRB(20, 16, 20, 0),
+          contentPadding: const EdgeInsets.fromLTRB(20, 10, 20, 8),
+          actionsPadding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(s.cornerRadius),
+          ),
+          title: const Text('切换时钟壁纸', style: TextStyle(color: Colors.white)),
+          content: SizedBox(
+            width: dialogWidth,
+            height: maxContentHeight,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '内置壁纸',
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.72),
+                    fontSize: 13,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Expanded(
+                  child: Scrollbar(
+                    controller: _scrollController,
+                    thumbVisibility: true,
+                    child: GridView.builder(
+                      controller: _scrollController,
+                      padding: const EdgeInsets.only(right: 6),
+                      itemCount: ClockBuiltinWallpaper.values.length,
+                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: crossAxisCount,
+                        mainAxisSpacing: 12,
+                        crossAxisSpacing: 12,
+                        childAspectRatio: 0.98,
+                      ),
+                      itemBuilder: (context, index) {
+                        final wallpaper = ClockBuiltinWallpaper.values[index];
+                        final selected = !s.hasCustomClockWallpaper &&
+                            s.clockBuiltinWallpaper.key == wallpaper.key;
+                        return ClockBuiltinWallpaperThumb(
+                          wallpaper: wallpaper,
+                          selected: selected,
+                          accent: accent,
+                          radius: (s.cornerRadius - 4).clamp(6.0, 18.0),
+                          width: null,
+                          height: null,
+                          onTap: () => s.setClockBuiltinWallpaper(wallpaper),
+                        );
+                      },
                     ),
                   ),
-                  const SizedBox(height: 10),
-                  GridView.count(
-                    crossAxisCount: 3,
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    mainAxisSpacing: 10,
-                    crossAxisSpacing: 10,
-                    childAspectRatio: 0.78,
-                    children: ClockBuiltinWallpaper.values.map((wallpaper) {
-                      final selected = !settings.hasCustomClockWallpaper &&
-                          settings.clockBuiltinWallpaper.key == wallpaper.key;
-                      return ClockBuiltinWallpaperThumb(
-                        wallpaper: wallpaper,
-                        selected: selected,
-                        accent: accent,
-                        radius: (settings.cornerRadius - 4).clamp(6.0, 18.0),
-                        width: double.infinity,
-                        height: 118,
-                        onTap: () => settings.setClockBuiltinWallpaper(wallpaper),
-                      );
-                    }).toList(),
-                  ),
-                ],
-              ),
-            ),
-            actions: [
-              if (!settings.isDefaultClockWallpaper)
-                TextButton(
-                  onPressed: () => settings.restoreDefaultClockWallpaper(),
-                  child: const Text('恢复默认'),
                 ),
+              ],
+            ),
+          ),
+          actions: [
+            if (!s.isDefaultClockWallpaper)
               TextButton(
-                onPressed: () async {
-                  Navigator.of(dialogContext).pop();
-                  await onPickLocalImage();
-                },
-                child: Text('从本机相册选图', style: TextStyle(color: accent)),
+                onPressed: () => s.restoreDefaultClockWallpaper(),
+                child: const Text('恢复默认'),
               ),
-              FilledButton(
-                onPressed: () => Navigator.of(dialogContext).pop(),
-                child: const Text('完成'),
-              ),
-            ],
-          );
-        },
-      );
-    },
-  );
+            TextButton(
+              onPressed: () async {
+                Navigator.of(context).pop();
+                await widget.onPickLocalImage();
+              },
+              child: Text('从本机相册选图', style: TextStyle(color: accent)),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('完成'),
+            ),
+          ],
+        );
+      },
+    );
+  }
 }

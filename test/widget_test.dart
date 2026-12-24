@@ -1587,6 +1587,45 @@ void main() {
       expect(prefsDuringCornerDrag.getDouble('bg_dim_opacity'), closeTo(controller.bgDimOpacity, 0.01));
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('clock wallpaper dialog scrolls cleanly without overflow on compact car screen',
+        (tester) async {
+      tester.view.physicalSize = const Size(800, 400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+      await controller.setDefaultEntryPage(DefaultEntryPage.dashboard);
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await tester.tap(find.byTooltip('配置时钟壁纸'));
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(find.text('切换时钟壁纸'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // 向下滚动壁纸列表并选中第二排的「泳池时光」
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('clock-builtin-pool')),
+        120,
+        scrollable: find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      await tester.ensureVisible(find.byKey(const ValueKey('clock-builtin-pool')));
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('clock-builtin-pool')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.clockBuiltinWallpaper.key, 'pool');
+      expect(tester.takeException(), isNull);
+    });
   });
 }
 
