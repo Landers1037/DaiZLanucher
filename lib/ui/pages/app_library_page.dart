@@ -9,9 +9,11 @@ class AppLibraryPage extends StatefulWidget {
   const AppLibraryPage({
     super.key,
     required this.settings,
+    this.isVisible = true,
   });
 
   final LauncherSettingsController settings;
+  final bool isVisible;
 
   @override
   State<AppLibraryPage> createState() => _AppLibraryPageState();

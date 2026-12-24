@@ -756,12 +756,16 @@ void main() {
 
       await tester.pumpWidget(DaiZLauncherApp(settings: controller));
       await tester.pump(const Duration(milliseconds: 100));
-      expect(callCount, 1);
+      // 默认入口为主页，桌面不可见时不主动拉取媒体状态
+      expect(callCount, 0);
 
-      // 切到桌面：首次不可见 -> 可见，会刷新一次媒体状态
+      // 切到桌面：先显示页面，再延迟发起媒体查询
       await tester.tap(find.text('桌面'));
-      await tester.pump(const Duration(milliseconds: 100));
-      expect(callCount, 2);
+      await tester.pump();
+      expect(callCount, 0);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump();
+      expect(callCount, 1);
       expect(find.text('去授权'), findsOneWidget);
       expect(find.text('等待音乐播放'), findsOneWidget);
 
@@ -784,22 +788,24 @@ void main() {
       };
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pump(const Duration(milliseconds: 100));
-      expect(callCount, 3);
+      expect(callCount, 2);
       expect(find.text('去授权'), findsNothing);
       expect(find.text('只对你有感觉'), findsOneWidget);
       expect(find.text('林俊杰 · 曹操'), findsOneWidget);
 
-      // 切到主页再切回桌面，确认会再次拉取最新歌名
+      // 切到主页再切回桌面，先显示页面再延迟拉取最新歌名
       currentPayload = <String, Object?>{
         ...currentPayload,
         'title': '江南',
       };
       await tester.tap(find.text('主页'));
-      await tester.pump(const Duration(milliseconds: 100));
-      await tester.tap(find.text('桌面'));
-      await tester.pump(const Duration(milliseconds: 100));
       await tester.pump();
-      expect(callCount, 4);
+      await tester.tap(find.text('桌面'));
+      await tester.pump();
+      expect(callCount, 2);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump();
+      expect(callCount, 3);
       expect(find.text('江南'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
@@ -1364,6 +1370,221 @@ void main() {
       expect(controller.useCustomTurntableColor, isTrue);
       expect(controller.turntableDiscColor, const Color(0xFFFF6B6B));
       expect(find.text('自定义 #FF6B6B'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('dashboard pauses clock timer and media rebuilds while hidden and catches up on return',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      const mediaMethodChannel = MethodChannel('daiz_launcher/media');
+      const mediaEventsChannel = MethodChannel('daiz_launcher/media_events');
+      var payload = <String, Object?>{
+        'hasPermission': true,
+        'connected': true,
+        'hasActiveMedia': true,
+        'isKuwo': true,
+        'packageName': 'cn.kuwo.kwmusiccas',
+        'appName': '酷我音乐',
+        'title': '稻香',
+        'artist': '周杰伦',
+        'album': '魔杰座',
+        'lyricHint': '',
+        'isPlaying': true,
+        'durationMs': 220000,
+        'positionMs': 10000,
+        'artworkBase64': null,
+      };
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(mediaMethodChannel, (call) async {
+        if (call.method == 'getMediaState') return payload;
+        if (call.method == 'setArtworkFetchConfig') return true;
+        return null;
+      });
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(mediaEventsChannel, (call) async {
+        return null;
+      });
+      addTearDown(() {
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(mediaMethodChannel, null);
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(mediaEventsChannel, null);
+      });
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+      await controller.setShowWeather(false);
+      await controller.setDefaultEntryPage(DefaultEntryPage.dashboard);
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('稻香'), findsOneWidget);
+
+      // 切到设置页后，桌面页隐藏期间收到新媒体事件不应重建桌面树
+      await tester.tap(find.byKey(const ValueKey('dock-tab-settings')));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      payload = <String, Object?>{...payload, 'title': '七里香'};
+      final envelope = const StandardMethodCodec().encodeSuccessEnvelope(payload);
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        'daiz_launcher/media_events',
+        envelope,
+        (_) {},
+      );
+      await tester.pump(const Duration(seconds: 2));
+      expect(find.text('七里香', skipOffstage: false), findsNothing);
+      expect(find.text('稻香', skipOffstage: false), findsOneWidget);
+
+      // 切回桌面页，立即显示最新状态
+      await tester.tap(find.byKey(const ValueKey('dock-tab-dashboard')));
+      await tester.pump();
+      expect(find.text('七里香'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('rapid dock switching cancels deferred media, memory, and diagnostics queries',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      const mediaChannel = MethodChannel('daiz_launcher/media');
+      const systemChannel = MethodChannel('daiz_launcher/system');
+      var mediaStateCalls = 0;
+      var mediaDiagCalls = 0;
+      var memoryCalls = 0;
+
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(mediaChannel, (call) async {
+        if (call.method == 'getMediaState') {
+          mediaStateCalls += 1;
+          return <String, Object?>{'hasPermission': false};
+        }
+        if (call.method == 'getMediaDiagnostics') {
+          mediaDiagCalls += 1;
+          return null;
+        }
+        return null;
+      });
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(systemChannel, (call) async {
+        if (call.method == 'getMemoryInfo') {
+          memoryCalls += 1;
+          return <String, Object?>{
+            'totalMemMb': 2048,
+            'availMemMb': 900,
+            'lowMemory': false,
+          };
+        }
+        if (call.method == 'getInstalledApps') return const <Object?>[];
+        if (call.method == 'getWifiConnected') return false;
+        return null;
+      });
+      addTearDown(() {
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(mediaChannel, null);
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(systemChannel, null);
+      });
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(mediaStateCalls, 0);
+      expect(mediaDiagCalls, 0);
+      expect(memoryCalls, 0);
+
+      // 快速从 主页 -> 桌面 -> 设置 -> 主页，均在 300ms 前切走，延迟查询应全部取消
+      await tester.tap(find.byKey(const ValueKey('dock-tab-dashboard')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.byKey(const ValueKey('dock-tab-settings')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.byKey(const ValueKey('dock-tab-home')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 450));
+      expect(mediaStateCalls, 0);
+      expect(mediaDiagCalls, 0);
+      expect(memoryCalls, 0);
+
+      // 停留在设置页超过 300ms 后执行一次查询；10 秒内再次切回不重复查媒体诊断
+      await tester.tap(find.byKey(const ValueKey('dock-tab-settings')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(memoryCalls, 1);
+      expect(mediaDiagCalls, 1);
+
+      await tester.tap(find.byKey(const ValueKey('dock-tab-home')));
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('dock-tab-settings')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(memoryCalls, 2);
+      expect(mediaDiagCalls, 1);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('settings sliders update UI immediately and persist only on release',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await tester.tap(find.byKey(const ValueKey('dock-tab-settings')));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // 1. 拖动圆角大小滑块：拖动期间不写入 SharedPreferences，松手后才写入
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('corner-radius-slider')),
+        250,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(find.byKey(const ValueKey('corner-radius-slider')));
+      await tester.pump();
+
+      final cornerBox = tester.getRect(find.byKey(const ValueKey('corner-radius-slider')));
+      final cornerGesture = await tester.startGesture(cornerBox.center);
+      await cornerGesture.moveTo(Offset(cornerBox.right - 20, cornerBox.center.dy));
+      await tester.pump();
+
+      expect(controller.cornerRadius, greaterThan(18.0));
+      final prefsDuringCornerDrag = await SharedPreferences.getInstance();
+      expect(prefsDuringCornerDrag.getDouble('corner_radius'), isNull);
+
+      await cornerGesture.up();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(prefsDuringCornerDrag.getDouble('corner_radius'), closeTo(controller.cornerRadius, 0.01));
+
+      // 2. 拖动背景暗度滑块
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('bg-dim-slider')),
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(find.byKey(const ValueKey('bg-dim-slider')));
+      await tester.pump();
+
+      final dimBox = tester.getRect(find.byKey(const ValueKey('bg-dim-slider')));
+      final dimGesture = await tester.startGesture(dimBox.center);
+      await dimGesture.moveTo(Offset(dimBox.right - 20, dimBox.center.dy));
+      await tester.pump();
+
+      expect(controller.bgDimOpacity, greaterThan(0.25));
+      expect(prefsDuringCornerDrag.getDouble('bg_dim_opacity'), isNull);
+
+      await dimGesture.up();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(prefsDuringCornerDrag.getDouble('bg_dim_opacity'), closeTo(controller.bgDimOpacity, 0.01));
       expect(tester.takeException(), isNull);
     });
   });

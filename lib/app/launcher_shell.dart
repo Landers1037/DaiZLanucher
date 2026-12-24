@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:daiz_launcher/services/native_bridge.dart';
 import 'package:daiz_launcher/services/weather_service.dart';
@@ -23,16 +24,31 @@ class LauncherShell extends StatefulWidget {
   State<LauncherShell> createState() => _LauncherShellState();
 }
 
+class _WeatherUiState {
+  const _WeatherUiState({
+    required this.weather,
+    required this.loading,
+  });
+
+  final WeatherSnapshot? weather;
+  final bool loading;
+}
+
 class _LauncherShellState extends State<LauncherShell> with WidgetsBindingObserver {
   late final WeatherService _weatherService = widget.weatherService ?? WeatherService();
   final SystemBridge _systemBridge = SystemBridge();
   final Car3dBridge _car3dBridge = Car3dBridge();
 
   late LauncherTab _activeTab;
+  late final ValueNotifier<LauncherTab> _activeTabNotifier;
+  late final List<ValueNotifier<bool>> _tabVisibleNotifiers;
+  final ValueNotifier<_WeatherUiState> _weatherNotifier = ValueNotifier(
+    const _WeatherUiState(weather: null, loading: false),
+  );
+  late final List<Widget> _cachedTabPages;
+
   bool _appForeground = true;
   bool _leftForeground = false;
-  WeatherSnapshot? _weather;
-  bool _weatherLoading = false;
   Timer? _weatherTimer;
 
   LauncherTab _tabForDefaultEntry([DefaultEntryPage? page]) {
@@ -46,12 +62,29 @@ class _LauncherShellState extends State<LauncherShell> with WidgetsBindingObserv
     }
   }
 
+  void _syncVisibilityNotifiers() {
+    for (final tab in LauncherTab.values) {
+      final visible = _appForeground && _activeTab == tab;
+      if (_tabVisibleNotifiers[tab.index].value != visible) {
+        _tabVisibleNotifiers[tab.index].value = visible;
+      }
+    }
+  }
+
+  void _selectTab(LauncherTab next) {
+    if (_activeTab == next) return;
+    _activeTab = next;
+    _activeTabNotifier.value = next;
+    _syncVisibilityNotifiers();
+    _car3dBridge.setVisibility(next == LauncherTab.home && _appForeground);
+  }
+
   void _goToDefaultEntry() {
     final next = _tabForDefaultEntry();
+    _activeTab = next;
+    _activeTabNotifier.value = next;
+    _syncVisibilityNotifiers();
     _car3dBridge.setVisibility(next == LauncherTab.home && _appForeground);
-    if (mounted) {
-      setState(() => _activeTab = next);
-    }
   }
 
   void _onReturnedToLauncher() {
@@ -66,6 +99,66 @@ class _LauncherShellState extends State<LauncherShell> with WidgetsBindingObserv
   void initState() {
     super.initState();
     _activeTab = _tabForDefaultEntry();
+    _activeTabNotifier = ValueNotifier<LauncherTab>(_activeTab);
+    _tabVisibleNotifiers = List<ValueNotifier<bool>>.generate(
+      LauncherTab.values.length,
+      (i) => ValueNotifier<bool>(i == _activeTab.index && _appForeground),
+    );
+
+    _cachedTabPages = [
+      RepaintBoundary(
+        child: _TabPageSlot(
+          settings: widget.settings,
+          visibleListenable: _tabVisibleNotifiers[LauncherTab.home.index],
+          extraListenable: _weatherNotifier,
+          builder: (context, isVisible) => Home3dPage(
+            settings: widget.settings,
+            isVisible: isVisible,
+            weather: _weatherNotifier.value.weather,
+            onGoDashboard: () => _selectTab(LauncherTab.dashboard),
+            onGoSettings: () => _selectTab(LauncherTab.settings),
+          ),
+        ),
+      ),
+      RepaintBoundary(
+        child: _TabPageSlot(
+          settings: widget.settings,
+          visibleListenable: _tabVisibleNotifiers[LauncherTab.dashboard.index],
+          extraListenable: _weatherNotifier,
+          builder: (context, isVisible) => DashboardPage(
+            settings: widget.settings,
+            isVisible: isVisible,
+            weather: _weatherNotifier.value.weather,
+            weatherLoading: _weatherNotifier.value.loading,
+            onRefreshWeather: _refreshWeather,
+            onOpenWeatherSettings: () => _selectTab(LauncherTab.settings),
+          ),
+        ),
+      ),
+      RepaintBoundary(
+        child: _TabPageSlot(
+          settings: widget.settings,
+          visibleListenable: _tabVisibleNotifiers[LauncherTab.settings.index],
+          builder: (context, isVisible) => SettingsPage(
+            settings: widget.settings,
+            isVisible: isVisible,
+            weatherService: _weatherService,
+            onCityChanged: _refreshWeather,
+          ),
+        ),
+      ),
+      RepaintBoundary(
+        child: _TabPageSlot(
+          settings: widget.settings,
+          visibleListenable: _tabVisibleNotifiers[LauncherTab.apps.index],
+          builder: (context, isVisible) => AppLibraryPage(
+            settings: widget.settings,
+            isVisible: isVisible,
+          ),
+        ),
+      ),
+    ];
+
     WidgetsBinding.instance.addObserver(this);
     SystemBridge.setLauncherReturnHandler(_onReturnedToLauncher);
     _initWeather();
@@ -79,7 +172,10 @@ class _LauncherShellState extends State<LauncherShell> with WidgetsBindingObserv
   Future<void> _initWeather() async {
     final cached = await _weatherService.loadCachedWeather();
     if (mounted && cached != null) {
-      setState(() => _weather = cached);
+      _weatherNotifier.value = _WeatherUiState(
+        weather: cached,
+        loading: _weatherNotifier.value.loading,
+      );
     }
     if (widget.settings.showWeather) {
       await _refreshWeather();
@@ -87,18 +183,21 @@ class _LauncherShellState extends State<LauncherShell> with WidgetsBindingObserv
   }
 
   Future<void> _refreshWeather() async {
-    if (_weatherLoading) return;
-    setState(() => _weatherLoading = true);
+    if (_weatherNotifier.value.loading) return;
+    _weatherNotifier.value = _WeatherUiState(
+      weather: _weatherNotifier.value.weather,
+      loading: true,
+    );
     final fresh = await _weatherService.fetchWeather(
       cityName: widget.settings.weatherCity,
       lat: widget.settings.weatherLat,
       lon: widget.settings.weatherLon,
     );
     if (!mounted) return;
-    setState(() {
-      if (fresh != null) _weather = fresh;
-      _weatherLoading = false;
-    });
+    _weatherNotifier.value = _WeatherUiState(
+      weather: fresh ?? _weatherNotifier.value.weather,
+      loading: false,
+    );
   }
 
   @override
@@ -108,6 +207,7 @@ class _LauncherShellState extends State<LauncherShell> with WidgetsBindingObserv
         state == AppLifecycleState.detached) {
       _appForeground = false;
       _leftForeground = true;
+      _syncVisibilityNotifiers();
       _car3dBridge.onBackgrounded();
       if (widget.settings.performanceTier == PerformanceTier.low) {
         PaintingBinding.instance.imageCache.clear();
@@ -121,8 +221,8 @@ class _LauncherShellState extends State<LauncherShell> with WidgetsBindingObserv
           return;
         }
       }
+      _syncVisibilityNotifiers();
       _car3dBridge.setVisibility(_activeTab == LauncherTab.home);
-      if (mounted) setState(() {});
     }
   }
 
@@ -131,6 +231,11 @@ class _LauncherShellState extends State<LauncherShell> with WidgetsBindingObserv
     WidgetsBinding.instance.removeObserver(this);
     SystemBridge.setLauncherReturnHandler(null);
     _weatherTimer?.cancel();
+    _activeTabNotifier.dispose();
+    for (final notifier in _tabVisibleNotifiers) {
+      notifier.dispose();
+    }
+    _weatherNotifier.dispose();
     super.dispose();
   }
 
@@ -145,68 +250,111 @@ class _LauncherShellState extends State<LauncherShell> with WidgetsBindingObserv
 
   @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: widget.settings,
-      builder: (context, _) {
-        final s = widget.settings;
-        return PopScope(
-          canPop: false,
-          onPopInvokedWithResult: (didPop, _) {
-            final defaultTab = _tabForDefaultEntry();
-            if (!didPop && _activeTab != defaultTab) {
-              setState(() => _activeTab = defaultTab);
-            }
-          },
-          child: Scaffold(
-            backgroundColor: Colors.black,
-            body: SafeArea(
-              child: Row(
-                children: [
-                  LeftDock(
-                    settings: s,
-                    activeTab: _activeTab,
-                    onSelectTab: (tab) => setState(() => _activeTab = tab),
-                    onOpenSystemSettings: _openSystemSettings,
-                  ),
-                  Expanded(
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(4, 12, 12, 12),
-                      child: IndexedStack(
-                        index: _activeTab.index,
-                        children: [
-                          Home3dPage(
-                            settings: s,
-                            isVisible: _activeTab == LauncherTab.home && _appForeground,
-                            weather: _weather,
-                            onGoDashboard: () => setState(() => _activeTab = LauncherTab.dashboard),
-                            onGoSettings: () => setState(() => _activeTab = LauncherTab.settings),
-                          ),
-                          DashboardPage(
-                            settings: s,
-                            isVisible: _activeTab == LauncherTab.dashboard && _appForeground,
-                            weather: _weather,
-                            weatherLoading: _weatherLoading,
-                            onRefreshWeather: _refreshWeather,
-                            onOpenWeatherSettings: () =>
-                                setState(() => _activeTab = LauncherTab.settings),
-                          ),
-                          SettingsPage(
-                            settings: s,
-                            isVisible: _activeTab == LauncherTab.settings && _appForeground,
-                            weatherService: _weatherService,
-                            onCityChanged: _refreshWeather,
-                          ),
-                          AppLibraryPage(settings: s),
-                        ],
-                      ),
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        final defaultTab = _tabForDefaultEntry();
+        if (!didPop && _activeTab != defaultTab) {
+          _selectTab(defaultTab);
+        }
+      },
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        body: SafeArea(
+          child: Row(
+            children: [
+              ListenableBuilder(
+                listenable: Listenable.merge([widget.settings, _activeTabNotifier]),
+                builder: (context, _) => LeftDock(
+                  settings: widget.settings,
+                  activeTab: _activeTabNotifier.value,
+                  onSelectTab: _selectTab,
+                  onOpenSystemSettings: _openSystemSettings,
+                ),
+              ),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 12, 12, 12),
+                  child: ValueListenableBuilder<LauncherTab>(
+                    valueListenable: _activeTabNotifier,
+                    builder: (context, activeTab, _) => IndexedStack(
+                      index: activeTab.index,
+                      children: _cachedTabPages,
                     ),
                   ),
-                ],
+                ),
               ),
-            ),
+            ],
           ),
-        );
-      },
+        ),
+      ),
     );
+  }
+}
+
+/// 仅在自身可见性变化，或当前可见且设置/天气变更时重建对应页面；
+/// 页面隐藏期间的设置与天气变化将在下次切回时同步。
+class _TabPageSlot extends StatefulWidget {
+  const _TabPageSlot({
+    required this.settings,
+    required this.visibleListenable,
+    required this.builder,
+    this.extraListenable,
+  });
+
+  final LauncherSettingsController settings;
+  final ValueListenable<bool> visibleListenable;
+  final ValueListenable<Object?>? extraListenable;
+  final Widget Function(BuildContext context, bool isVisible) builder;
+
+  @override
+  State<_TabPageSlot> createState() => _TabPageSlotState();
+}
+
+class _TabPageSlotState extends State<_TabPageSlot> {
+  Widget? _cachedChild;
+  bool _dirty = true;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.visibleListenable.addListener(_onVisibilityChanged);
+    widget.settings.addListener(_onDependencyChanged);
+    widget.extraListenable?.addListener(_onDependencyChanged);
+  }
+
+  void _onVisibilityChanged() {
+    if (!mounted) return;
+    setState(() {
+      _dirty = true;
+    });
+  }
+
+  void _onDependencyChanged() {
+    if (!mounted) return;
+    if (!widget.visibleListenable.value) {
+      _dirty = true;
+      return;
+    }
+    setState(() {
+      _dirty = true;
+    });
+  }
+
+  @override
+  void dispose() {
+    widget.visibleListenable.removeListener(_onVisibilityChanged);
+    widget.settings.removeListener(_onDependencyChanged);
+    widget.extraListenable?.removeListener(_onDependencyChanged);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_dirty || _cachedChild == null) {
+      _cachedChild = widget.builder(context, widget.visibleListenable.value);
+      _dirty = false;
+    }
+    return _cachedChild!;
   }
 }

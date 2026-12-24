@@ -8,10 +8,12 @@ class ClockWallpaperBackdrop extends StatelessWidget {
     super.key,
     required this.settings,
     this.cacheWidth = 960,
+    this.filterQuality = FilterQuality.medium,
   });
 
   final LauncherSettingsController settings;
   final int cacheWidth;
+  final FilterQuality filterQuality;
 
   @override
   Widget build(BuildContext context) {
@@ -29,7 +31,7 @@ class ClockWallpaperBackdrop extends StatelessWidget {
         width: double.infinity,
         height: double.infinity,
         cacheWidth: cacheWidth,
-        filterQuality: FilterQuality.medium,
+        filterQuality: filterQuality,
         gaplessPlayback: true,
         errorBuilder: (_, _, _) => _builtinWallpaper(),
       );
@@ -51,7 +53,7 @@ class ClockWallpaperBackdrop extends StatelessWidget {
       width: double.infinity,
       height: double.infinity,
       cacheWidth: cacheWidth,
-      filterQuality: FilterQuality.medium,
+      filterQuality: filterQuality,
       gaplessPlayback: true,
       errorBuilder: (_, _, _) => const ColoredBox(color: Color(0xFF87CEEB)),
     );
@@ -133,6 +135,10 @@ class ClockBuiltinWallpaperThumb extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final displayWidth = width.isFinite ? width : 168.0;
+    final decodeWidth = (displayWidth * dpr).round().clamp(64, 240);
+
     return InkWell(
       key: ValueKey('clock-builtin-${wallpaper.key}'),
       onTap: onTap,
@@ -156,8 +162,8 @@ class ClockBuiltinWallpaperThumb extends StatelessWidget {
               child: Image.asset(
                 wallpaper.assetPath,
                 fit: BoxFit.cover,
-                cacheWidth: 240,
-                filterQuality: FilterQuality.medium,
+                cacheWidth: decodeWidth,
+                filterQuality: FilterQuality.low,
               ),
             ),
             const SizedBox(height: 6),

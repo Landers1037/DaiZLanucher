@@ -33,6 +33,7 @@ import io.flutter.FlutterInjector
 import io.flutter.view.TextureRegistry
 import java.io.File
 import java.nio.ByteBuffer
+import java.util.concurrent.Executors
 
 enum class PerformanceTier(val scale: Float, val minFrameIntervalMs: Long, val idleSleepMs: Long) {
     LOW(0.55f, 33L, 500L),
@@ -60,6 +61,7 @@ class Car3dRenderer(
     companion object {
         private var utilsInitialized = false
         private const val TARGET_ASSET_PATH = "assets/models/tiguan_2014.glb"
+        private const val DELAYED_RELEASE_MS = 20_000L
 
         @Synchronized
         private fun ensureFilamentInitialized() {
@@ -74,6 +76,27 @@ class Car3dRenderer(
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val choreographer = Choreographer.getInstance()
+    private val ioExecutor = Executors.newSingleThreadExecutor()
+
+    @Volatile
+    private var modelLoadGeneration = 0L
+    private var pendingModelReload = false
+    private val delayedReleaseRunnable = Runnable {
+        if (isDisposed || !isPaused) return@Runnable
+        if (performanceTier == PerformanceTier.LOW) {
+            releaseGpuResources()
+        } else {
+            engine?.let { eng ->
+                swapChain?.let { sc ->
+                    eng.destroySwapChain(sc)
+                    eng.flushAndWait()
+                }
+                swapChain = null
+            }
+            renderSurface?.release()
+            renderSurface = null
+        }
+    }
 
     private var engine: Engine? = null
     private var renderer: Renderer? = null
@@ -164,7 +187,7 @@ class Car3dRenderer(
             ensureFilamentInitialized()
             ensureEngineCreated()
             updateSurfaceSize(forceRecreateSwapChain = true)
-            loadActiveModel()
+            loadActiveModelAsync()
             wakeUp(2500L)
 
             mapOf(
@@ -378,11 +401,9 @@ class Car3dRenderer(
             loadedSource = "2d_fallback"
             return mapOf("loadedSource" to loadedSource)
         }
-        if (isPaused && engine == null) {
-            val expectedSource = when {
-                !customPath.isNullOrBlank() && File(customPath).exists() -> "custom_file"
-                else -> selectedAssetPath.substringAfterLast('/')
-            }
+        val expectedSource = resolveExpectedSource(selectedAssetPath, customModelFilePath)
+        if (isPaused) {
+            pendingModelReload = true
             loadedSource = expectedSource
             return mapOf("loadedSource" to loadedSource)
         }
@@ -391,9 +412,7 @@ class Car3dRenderer(
                 ensureEngineCreated()
                 updateSurfaceSize(forceRecreateSwapChain = true)
             }
-            loadActiveModel()
-            resetCamera()
-            wakeUp(2500L)
+            loadActiveModelAsync()
             mapOf("loadedSource" to loadedSource)
         } catch (_: Throwable) {
             is3dUnsupported = true
@@ -403,42 +422,77 @@ class Car3dRenderer(
         }
     }
 
-    private fun loadActiveModel() {
+    private fun resolveExpectedSource(assetPath: String, customPath: String?): String {
+        if (!customPath.isNullOrBlank() && File(customPath).exists()) {
+            return "custom_file"
+        }
+        return assetPath.substringAfterLast('/')
+    }
+
+    private fun readModelBuffer(assetPath: String, customPath: String?): Pair<ByteBuffer, String> {
+        if (!customPath.isNullOrBlank() && File(customPath).exists()) {
+            val bytes = File(customPath).readBytes()
+            val buffer = ByteBuffer.allocateDirect(bytes.size).put(bytes)
+            buffer.flip()
+            return buffer to "custom_file"
+        }
+        val primaryBytes = tryOpenFlutterAssetBytes(assetPath)
+        val fallbackBytes = if (primaryBytes == null && assetPath != TARGET_ASSET_PATH) {
+            tryOpenFlutterAssetBytes(TARGET_ASSET_PATH)
+        } else {
+            null
+        }
+        val assetBytes = primaryBytes ?: fallbackBytes
+        if (assetBytes != null) {
+            val buffer = ByteBuffer.allocateDirect(assetBytes.size).put(assetBytes)
+            buffer.flip()
+            val source = (if (primaryBytes != null) assetPath else TARGET_ASSET_PATH)
+                .substringAfterLast('/')
+            return buffer to source
+        }
+        return ProceduralSuvGlb.buildDemoSuvGlb() to "demo_suv"
+    }
+
+    private fun loadActiveModelAsync() {
+        val generation = ++modelLoadGeneration
+        val assetPath = selectedAssetPath
+        val customPath = customModelFilePath
+        loadedSource = resolveExpectedSource(assetPath, customPath)
+        pendingModelReload = false
+
+        ioExecutor.execute {
+            val (buffer, resolvedSource) = readModelBuffer(assetPath, customPath)
+            mainHandler.post {
+                if (isDisposed || generation != modelLoadGeneration) return@post
+                if (engine == null || isPaused) {
+                    pendingModelReload = true
+                    loadedSource = resolvedSource
+                    return@post
+                }
+                try {
+                    applyLoadedModelBuffer(buffer, resolvedSource)
+                } catch (_: Throwable) {
+                    is3dUnsupported = true
+                    loadedSource = "2d_fallback"
+                    releaseGpuResources()
+                }
+            }
+        }
+    }
+
+    private fun applyLoadedModelBuffer(buffer: ByteBuffer, resolvedSource: String) {
         val loader = assetLoader ?: return
         val resLoader = resourceLoader ?: return
         destroyActiveAsset()
 
-        val buffer: ByteBuffer
-        val custom = customModelFilePath
-        if (!custom.isNullOrBlank() && File(custom).exists()) {
-            val bytes = File(custom).readBytes()
-            buffer = ByteBuffer.allocateDirect(bytes.size).put(bytes)
-            buffer.flip()
-            loadedSource = "custom_file"
-        } else {
-            val primaryBytes = tryOpenFlutterAssetBytes(selectedAssetPath)
-            val fallbackBytes = if (primaryBytes == null && selectedAssetPath != TARGET_ASSET_PATH) {
-                tryOpenFlutterAssetBytes(TARGET_ASSET_PATH)
-            } else {
-                null
-            }
-            val assetBytes = primaryBytes ?: fallbackBytes
-            if (assetBytes != null) {
-                buffer = ByteBuffer.allocateDirect(assetBytes.size).put(assetBytes)
-                buffer.flip()
-                loadedSource = (if (primaryBytes != null) selectedAssetPath else TARGET_ASSET_PATH)
-                    .substringAfterLast('/')
-            } else {
-                buffer = ProceduralSuvGlb.buildDemoSuvGlb()
-                loadedSource = "demo_suv"
-            }
-        }
-
+        loadedSource = resolvedSource
         val created = loader.createAsset(buffer) ?: return
         asset = created
         resLoader.asyncBeginLoad(created)
         created.releaseSourceData()
         fitAssetToUnitCube(created)
+        resetCamera()
+        wakeUp(2500L)
     }
 
     private fun tryOpenFlutterAssetBytes(assetPath: String): ByteArray? {
@@ -518,14 +572,20 @@ class Car3dRenderer(
     fun onPageVisibilityChanged(visible: Boolean) {
         if (isDisposed || is3dUnsupported) return
         if (visible) {
+            mainHandler.removeCallbacks(delayedReleaseRunnable)
             isPaused = false
             try {
+                var startedModelLoad = false
                 if (engine == null) {
                     ensureEngineCreated()
                     updateSurfaceSize(forceRecreateSwapChain = true)
-                    loadActiveModel()
+                    loadActiveModelAsync()
+                    startedModelLoad = true
                 } else if (swapChain == null) {
                     updateSurfaceSize(forceRecreateSwapChain = true)
+                }
+                if (!startedModelLoad && (pendingModelReload || asset == null)) {
+                    loadActiveModelAsync()
                 }
                 wakeUp(2000L)
             } catch (_: Throwable) {
@@ -536,29 +596,28 @@ class Car3dRenderer(
         } else {
             isPaused = true
             stopFrameLoop()
-            if (performanceTier == PerformanceTier.LOW) {
-                // 低档性能模式：离开主页立刻销毁 GPU 引擎与纹理，释放全部 3D 内存给高德/系统
-                releaseGpuResources()
-            } else {
-                // 中/高档：先销毁 SwapChain 并 flush，保留轻量化内存或等待后台回收
-                engine?.let { eng ->
-                    swapChain?.let { sc ->
-                        eng.destroySwapChain(sc)
-                        eng.flushAndWait()
-                    }
-                    swapChain = null
-                }
-                renderSurface?.release()
-                renderSurface = null
-            }
+            mainHandler.removeCallbacks(delayedReleaseRunnable)
+            mainHandler.postDelayed(delayedReleaseRunnable, DELAYED_RELEASE_MS)
         }
     }
 
     fun onAppBackgrounded() {
         isPaused = true
         stopFrameLoop()
+        mainHandler.removeCallbacks(delayedReleaseRunnable)
         if (performanceTier != PerformanceTier.HIGH) {
             releaseGpuResources()
+        }
+    }
+
+    fun onMemoryPressure(urgent: Boolean) {
+        if (isDisposed || is3dUnsupported) return
+        if (isPaused) {
+            mainHandler.removeCallbacks(delayedReleaseRunnable)
+            releaseGpuResources()
+        } else if (urgent && performanceTier == PerformanceTier.LOW) {
+            activeUntilMs = 0L
+            stopFrameLoop()
         }
     }
 
@@ -709,7 +768,9 @@ class Car3dRenderer(
     fun dispose() {
         if (isDisposed) return
         isDisposed = true
+        modelLoadGeneration++
         mainHandler.removeCallbacksAndMessages(null)
+        ioExecutor.shutdownNow()
         releaseGpuResources()
         textureEntry.release()
     }

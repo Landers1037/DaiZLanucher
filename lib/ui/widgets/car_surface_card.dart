@@ -10,6 +10,8 @@ class CarSurfaceCard extends StatelessWidget {
     this.padding = const EdgeInsets.all(20),
     this.alpha = 0.72,
     this.borderAlpha = 0.14,
+    this.enableBlur = true,
+    this.clipBehavior = Clip.antiAlias,
   });
 
   final LauncherSettingsController settings;
@@ -17,6 +19,8 @@ class CarSurfaceCard extends StatelessWidget {
   final EdgeInsetsGeometry padding;
   final double alpha;
   final double borderAlpha;
+  final bool enableBlur;
+  final Clip clipBehavior;
 
   @override
   Widget build(BuildContext context) {
@@ -32,14 +36,14 @@ class CarSurfaceCard extends StatelessWidget {
           width: 1,
         ),
       ),
-      clipBehavior: Clip.antiAlias,
+      clipBehavior: clipBehavior,
       child: Padding(
         padding: padding,
         child: child,
       ),
     );
 
-    if (!settings.enableBlurEffects) {
+    if (!enableBlur || !settings.enableBlurEffects) {
       return cardContent;
     }
 

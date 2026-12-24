@@ -1,6 +1,7 @@
 package com.daiz.daiz_launcher
 
 import android.app.Activity
+import android.content.ComponentCallbacks2
 import android.content.Intent
 import android.os.Bundle
 import com.daiz.daiz_launcher.apps.AppLibraryManager
@@ -343,6 +344,22 @@ class MainActivity : FlutterActivity() {
     override fun onStop() {
         super.onStop()
         car3dRenderer?.onAppBackgrounded()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+            level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN
+        ) {
+            car3dRenderer?.onMemoryPressure(
+                urgent = level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+            )
+        }
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        car3dRenderer?.onMemoryPressure(urgent = true)
     }
 
     override fun onDestroy() {

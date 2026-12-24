@@ -35,8 +35,9 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
   StreamSubscription<MediaPlaybackState>? _mediaSub;
   MediaPlaybackState _media = MediaPlaybackState.empty();
 
-  late Timer _clockTimer;
+  Timer? _clockTimer;
   Timer? _permissionRefreshTimer;
+  Timer? _deferredRefreshTimer;
   DateTime _now = DateTime.now();
   int _displayPositionMs = 0;
   bool _waitingPermissionReturn = false;
@@ -48,15 +49,25 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
     WidgetsBinding.instance.addObserver(this);
     widget.settings.addListener(_onSettingsChanged);
     _initMedia();
-    _clockTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (!mounted) return;
-      setState(() {
-        _now = DateTime.now();
-        if (_media.isPlaying && _media.durationMs > 0) {
-          _displayPositionMs = (_displayPositionMs + 1000).clamp(0, _media.durationMs);
-        }
+    _syncClockTimer();
+  }
+
+  void _syncClockTimer() {
+    if (widget.isVisible) {
+      if (_clockTimer != null) return;
+      _clockTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (!mounted || !widget.isVisible) return;
+        setState(() {
+          _now = DateTime.now();
+          if (_media.isPlaying && _media.durationMs > 0) {
+            _displayPositionMs = (_displayPositionMs + 1000).clamp(0, _media.durationMs);
+          }
+        });
       });
-    });
+    } else {
+      _clockTimer?.cancel();
+      _clockTimer = null;
+    }
   }
 
   void _onSettingsChanged() {
@@ -77,9 +88,16 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
 
   Future<void> _initMedia() async {
     await _syncArtworkConfigIfNeeded();
-    await _refreshMediaState();
+    if (widget.isVisible) {
+      await _refreshMediaState();
+    }
     _mediaSub = _mediaBridge.stream.listen((state) {
       if (!mounted) return;
+      if (!widget.isVisible) {
+        _media = state;
+        _displayPositionMs = state.positionMs;
+        return;
+      }
       setState(() {
         _media = state;
         _displayPositionMs = state.positionMs;
@@ -90,29 +108,56 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
   Future<void> _refreshMediaState() async {
     final latest = await _mediaBridge.getMediaState();
     if (!mounted) return;
+    if (!widget.isVisible) {
+      _media = latest;
+      _displayPositionMs = latest.positionMs;
+      return;
+    }
     setState(() {
       _media = latest;
       _displayPositionMs = latest.positionMs;
     });
   }
 
+  void _scheduleDeferredMediaRefresh() {
+    _deferredRefreshTimer?.cancel();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !widget.isVisible) return;
+      _deferredRefreshTimer?.cancel();
+      _deferredRefreshTimer = Timer(const Duration(milliseconds: 280), () {
+        if (!mounted || !widget.isVisible) return;
+        _refreshMediaState();
+      });
+    });
+  }
+
   @override
   void didUpdateWidget(covariant DashboardPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!oldWidget.isVisible && widget.isVisible) {
-      _refreshMediaState();
+    if (oldWidget.isVisible != widget.isVisible) {
+      _syncClockTimer();
+      if (widget.isVisible) {
+        setState(() {
+          _now = DateTime.now();
+        });
+        _scheduleDeferredMediaRefresh();
+      } else {
+        _deferredRefreshTimer?.cancel();
+        _deferredRefreshTimer = null;
+      }
     }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
+    if (state == AppLifecycleState.resumed && widget.isVisible) {
+      _now = DateTime.now();
       _refreshMediaState();
       if (_waitingPermissionReturn) {
         _waitingPermissionReturn = false;
         _permissionRefreshTimer?.cancel();
         _permissionRefreshTimer = Timer(const Duration(milliseconds: 600), () {
-          if (mounted) {
+          if (mounted && widget.isVisible) {
             _refreshMediaState();
           }
         });
@@ -125,7 +170,8 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
     widget.settings.removeListener(_onSettingsChanged);
     WidgetsBinding.instance.removeObserver(this);
     _permissionRefreshTimer?.cancel();
-    _clockTimer.cancel();
+    _deferredRefreshTimer?.cancel();
+    _clockTimer?.cancel();
     _mediaSub?.cancel();
     super.dispose();
   }

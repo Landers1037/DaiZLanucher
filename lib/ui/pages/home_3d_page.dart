@@ -31,7 +31,8 @@ class _Home3dPageState extends State<Home3dPage> with WidgetsBindingObserver {
   final GlobalKey<Car3dViewportState> _viewportKey = GlobalKey<Car3dViewportState>();
   final SystemBridge _systemBridge = SystemBridge();
 
-  late Timer _clockTimer;
+  Timer? _clockTimer;
+  Timer? _deferredWifiTimer;
   StreamSubscription<bool>? _wifiSub;
   DateTime _now = DateTime.now();
   String _loadedSource = 'demo_suv';
@@ -41,30 +42,63 @@ class _Home3dPageState extends State<Home3dPage> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _clockTimer = Timer.periodic(const Duration(seconds: 15), (_) {
-      if (mounted) setState(() => _now = DateTime.now());
-    });
-    _refreshWifiStatus();
+    _syncClockTimer();
+    if (widget.isVisible) {
+      _refreshWifiStatus();
+    }
     _wifiSub = _systemBridge.wifiConnectedStream.listen(
       (connected) {
         if (!mounted) return;
+        if (!widget.isVisible) {
+          _wifiConnected = connected;
+          return;
+        }
         setState(() => _wifiConnected = connected);
       },
       onError: (_) {},
     );
   }
 
+  void _syncClockTimer() {
+    if (widget.isVisible) {
+      if (_clockTimer != null) return;
+      _clockTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+        if (mounted && widget.isVisible) setState(() => _now = DateTime.now());
+      });
+    } else {
+      _clockTimer?.cancel();
+      _clockTimer = null;
+    }
+  }
+
   @override
   void didUpdateWidget(covariant Home3dPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!oldWidget.isVisible && widget.isVisible) {
-      _refreshWifiStatus();
+    if (oldWidget.isVisible != widget.isVisible) {
+      _syncClockTimer();
+      if (widget.isVisible) {
+        setState(() => _now = DateTime.now());
+        _deferredWifiTimer?.cancel();
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || !widget.isVisible) return;
+          _deferredWifiTimer?.cancel();
+          _deferredWifiTimer = Timer(const Duration(milliseconds: 280), () {
+            if (mounted && widget.isVisible) {
+              _refreshWifiStatus();
+            }
+          });
+        });
+      } else {
+        _deferredWifiTimer?.cancel();
+        _deferredWifiTimer = null;
+      }
     }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
+    if (state == AppLifecycleState.resumed && widget.isVisible) {
+      _now = DateTime.now();
       _refreshWifiStatus();
     }
   }
@@ -73,7 +107,8 @@ class _Home3dPageState extends State<Home3dPage> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _wifiSub?.cancel();
-    _clockTimer.cancel();
+    _deferredWifiTimer?.cancel();
+    _clockTimer?.cancel();
     super.dispose();
   }
 

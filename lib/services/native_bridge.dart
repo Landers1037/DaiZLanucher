@@ -161,14 +161,23 @@ class MediaPlaybackState {
         positionMs: 0,
       );
 
+  static String? _lastArtworkBase64;
+  static Uint8List? _lastArtworkBytes;
+
   factory MediaPlaybackState.fromMap(Map<dynamic, dynamic> map) {
     final b64 = map['artworkBase64'] as String?;
     Uint8List? artwork;
     if (b64 != null && b64.isNotEmpty) {
-      try {
-        artwork = base64Decode(b64);
-      } catch (_) {
-        artwork = null;
+      if (b64 == _lastArtworkBase64 && _lastArtworkBytes != null) {
+        artwork = _lastArtworkBytes;
+      } else {
+        try {
+          artwork = base64Decode(b64);
+          _lastArtworkBase64 = b64;
+          _lastArtworkBytes = artwork;
+        } catch (_) {
+          artwork = null;
+        }
       }
     }
     return MediaPlaybackState(

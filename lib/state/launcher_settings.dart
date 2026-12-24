@@ -633,9 +633,11 @@ class LauncherSettingsController extends ChangeNotifier {
     }
   }
 
-  Future<void> setCornerRadius(double value) async {
+  Future<void> setCornerRadius(double value, {bool persist = true}) async {
     _cornerRadius = value.clamp(8.0, 28.0);
-    await _prefs?.setDouble(_kCornerRadius, _cornerRadius);
+    if (persist) {
+      await _prefs?.setDouble(_kCornerRadius, _cornerRadius);
+    }
     notifyListeners();
   }
 
@@ -710,9 +712,11 @@ class LauncherSettingsController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> setBgDimOpacity(double value) async {
+  Future<void> setBgDimOpacity(double value, {bool persist = true}) async {
     _bgDimOpacity = value.clamp(0.05, 0.75);
-    await _prefs?.setDouble(_kBgDimOpacity, _bgDimOpacity);
+    if (persist) {
+      await _prefs?.setDouble(_kBgDimOpacity, _bgDimOpacity);
+    }
     notifyListeners();
   }
 
@@ -782,9 +786,11 @@ class LauncherSettingsController extends ChangeNotifier {
     await setClockBuiltinWallpaper(ClockBuiltinWallpaper.defaultWallpaper);
   }
 
-  Future<void> setClockFontSize(double value) async {
+  Future<void> setClockFontSize(double value, {bool persist = true}) async {
     _clockFontSize = value.clamp(minClockFontSize, maxClockFontSize);
-    await _prefs?.setDouble(_kClockFontSize, _clockFontSize);
+    if (persist) {
+      await _prefs?.setDouble(_kClockFontSize, _clockFontSize);
+    }
     notifyListeners();
   }
 

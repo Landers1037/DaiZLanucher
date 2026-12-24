@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:daiz_launcher/services/native_bridge.dart';
@@ -30,6 +31,8 @@ class _SettingsPageState extends State<SettingsPage> {
   final SystemBridge _systemBridge = SystemBridge();
   final MediaBridge _mediaBridge = MediaBridge();
   late final TextEditingController _customExtraKeysController;
+  Timer? _deferredInfoTimer;
+  DateTime? _lastDiagnosticsLoadedAt;
   SystemMemoryInfo? _memoryInfo;
   MediaDiagnostics? _mediaDiagnostics;
 
@@ -39,12 +42,14 @@ class _SettingsPageState extends State<SettingsPage> {
     _customExtraKeysController = TextEditingController(
       text: widget.settings.customArtworkExtraKeysText,
     );
-    _loadMemory();
-    _loadMediaDiagnostics();
+    if (widget.isVisible) {
+      _scheduleDeferredInfoLoad();
+    }
   }
 
   @override
   void dispose() {
+    _deferredInfoTimer?.cancel();
     _customExtraKeysController.dispose();
     super.dispose();
   }
@@ -53,9 +58,28 @@ class _SettingsPageState extends State<SettingsPage> {
   void didUpdateWidget(covariant SettingsPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!oldWidget.isVisible && widget.isVisible) {
-      _loadMemory();
-      _loadMediaDiagnostics();
+      _scheduleDeferredInfoLoad();
+    } else if (oldWidget.isVisible && !widget.isVisible) {
+      _deferredInfoTimer?.cancel();
+      _deferredInfoTimer = null;
     }
+  }
+
+  void _scheduleDeferredInfoLoad() {
+    _deferredInfoTimer?.cancel();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !widget.isVisible) return;
+      _deferredInfoTimer?.cancel();
+      _deferredInfoTimer = Timer(const Duration(milliseconds: 280), () {
+        if (!mounted || !widget.isVisible) return;
+        _loadMemory();
+        final last = _lastDiagnosticsLoadedAt;
+        if (last == null ||
+            DateTime.now().difference(last) >= const Duration(seconds: 10)) {
+          _loadMediaDiagnostics();
+        }
+      });
+    });
   }
 
   Future<void> _loadMemory() async {
@@ -65,6 +89,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Future<void> _loadMediaDiagnostics() async {
     final diag = await _mediaBridge.getMediaDiagnostics();
+    _lastDiagnosticsLoadedAt = DateTime.now();
     if (mounted) setState(() => _mediaDiagnostics = diag);
   }
 
@@ -217,691 +242,738 @@ class _SettingsPageState extends State<SettingsPage> {
     final preset = s.theme;
     final accent = preset.accent;
 
+    final items = <WidgetBuilder>[
+      (_) => _buildHeader(s, accent),
+      (_) => _buildDefaultEntryCard(s, accent),
+      (_) => _buildThemeAndCornerCard(s, accent),
+      (_) => _buildWeatherCard(s, accent),
+      (_) => _buildAppLibraryLayoutCard(s, accent),
+      (_) => _buildPerformanceCard(s, accent),
+      (_) => _buildBackgroundSettingsCard(s, accent),
+      (_) => _buildClockWallpaperSettingsCard(s, accent),
+      (_) => _buildHomeCarModelSettingsCard(s, accent),
+      (_) => _buildArtworkSettingsCard(s, accent),
+      (_) => _buildMediaDiagnosticsCard(s, accent),
+    ];
+
     return Container(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(s.cornerRadius),
         color: preset.surfaceBase,
       ),
-      child: ListView(
+      child: ListView.separated(
         padding: const EdgeInsets.all(18),
+        itemCount: items.length,
+        separatorBuilder: (_, _) => const SizedBox(height: 14),
+        itemBuilder: (context, index) => _KeepAliveSettingsItem(
+          builder: items[index],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildHeader(LauncherSettingsController s, Color accent) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 2),
+      child: Row(
         children: [
-          Row(
-            children: [
-              const Text(
-                '桌面设置',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 24,
-                  fontWeight: FontWeight.w700,
-                ),
+          const Text(
+            '桌面设置',
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 24,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const Spacer(),
+          OutlinedButton.icon(
+            onPressed: () => _systemBridge.openHomeSettings(),
+            icon: Icon(Icons.home_outlined, size: 18, color: accent),
+            label: Text('设为系统默认桌面', style: TextStyle(color: accent)),
+            style: OutlinedButton.styleFrom(
+              side: BorderSide(color: accent.withValues(alpha: 0.5)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(s.cornerRadius),
               ),
-              const Spacer(),
-              OutlinedButton.icon(
-                onPressed: () => _systemBridge.openHomeSettings(),
-                icon: Icon(Icons.home_outlined, size: 18, color: accent),
-                label: Text('设为系统默认桌面', style: TextStyle(color: accent)),
-                style: OutlinedButton.styleFrom(
-                  side: BorderSide(color: accent.withValues(alpha: 0.5)),
-                  shape: RoundedRectangleBorder(
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDefaultEntryCard(LauncherSettingsController s, Color accent) {
+    return CarSurfaceCard(
+      settings: s,
+      enableBlur: false,
+      clipBehavior: Clip.none,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _SectionTitle(icon: Icons.login_rounded, title: '默认入口', accent: accent),
+          const SizedBox(height: 8),
+          Text(
+            '打开桌面或从其他应用返回桌面后停留的页面',
+            style: TextStyle(color: Colors.white.withValues(alpha: 0.68), fontSize: 12.5),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: DefaultEntryPage.values.map((page) {
+              final selected = page == s.defaultEntryPage;
+              final isLast = page == DefaultEntryPage.values.last;
+              return Expanded(
+                child: Padding(
+                  padding: EdgeInsets.only(right: isLast ? 0 : 10),
+                  child: InkWell(
+                    key: ValueKey('default-entry-${page.key}'),
+                    onTap: () => s.setDefaultEntryPage(page),
                     borderRadius: BorderRadius.circular(s.cornerRadius),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                      decoration: BoxDecoration(
+                        color: selected
+                            ? accent.withValues(alpha: 0.18)
+                            : Colors.white.withValues(alpha: 0.05),
+                        borderRadius: BorderRadius.circular(s.cornerRadius),
+                        border: Border.all(
+                          color: selected ? accent : Colors.white.withValues(alpha: 0.12),
+                          width: selected ? 1.5 : 1,
+                        ),
+                      ),
+                      child: Column(
+                        children: [
+                          Icon(
+                            switch (page) {
+                              DefaultEntryPage.home => Icons.directions_car_filled_rounded,
+                              DefaultEntryPage.dashboard => Icons.dashboard_rounded,
+                              DefaultEntryPage.apps => Icons.apps_rounded,
+                            },
+                            color: selected ? accent : Colors.white60,
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            page.label,
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                              fontSize: 14,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildThemeAndCornerCard(LauncherSettingsController s, Color accent) {
+    return CarSurfaceCard(
+      settings: s,
+      enableBlur: false,
+      clipBehavior: Clip.none,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _SectionTitle(icon: Icons.palette_outlined, title: '主题配色与圆角大小', accent: accent),
+          const SizedBox(height: 14),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              ...LauncherThemePreset.values.map((item) {
+                final selected = !s.useCustomTheme && item == s.themePreset;
+                return InkWell(
+                  onTap: () => s.setThemePreset(item),
+                  borderRadius: BorderRadius.circular(s.cornerRadius),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: selected
+                          ? item.accent.withValues(alpha: 0.22)
+                          : Colors.white.withValues(alpha: 0.06),
+                      borderRadius: BorderRadius.circular(s.cornerRadius),
+                      border: Border.all(
+                        color: selected ? item.accent : Colors.white.withValues(alpha: 0.12),
+                        width: selected ? 1.5 : 1,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 16,
+                          height: 16,
+                          decoration: BoxDecoration(
+                            color: item.accent,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          item.label,
+                          style: const TextStyle(color: Colors.white, fontSize: 13.5),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              }),
+              InkWell(
+                key: const ValueKey('theme-custom-color'),
+                onTap: _showThemeColorPicker,
+                borderRadius: BorderRadius.circular(s.cornerRadius),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: s.useCustomTheme
+                        ? accent.withValues(alpha: 0.22)
+                        : Colors.white.withValues(alpha: 0.06),
+                    borderRadius: BorderRadius.circular(s.cornerRadius),
+                    border: Border.all(
+                      color: s.useCustomTheme ? accent : Colors.white.withValues(alpha: 0.12),
+                      width: s.useCustomTheme ? 1.5 : 1,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 16,
+                        height: 16,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          gradient: s.useCustomTheme
+                              ? null
+                              : const SweepGradient(
+                                  colors: [
+                                    Color(0xFFFF4D4D),
+                                    Color(0xFFFFD84D),
+                                    Color(0xFF3DDC84),
+                                    Color(0xFF38BDF8),
+                                    Color(0xFF8B7CFF),
+                                    Color(0xFFFF4D4D),
+                                  ],
+                                ),
+                          color: s.useCustomTheme ? s.theme.accent : null,
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.35),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        s.useCustomTheme
+                            ? '自定义 ${colorToHex(s.theme.accent)}'
+                            : '色盘自定义',
+                        style: const TextStyle(color: Colors.white, fontSize: 13.5),
+                      ),
+                    ],
                   ),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 16),
-
-          // 默认入口：打开桌面或从其他应用返回后停留的页面
-          CarSurfaceCard(
-            settings: s,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _SectionTitle(icon: Icons.login_rounded, title: '默认入口', accent: accent),
-                const SizedBox(height: 8),
-                Text(
-                  '打开桌面或从其他应用返回桌面后停留的页面',
-                  style: TextStyle(color: Colors.white.withValues(alpha: 0.68), fontSize: 12.5),
+          const SizedBox(height: 18),
+          Row(
+            children: [
+              const Text('圆角大小', style: TextStyle(color: Colors.white, fontSize: 14)),
+              const Spacer(),
+              Text(
+                '${s.cornerRadius.round()} dp',
+                style: TextStyle(color: accent, fontWeight: FontWeight.w600),
+              ),
+            ],
+          ),
+          Slider(
+            key: const ValueKey('corner-radius-slider'),
+            value: s.cornerRadius,
+            min: 8,
+            max: 28,
+            divisions: 20,
+            activeColor: accent,
+            onChanged: (v) => s.setCornerRadius(v, persist: false),
+            onChangeEnd: (v) => s.setCornerRadius(v),
+          ),
+          SwitchListTile.adaptive(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('使用 24 小时制时钟', style: TextStyle(color: Colors.white)),
+            value: s.use24Hour,
+            activeTrackColor: accent,
+            onChanged: (v) => s.setUse24Hour(v),
+          ),
+          const Divider(color: Colors.white12),
+          const SizedBox(height: 4),
+          Row(
+            children: [
+              const Text('左侧 Dock 标识文本：', style: TextStyle(color: Colors.white, fontSize: 14)),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  s.dockBadgeText,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: accent, fontSize: 15, fontWeight: FontWeight.w700),
                 ),
-                const SizedBox(height: 12),
-                Row(
-                  children: DefaultEntryPage.values.map((page) {
-                    final selected = page == s.defaultEntryPage;
-                    final isLast = page == DefaultEntryPage.values.last;
-                    return Expanded(
-                      child: Padding(
-                        padding: EdgeInsets.only(right: isLast ? 0 : 10),
-                        child: InkWell(
-                          key: ValueKey('default-entry-${page.key}'),
-                          onTap: () => s.setDefaultEntryPage(page),
-                          borderRadius: BorderRadius.circular(s.cornerRadius),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-                            decoration: BoxDecoration(
-                              color: selected
-                                  ? accent.withValues(alpha: 0.18)
-                                  : Colors.white.withValues(alpha: 0.05),
-                              borderRadius: BorderRadius.circular(s.cornerRadius),
-                              border: Border.all(
-                                color: selected ? accent : Colors.white.withValues(alpha: 0.12),
-                                width: selected ? 1.5 : 1,
-                              ),
-                            ),
+              ),
+              const SizedBox(width: 12),
+              FilledButton.tonalIcon(
+                onPressed: _showDockBadgeDialog,
+                icon: const Icon(Icons.edit_rounded, size: 16),
+                label: const Text('自定义文本'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildWeatherCard(LauncherSettingsController s, Color accent) {
+    return CarSurfaceCard(
+      settings: s,
+      enableBlur: false,
+      clipBehavior: Clip.none,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _SectionTitle(icon: Icons.wb_sunny_outlined, title: '天气设置', accent: accent),
+          const SizedBox(height: 8),
+          SwitchListTile.adaptive(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('在主页与桌面显示天气', style: TextStyle(color: Colors.white)),
+            value: s.showWeather,
+            activeTrackColor: accent,
+            onChanged: (v) => s.setShowWeather(v),
+          ),
+          const SizedBox(height: 8),
+          const Text('天气显示格式', style: TextStyle(color: Colors.white70, fontSize: 13)),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: WeatherDisplayFormat.values.map((fmt) {
+              final selected = fmt == s.weatherFormat;
+              return ChoiceChip(
+                label: Text(fmt.label),
+                selected: selected,
+                selectedColor: accent.withValues(alpha: 0.28),
+                backgroundColor: Colors.white.withValues(alpha: 0.06),
+                labelStyle: TextStyle(
+                  color: selected ? Colors.white : Colors.white70,
+                  fontSize: 12.5,
+                ),
+                side: BorderSide(
+                  color: selected ? accent : Colors.white.withValues(alpha: 0.14),
+                ),
+                onSelected: (_) => s.setWeatherFormat(fmt),
+              );
+            }).toList(),
+          ),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              const Text('天气城市位置：', style: TextStyle(color: Colors.white, fontSize: 14)),
+              const SizedBox(width: 6),
+              Text(
+                s.weatherCity,
+                style: TextStyle(color: accent, fontSize: 15, fontWeight: FontWeight.w700),
+              ),
+              const Spacer(),
+              FilledButton.tonalIcon(
+                onPressed: _showCityPickerDialog,
+                icon: const Icon(Icons.location_city_rounded, size: 17),
+                label: const Text('切换城市'),
+              ),
+            ],
+          ),
+          SwitchListTile.adaptive(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('使用华氏度 (°F)', style: TextStyle(color: Colors.white)),
+            value: s.useFahrenheit,
+            activeTrackColor: accent,
+            onChanged: (v) => s.setUseFahrenheit(v),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAppLibraryLayoutCard(LauncherSettingsController s, Color accent) {
+    return CarSurfaceCard(
+      settings: s,
+      enableBlur: false,
+      clipBehavior: Clip.none,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _SectionTitle(
+            icon: Icons.view_carousel_outlined,
+            title: '应用库切换方式',
+            accent: accent,
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: AppLibraryLayoutMode.values.map((mode) {
+              final selected = mode == s.appLibraryLayout;
+              final isLast = mode == AppLibraryLayoutMode.values.last;
+              return Expanded(
+                child: Padding(
+                  padding: EdgeInsets.only(right: isLast ? 0 : 10),
+                  child: InkWell(
+                    onTap: () => s.setAppLibraryLayout(mode),
+                    borderRadius: BorderRadius.circular(s.cornerRadius),
+                    child: Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: selected
+                            ? accent.withValues(alpha: 0.18)
+                            : Colors.white.withValues(alpha: 0.05),
+                        borderRadius: BorderRadius.circular(s.cornerRadius),
+                        border: Border.all(
+                          color: selected ? accent : Colors.white.withValues(alpha: 0.12),
+                          width: selected ? 1.5 : 1,
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            mode == AppLibraryLayoutMode.verticalScroll
+                                ? Icons.swap_vert_rounded
+                                : Icons.view_carousel_rounded,
+                            color: selected ? accent : Colors.white60,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
                             child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Icon(
-                                  switch (page) {
-                                    DefaultEntryPage.home => Icons.directions_car_filled_rounded,
-                                    DefaultEntryPage.dashboard => Icons.dashboard_rounded,
-                                    DefaultEntryPage.apps => Icons.apps_rounded,
-                                  },
-                                  color: selected ? accent : Colors.white60,
-                                ),
-                                const SizedBox(height: 8),
                                 Text(
-                                  page.label,
-                                  style: TextStyle(
+                                  mode.label,
+                                  style: const TextStyle(
                                     color: Colors.white,
-                                    fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                                    fontWeight: FontWeight.w600,
                                     fontSize: 14,
                                   ),
                                 ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    );
-                  }).toList(),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 14),
-
-          // 1. 主题配色与圆角大小
-          CarSurfaceCard(
-            settings: s,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _SectionTitle(icon: Icons.palette_outlined, title: '主题配色与圆角大小', accent: accent),
-                const SizedBox(height: 14),
-                Wrap(
-                  spacing: 10,
-                  runSpacing: 10,
-                  children: [
-                    ...LauncherThemePreset.values.map((item) {
-                      final selected = !s.useCustomTheme && item == s.themePreset;
-                      return InkWell(
-                        onTap: () => s.setThemePreset(item),
-                        borderRadius: BorderRadius.circular(s.cornerRadius),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                          decoration: BoxDecoration(
-                            color: selected
-                                ? item.accent.withValues(alpha: 0.22)
-                                : Colors.white.withValues(alpha: 0.06),
-                            borderRadius: BorderRadius.circular(s.cornerRadius),
-                            border: Border.all(
-                              color: selected ? item.accent : Colors.white.withValues(alpha: 0.12),
-                              width: selected ? 1.5 : 1,
-                            ),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Container(
-                                width: 16,
-                                height: 16,
-                                decoration: BoxDecoration(
-                                  color: item.accent,
-                                  shape: BoxShape.circle,
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                item.label,
-                                style: const TextStyle(color: Colors.white, fontSize: 13.5),
-                              ),
-                            ],
-                          ),
-                        ),
-                      );
-                    }),
-                    InkWell(
-                      key: const ValueKey('theme-custom-color'),
-                      onTap: _showThemeColorPicker,
-                      borderRadius: BorderRadius.circular(s.cornerRadius),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                        decoration: BoxDecoration(
-                          color: s.useCustomTheme
-                              ? accent.withValues(alpha: 0.22)
-                              : Colors.white.withValues(alpha: 0.06),
-                          borderRadius: BorderRadius.circular(s.cornerRadius),
-                          border: Border.all(
-                            color: s.useCustomTheme ? accent : Colors.white.withValues(alpha: 0.12),
-                            width: s.useCustomTheme ? 1.5 : 1,
-                          ),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Container(
-                              width: 16,
-                              height: 16,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                gradient: s.useCustomTheme
-                                    ? null
-                                    : const SweepGradient(
-                                        colors: [
-                                          Color(0xFFFF4D4D),
-                                          Color(0xFFFFD84D),
-                                          Color(0xFF3DDC84),
-                                          Color(0xFF38BDF8),
-                                          Color(0xFF8B7CFF),
-                                          Color(0xFFFF4D4D),
-                                        ],
-                                      ),
-                                color: s.useCustomTheme ? s.theme.accent : null,
-                                border: Border.all(
-                                  color: Colors.white.withValues(alpha: 0.35),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Text(
-                              s.useCustomTheme
-                                  ? '自定义 ${colorToHex(s.theme.accent)}'
-                                  : '色盘自定义',
-                              style: const TextStyle(color: Colors.white, fontSize: 13.5),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 18),
-                Row(
-                  children: [
-                    const Text('圆角大小', style: TextStyle(color: Colors.white, fontSize: 14)),
-                    const Spacer(),
-                    Text(
-                      '${s.cornerRadius.round()} dp',
-                      style: TextStyle(color: accent, fontWeight: FontWeight.w600),
-                    ),
-                  ],
-                ),
-                Slider(
-                  value: s.cornerRadius,
-                  min: 8,
-                  max: 28,
-                  divisions: 20,
-                  activeColor: accent,
-                  onChanged: (v) => s.setCornerRadius(v),
-                ),
-                SwitchListTile.adaptive(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('使用 24 小时制时钟', style: TextStyle(color: Colors.white)),
-                  value: s.use24Hour,
-                  activeTrackColor: accent,
-                  onChanged: (v) => s.setUse24Hour(v),
-                ),
-                const Divider(color: Colors.white12),
-                const SizedBox(height: 4),
-                Row(
-                  children: [
-                    const Text('左侧 Dock 标识文本：', style: TextStyle(color: Colors.white, fontSize: 14)),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        s.dockBadgeText,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(color: accent, fontSize: 15, fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    FilledButton.tonalIcon(
-                      onPressed: _showDockBadgeDialog,
-                      icon: const Icon(Icons.edit_rounded, size: 16),
-                      label: const Text('自定义文本'),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 14),
-
-          // 2. 天气设置
-          CarSurfaceCard(
-            settings: s,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _SectionTitle(icon: Icons.wb_sunny_outlined, title: '天气设置', accent: accent),
-                const SizedBox(height: 8),
-                SwitchListTile.adaptive(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('在主页与桌面显示天气', style: TextStyle(color: Colors.white)),
-                  value: s.showWeather,
-                  activeTrackColor: accent,
-                  onChanged: (v) => s.setShowWeather(v),
-                ),
-                const SizedBox(height: 8),
-                const Text('天气显示格式', style: TextStyle(color: Colors.white70, fontSize: 13)),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: WeatherDisplayFormat.values.map((fmt) {
-                    final selected = fmt == s.weatherFormat;
-                    return ChoiceChip(
-                      label: Text(fmt.label),
-                      selected: selected,
-                      selectedColor: accent.withValues(alpha: 0.28),
-                      backgroundColor: Colors.white.withValues(alpha: 0.06),
-                      labelStyle: TextStyle(
-                        color: selected ? Colors.white : Colors.white70,
-                        fontSize: 12.5,
-                      ),
-                      side: BorderSide(
-                        color: selected ? accent : Colors.white.withValues(alpha: 0.14),
-                      ),
-                      onSelected: (_) => s.setWeatherFormat(fmt),
-                    );
-                  }).toList(),
-                ),
-                const SizedBox(height: 14),
-                Row(
-                  children: [
-                    const Text('天气城市位置：', style: TextStyle(color: Colors.white, fontSize: 14)),
-                    const SizedBox(width: 6),
-                    Text(
-                      s.weatherCity,
-                      style: TextStyle(color: accent, fontSize: 15, fontWeight: FontWeight.w700),
-                    ),
-                    const Spacer(),
-                    FilledButton.tonalIcon(
-                      onPressed: _showCityPickerDialog,
-                      icon: const Icon(Icons.location_city_rounded, size: 17),
-                      label: const Text('切换城市'),
-                    ),
-                  ],
-                ),
-                SwitchListTile.adaptive(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('使用华氏度 (°F)', style: TextStyle(color: Colors.white)),
-                  value: s.useFahrenheit,
-                  activeTrackColor: accent,
-                  onChanged: (v) => s.setUseFahrenheit(v),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 14),
-
-          // 3. 应用库滚动模式设置
-          CarSurfaceCard(
-            settings: s,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _SectionTitle(
-                  icon: Icons.view_carousel_outlined,
-                  title: '应用库切换方式',
-                  accent: accent,
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: AppLibraryLayoutMode.values.map((mode) {
-                    final selected = mode == s.appLibraryLayout;
-                    final isLast = mode == AppLibraryLayoutMode.values.last;
-                    return Expanded(
-                      child: Padding(
-                        padding: EdgeInsets.only(right: isLast ? 0 : 10),
-                        child: InkWell(
-                          onTap: () => s.setAppLibraryLayout(mode),
-                          borderRadius: BorderRadius.circular(s.cornerRadius),
-                          child: Container(
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color: selected
-                                  ? accent.withValues(alpha: 0.18)
-                                  : Colors.white.withValues(alpha: 0.05),
-                              borderRadius: BorderRadius.circular(s.cornerRadius),
-                              border: Border.all(
-                                color: selected ? accent : Colors.white.withValues(alpha: 0.12),
-                                width: selected ? 1.5 : 1,
-                              ),
-                            ),
-                            child: Row(
-                              children: [
-                                Icon(
-                                  mode == AppLibraryLayoutMode.verticalScroll
-                                      ? Icons.swap_vert_rounded
-                                      : Icons.view_carousel_rounded,
-                                  color: selected ? accent : Colors.white60,
-                                ),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        mode.label,
-                                        style: const TextStyle(
-                                          color: Colors.white,
-                                          fontWeight: FontWeight.w600,
-                                          fontSize: 14,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 2),
-                                      Text(
-                                        mode.description,
-                                        maxLines: 2,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          color: Colors.white.withValues(alpha: 0.65),
-                                          fontSize: 12,
-                                        ),
-                                      ),
-                                    ],
+                                const SizedBox(height: 2),
+                                Text(
+                                  mode.description,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: Colors.white.withValues(alpha: 0.65),
+                                    fontSize: 12,
                                   ),
                                 ),
                               ],
                             ),
-                          ),
-                        ),
-                      ),
-                    );
-                  }).toList(),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 14),
-
-          // 4. 性能设置（高中低三档）
-          CarSurfaceCard(
-            settings: s,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    _SectionTitle(icon: Icons.speed_rounded, title: '性能设置（2GB 车机优化）', accent: accent),
-                    const Spacer(),
-                    if (_memoryInfo != null)
-                      Text(
-                        '可用内存 ${_memoryInfo!.availMemMb} / ${_memoryInfo!.totalMemMb} MB',
-                        style: TextStyle(color: Colors.white.withValues(alpha: 0.65), fontSize: 12),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                ...PerformanceTier.values.map((tier) {
-                  final selected = tier == s.performanceTier;
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: InkWell(
-                      onTap: () => s.setPerformanceTier(tier),
-                      borderRadius: BorderRadius.circular(s.cornerRadius),
-                      child: Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: selected
-                              ? accent.withValues(alpha: 0.18)
-                              : Colors.white.withValues(alpha: 0.05),
-                          borderRadius: BorderRadius.circular(s.cornerRadius),
-                          border: Border.all(
-                            color: selected ? accent : Colors.white.withValues(alpha: 0.12),
-                          ),
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(
-                              selected ? Icons.radio_button_checked : Icons.radio_button_off,
-                              color: selected ? accent : Colors.white54,
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    tier.label,
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontWeight: FontWeight.w600,
-                                      fontSize: 14,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    tier.description,
-                                    style: TextStyle(
-                                      color: Colors.white.withValues(alpha: 0.65),
-                                      fontSize: 12,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  );
-                }),
-                if (s.performanceTier == PerformanceTier.high)
-                  SwitchListTile.adaptive(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('高档模式开启 3D 车模慢速自动巡航旋转', style: TextStyle(color: Colors.white)),
-                    value: s.autoRotate3d,
-                    activeTrackColor: accent,
-                    onChanged: (v) => s.setAutoRotate3d(v),
-                  ),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: TextButton.icon(
-                    onPressed: () {
-                      PaintingBinding.instance.imageCache.clear();
-                      PaintingBinding.instance.imageCache.clearLiveImages();
-                      _loadMemory();
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('已清理图片内存缓存')),
-                      );
-                    },
-                    icon: Icon(Icons.cleaning_services_rounded, size: 16, color: accent),
-                    label: Text('立即释放图片缓存', style: TextStyle(color: accent)),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 14),
-
-          // 4. 桌面背景设置与 3D 途观模型导入
-          CarSurfaceCard(
-            settings: s,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _SectionTitle(icon: Icons.wallpaper_rounded, title: '桌面背景与 3D 模型设置', accent: accent),
-                const SizedBox(height: 12),
-                _BackgroundPickerRow(
-                  title: '主页 3D 模型后背景',
-                  currentPreset: s.homeBgPreset,
-                  accent: accent,
-                  radius: s.cornerRadius,
-                  onSelectPreset: (p) => s.setHomeBackground(p),
-                  onPickLocalImage: () => _pickWallpaper(true),
-                ),
-                const SizedBox(height: 16),
-                _BackgroundPickerRow(
-                  title: '应用库背景图',
-                  currentPreset: s.appsBgPreset,
-                  accent: accent,
-                  radius: s.cornerRadius,
-                  onSelectPreset: (p) => s.setAppsBackground(p),
-                  onPickLocalImage: () => _pickWallpaper(false),
-                ),
-                const SizedBox(height: 16),
-                _ClockWallpaperPicker(
-                  settings: s,
-                  accent: accent,
-                  radius: s.cornerRadius,
-                  onPickLocalImage: _pickClockWallpaper,
-                  onRestoreDefault: () => s.restoreDefaultClockWallpaper(),
-                  onSelectBuiltin: s.setClockBuiltinWallpaper,
-                ),
-                const SizedBox(height: 16),
-                _ClockFontControls(settings: s, accent: accent),
-                const SizedBox(height: 14),
-                Row(
-                  children: [
-                    const Text('背景暗度遮罩', style: TextStyle(color: Colors.white, fontSize: 13.5)),
-                    const Spacer(),
-                    Text('${(s.bgDimOpacity * 100).round()}%', style: TextStyle(color: accent)),
-                  ],
-                ),
-                Slider(
-                  value: s.bgDimOpacity,
-                  min: 0.05,
-                  max: 0.75,
-                  activeColor: accent,
-                  onChanged: (v) => s.setBgDimOpacity(v),
-                ),
-                const Divider(color: Colors.white12),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Icon(Icons.directions_car_filled_outlined, size: 18, color: accent),
-                    const SizedBox(width: 8),
-                    const Text(
-                      '主页车辆模型设置',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                ...HomeCarModel.values.map((car) {
-                  final selected = s.customModelPath == null && car == s.homeCarModel;
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: InkWell(
-                      onTap: () => s.setHomeCarModel(car),
-                      borderRadius: BorderRadius.circular(s.cornerRadius),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                        decoration: BoxDecoration(
-                          color: selected
-                              ? accent.withValues(alpha: 0.18)
-                              : Colors.white.withValues(alpha: 0.05),
-                          borderRadius: BorderRadius.circular(s.cornerRadius),
-                          border: Border.all(
-                            color: selected ? accent : Colors.white.withValues(alpha: 0.12),
-                            width: selected ? 1.5 : 1,
-                          ),
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(
-                              selected ? Icons.radio_button_checked : Icons.radio_button_off,
-                              color: selected ? accent : Colors.white54,
-                              size: 20,
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    car.label,
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    car.subtitle,
-                                    style: TextStyle(
-                                      color: Colors.white.withValues(alpha: 0.62),
-                                      fontSize: 12,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  );
-                }),
-                SwitchListTile.adaptive(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('使用 2D 车辆展示', style: TextStyle(color: Colors.white)),
-                  subtitle: Text(
-                    '开启后主页固定显示流线型 2D 车身与边缘跑马灯，方便在支持 3D 的设备上调试',
-                    style: TextStyle(color: Colors.white.withValues(alpha: 0.62), fontSize: 12),
-                  ),
-                  value: s.forceCar2dDisplay,
-                  activeTrackColor: accent,
-                  onChanged: (v) => s.setForceCar2dDisplay(v),
-                ),
-                const SizedBox(height: 6),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text('自定义 3D 车模文件 (.glb)', style: TextStyle(color: Colors.white, fontSize: 14)),
-                          const SizedBox(height: 2),
-                          Text(
-                            s.customModelPath ?? '当前使用内置车模：${s.homeCarModel.label}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(color: Colors.white.withValues(alpha: 0.6), fontSize: 12),
                           ),
                         ],
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    if (s.customModelPath != null)
-                      TextButton(
-                        onPressed: () => s.setCustomModelPath(null),
-                        child: const Text('恢复默认'),
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPerformanceCard(LauncherSettingsController s, Color accent) {
+    return CarSurfaceCard(
+      settings: s,
+      enableBlur: false,
+      clipBehavior: Clip.none,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              _SectionTitle(icon: Icons.speed_rounded, title: '性能设置（2GB 车机优化）', accent: accent),
+              const Spacer(),
+              if (_memoryInfo != null)
+                Text(
+                  '可用内存 ${_memoryInfo!.availMemMb} / ${_memoryInfo!.totalMemMb} MB',
+                  style: TextStyle(color: Colors.white.withValues(alpha: 0.65), fontSize: 12),
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          ...PerformanceTier.values.map((tier) {
+            final selected = tier == s.performanceTier;
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: InkWell(
+                onTap: () => s.setPerformanceTier(tier),
+                borderRadius: BorderRadius.circular(s.cornerRadius),
+                child: Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: selected
+                        ? accent.withValues(alpha: 0.18)
+                        : Colors.white.withValues(alpha: 0.05),
+                    borderRadius: BorderRadius.circular(s.cornerRadius),
+                    border: Border.all(
+                      color: selected ? accent : Colors.white.withValues(alpha: 0.12),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        selected ? Icons.radio_button_checked : Icons.radio_button_off,
+                        color: selected ? accent : Colors.white54,
                       ),
-                    FilledButton.tonal(
-                      onPressed: _pickCustomGlb,
-                      child: const Text('导入 .glb'),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              tier.label,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w600,
+                                fontSize: 14,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              tier.description,
+                              style: TextStyle(
+                                color: Colors.white.withValues(alpha: 0.65),
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          }),
+          if (s.performanceTier == PerformanceTier.high)
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('高档模式开启 3D 车模慢速自动巡航旋转', style: TextStyle(color: Colors.white)),
+              value: s.autoRotate3d,
+              activeTrackColor: accent,
+              onChanged: (v) => s.setAutoRotate3d(v),
+            ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              onPressed: () {
+                PaintingBinding.instance.imageCache.clear();
+                PaintingBinding.instance.imageCache.clearLiveImages();
+                _loadMemory();
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('已清理图片内存缓存')),
+                );
+              },
+              icon: Icon(Icons.cleaning_services_rounded, size: 16, color: accent),
+              label: Text('立即释放图片缓存', style: TextStyle(color: accent)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBackgroundSettingsCard(LauncherSettingsController s, Color accent) {
+    return CarSurfaceCard(
+      settings: s,
+      enableBlur: false,
+      clipBehavior: Clip.none,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _SectionTitle(icon: Icons.wallpaper_rounded, title: '桌面背景', accent: accent),
+          const SizedBox(height: 12),
+          _BackgroundPickerRow(
+            title: '主页 3D 模型后背景',
+            currentPreset: s.homeBgPreset,
+            accent: accent,
+            radius: s.cornerRadius,
+            onSelectPreset: (p) => s.setHomeBackground(p),
+            onPickLocalImage: () => _pickWallpaper(true),
+          ),
+          const SizedBox(height: 16),
+          _BackgroundPickerRow(
+            title: '应用库背景图',
+            currentPreset: s.appsBgPreset,
+            accent: accent,
+            radius: s.cornerRadius,
+            onSelectPreset: (p) => s.setAppsBackground(p),
+            onPickLocalImage: () => _pickWallpaper(false),
+          ),
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              const Text('背景暗度遮罩', style: TextStyle(color: Colors.white, fontSize: 13.5)),
+              const Spacer(),
+              Text('${(s.bgDimOpacity * 100).round()}%', style: TextStyle(color: accent)),
+            ],
+          ),
+          Slider(
+            key: const ValueKey('bg-dim-slider'),
+            value: s.bgDimOpacity,
+            min: 0.05,
+            max: 0.75,
+            activeColor: accent,
+            onChanged: (v) => s.setBgDimOpacity(v, persist: false),
+            onChangeEnd: (v) => s.setBgDimOpacity(v),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildClockWallpaperSettingsCard(LauncherSettingsController s, Color accent) {
+    return CarSurfaceCard(
+      settings: s,
+      enableBlur: false,
+      clipBehavior: Clip.none,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _SectionTitle(icon: Icons.access_time_rounded, title: '时钟壁纸与字体', accent: accent),
+          const SizedBox(height: 12),
+          _ClockWallpaperPicker(
+            settings: s,
+            accent: accent,
+            radius: s.cornerRadius,
+            onPickLocalImage: _pickClockWallpaper,
+            onRestoreDefault: () => s.restoreDefaultClockWallpaper(),
+            onSelectBuiltin: s.setClockBuiltinWallpaper,
+          ),
+          const SizedBox(height: 16),
+          _ClockFontControls(settings: s, accent: accent),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHomeCarModelSettingsCard(LauncherSettingsController s, Color accent) {
+    return CarSurfaceCard(
+      settings: s,
+      enableBlur: false,
+      clipBehavior: Clip.none,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _SectionTitle(
+            icon: Icons.directions_car_filled_outlined,
+            title: '主页车辆模型设置',
+            accent: accent,
+          ),
+          const SizedBox(height: 12),
+          ...HomeCarModel.values.map((car) {
+            final selected = s.customModelPath == null && car == s.homeCarModel;
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: InkWell(
+                onTap: () => s.setHomeCarModel(car),
+                borderRadius: BorderRadius.circular(s.cornerRadius),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: selected
+                        ? accent.withValues(alpha: 0.18)
+                        : Colors.white.withValues(alpha: 0.05),
+                    borderRadius: BorderRadius.circular(s.cornerRadius),
+                    border: Border.all(
+                      color: selected ? accent : Colors.white.withValues(alpha: 0.12),
+                      width: selected ? 1.5 : 1,
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        selected ? Icons.radio_button_checked : Icons.radio_button_off,
+                        color: selected ? accent : Colors.white54,
+                        size: 20,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              car.label,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              car.subtitle,
+                              style: TextStyle(
+                                color: Colors.white.withValues(alpha: 0.62),
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          }),
+          SwitchListTile.adaptive(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('使用 2D 车辆展示', style: TextStyle(color: Colors.white)),
+            subtitle: Text(
+              '开启后主页固定显示流线型 2D 车身与边缘跑马灯，方便在支持 3D 的设备上调试',
+              style: TextStyle(color: Colors.white.withValues(alpha: 0.62), fontSize: 12),
+            ),
+            value: s.forceCar2dDisplay,
+            activeTrackColor: accent,
+            onChanged: (v) => s.setForceCar2dDisplay(v),
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('自定义 3D 车模文件 (.glb)', style: TextStyle(color: Colors.white, fontSize: 14)),
+                    const SizedBox(height: 2),
+                    Text(
+                      s.customModelPath ?? '当前使用内置车模：${s.homeCarModel.label}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: Colors.white.withValues(alpha: 0.6), fontSize: 12),
                     ),
                   ],
                 ),
-              ],
-            ),
+              ),
+              const SizedBox(width: 8),
+              if (s.customModelPath != null)
+                TextButton(
+                  onPressed: () => s.setCustomModelPath(null),
+                  child: const Text('恢复默认'),
+                ),
+              FilledButton.tonal(
+                onPressed: _pickCustomGlb,
+                child: const Text('导入 .glb'),
+              ),
+            ],
           ),
-          const SizedBox(height: 14),
-
-          // 6. 音乐封面抓取与默认样式
-          _buildArtworkSettingsCard(s, accent),
-          const SizedBox(height: 14),
-
-          // 7. 媒体播控与诊断（酷我车机版适配）
-          _buildMediaDiagnosticsCard(s, accent),
         ],
       ),
     );
@@ -928,6 +1000,8 @@ class _SettingsPageState extends State<SettingsPage> {
 
     return CarSurfaceCard(
       settings: s,
+      enableBlur: false,
+      clipBehavior: Clip.none,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1153,6 +1227,7 @@ class _SettingsPageState extends State<SettingsPage> {
               final selected = sizeOption == s.turntableCoverSize;
               final isLast = sizeOption == TurntableCoverSize.values.last;
               final enabled = s.defaultArtworkStyle == DefaultArtworkStyle.vinylTurntable;
+              final opacityFactor = enabled ? 1.0 : 0.45;
               return Expanded(
                 child: Padding(
                   padding: EdgeInsets.only(right: isLast ? 0 : 10),
@@ -1160,45 +1235,42 @@ class _SettingsPageState extends State<SettingsPage> {
                     key: ValueKey('turntable-size-${sizeOption.key}'),
                     onTap: enabled ? () => s.setTurntableCoverSize(sizeOption) : null,
                     borderRadius: BorderRadius.circular(innerRadius),
-                    child: Opacity(
-                      opacity: enabled ? 1.0 : 0.45,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
-                        decoration: BoxDecoration(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: selected && enabled
+                            ? accent.withValues(alpha: 0.18)
+                            : Colors.white.withValues(alpha: 0.05 * opacityFactor),
+                        borderRadius: BorderRadius.circular(innerRadius),
+                        border: Border.all(
                           color: selected && enabled
-                              ? accent.withValues(alpha: 0.18)
-                              : Colors.white.withValues(alpha: 0.05),
-                          borderRadius: BorderRadius.circular(innerRadius),
-                          border: Border.all(
-                            color: selected && enabled
-                                ? accent
-                                : Colors.white.withValues(alpha: 0.12),
-                            width: selected && enabled ? 1.5 : 1,
+                              ? accent
+                              : Colors.white.withValues(alpha: 0.12 * opacityFactor),
+                          width: selected && enabled ? 1.5 : 1,
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            sizeOption.label,
+                            style: TextStyle(
+                              color: Colors.white.withValues(alpha: opacityFactor),
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              sizeOption.label,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                              ),
+                          const SizedBox(height: 3),
+                          Text(
+                            sizeOption.description,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: Colors.white.withValues(alpha: 0.62 * opacityFactor),
+                              fontSize: 11,
                             ),
-                            const SizedBox(height: 3),
-                            Text(
-                              sizeOption.description,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: Colors.white.withValues(alpha: 0.62),
-                                fontSize: 11,
-                              ),
-                            ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
@@ -1224,69 +1296,23 @@ class _SettingsPageState extends State<SettingsPage> {
               ...VinylTurntablePreset.values.map((item) {
                 final selected = !s.useCustomTurntableColor && item == s.turntableColorPreset;
                 final enabled = s.defaultArtworkStyle == DefaultArtworkStyle.vinylTurntable;
+                final opacityFactor = enabled ? 1.0 : 0.45;
                 return InkWell(
                   key: ValueKey('turntable-color-${item.key}'),
                   onTap: enabled ? () => s.setTurntableColorPreset(item) : null,
                   borderRadius: BorderRadius.circular(s.cornerRadius),
-                  child: Opacity(
-                    opacity: enabled ? 1.0 : 0.45,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                      decoration: BoxDecoration(
-                        color: selected && enabled
-                            ? accent.withValues(alpha: 0.22)
-                            : Colors.white.withValues(alpha: 0.06),
-                        borderRadius: BorderRadius.circular(s.cornerRadius),
-                        border: Border.all(
-                          color: selected && enabled
-                              ? accent
-                              : Colors.white.withValues(alpha: 0.12),
-                          width: selected && enabled ? 1.5 : 1,
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            width: 16,
-                            height: 16,
-                            decoration: BoxDecoration(
-                              color: item.discColor,
-                              shape: BoxShape.circle,
-                              border: Border.all(color: Colors.white.withValues(alpha: 0.4)),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            item.label,
-                            style: const TextStyle(color: Colors.white, fontSize: 13.5),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                );
-              }),
-              InkWell(
-                key: const ValueKey('turntable-custom-color'),
-                onTap: s.defaultArtworkStyle == DefaultArtworkStyle.vinylTurntable
-                    ? _showTurntableColorPicker
-                    : null,
-                borderRadius: BorderRadius.circular(s.cornerRadius),
-                child: Opacity(
-                  opacity: s.defaultArtworkStyle == DefaultArtworkStyle.vinylTurntable ? 1.0 : 0.45,
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                     decoration: BoxDecoration(
-                      color: s.useCustomTurntableColor
+                      color: selected && enabled
                           ? accent.withValues(alpha: 0.22)
-                          : Colors.white.withValues(alpha: 0.06),
+                          : Colors.white.withValues(alpha: 0.06 * opacityFactor),
                       borderRadius: BorderRadius.circular(s.cornerRadius),
                       border: Border.all(
-                        color: s.useCustomTurntableColor
+                        color: selected && enabled
                             ? accent
-                            : Colors.white.withValues(alpha: 0.12),
-                        width: s.useCustomTurntableColor ? 1.5 : 1,
+                            : Colors.white.withValues(alpha: 0.12 * opacityFactor),
+                        width: selected && enabled ? 1.5 : 1,
                       ),
                     ),
                     child: Row(
@@ -1296,34 +1322,91 @@ class _SettingsPageState extends State<SettingsPage> {
                           width: 16,
                           height: 16,
                           decoration: BoxDecoration(
+                            color: item.discColor.withValues(alpha: opacityFactor),
                             shape: BoxShape.circle,
-                            gradient: s.useCustomTurntableColor
-                                ? null
-                                : const SweepGradient(
-                                    colors: [
-                                      Color(0xFFEF4444),
-                                      Color(0xFFF59E0B),
-                                      Color(0xFF10B981),
-                                      Color(0xFF38BDF8),
-                                      Color(0xFFA855F7),
-                                      Color(0xFFEF4444),
-                                    ],
-                                  ),
-                            color: s.useCustomTurntableColor ? s.turntableDiscColor : null,
-                            border: Border.all(color: Colors.white.withValues(alpha: 0.4)),
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.4 * opacityFactor),
+                            ),
                           ),
                         ),
                         const SizedBox(width: 8),
                         Text(
-                          s.useCustomTurntableColor
-                              ? '自定义 ${colorToHex(s.turntableDiscColor)}'
-                              : '色盘自定义',
-                          style: const TextStyle(color: Colors.white, fontSize: 13.5),
+                          item.label,
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: opacityFactor),
+                            fontSize: 13.5,
+                          ),
                         ),
                       ],
                     ),
                   ),
-                ),
+                );
+              }),
+              Builder(
+                builder: (context) {
+                  final enabled = s.defaultArtworkStyle == DefaultArtworkStyle.vinylTurntable;
+                  final opacityFactor = enabled ? 1.0 : 0.45;
+                  return InkWell(
+                    key: const ValueKey('turntable-custom-color'),
+                    onTap: enabled ? _showTurntableColorPicker : null,
+                    borderRadius: BorderRadius.circular(s.cornerRadius),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: s.useCustomTurntableColor
+                            ? accent.withValues(alpha: 0.22 * opacityFactor)
+                            : Colors.white.withValues(alpha: 0.06 * opacityFactor),
+                        borderRadius: BorderRadius.circular(s.cornerRadius),
+                        border: Border.all(
+                          color: s.useCustomTurntableColor
+                              ? accent.withValues(alpha: opacityFactor)
+                              : Colors.white.withValues(alpha: 0.12 * opacityFactor),
+                          width: s.useCustomTurntableColor ? 1.5 : 1,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 16,
+                            height: 16,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              gradient: s.useCustomTurntableColor
+                                  ? null
+                                  : SweepGradient(
+                                      colors: [
+                                        const Color(0xFFEF4444).withValues(alpha: opacityFactor),
+                                        const Color(0xFFF59E0B).withValues(alpha: opacityFactor),
+                                        const Color(0xFF10B981).withValues(alpha: opacityFactor),
+                                        const Color(0xFF38BDF8).withValues(alpha: opacityFactor),
+                                        const Color(0xFFA855F7).withValues(alpha: opacityFactor),
+                                        const Color(0xFFEF4444).withValues(alpha: opacityFactor),
+                                      ],
+                                    ),
+                              color: s.useCustomTurntableColor
+                                  ? s.turntableDiscColor.withValues(alpha: opacityFactor)
+                                  : null,
+                              border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.4 * opacityFactor),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            s.useCustomTurntableColor
+                                ? '自定义 ${colorToHex(s.turntableDiscColor)}'
+                                : '色盘自定义',
+                            style: TextStyle(
+                              color: Colors.white.withValues(alpha: opacityFactor),
+                              fontSize: 13.5,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
               ),
             ],
           ),
@@ -1341,6 +1424,8 @@ class _SettingsPageState extends State<SettingsPage> {
 
     return CarSurfaceCard(
       settings: s,
+      enableBlur: false,
+      clipBehavior: Clip.none,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -1437,6 +1522,27 @@ class _SettingsPageState extends State<SettingsPage> {
         ],
       ),
     );
+  }
+}
+
+class _KeepAliveSettingsItem extends StatefulWidget {
+  const _KeepAliveSettingsItem({required this.builder});
+
+  final WidgetBuilder builder;
+
+  @override
+  State<_KeepAliveSettingsItem> createState() => _KeepAliveSettingsItemState();
+}
+
+class _KeepAliveSettingsItemState extends State<_KeepAliveSettingsItem>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return RepaintBoundary(child: widget.builder(context));
   }
 }
 
@@ -1622,7 +1728,13 @@ class _ClockWallpaperPicker extends StatelessWidget {
             child: Stack(
               fit: StackFit.expand,
               children: [
-                ClockWallpaperBackdrop(settings: settings, cacheWidth: 640),
+                ClockWallpaperBackdrop(
+                  settings: settings,
+                  cacheWidth: settings.performanceTier == PerformanceTier.high ? 640 : 480,
+                  filterQuality: settings.performanceTier == PerformanceTier.high
+                      ? FilterQuality.medium
+                      : FilterQuality.low,
+                ),
                 const DecoratedBox(
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
@@ -1711,7 +1823,8 @@ class _ClockFontControls extends StatelessWidget {
           max: LauncherSettingsController.maxClockFontSize,
           divisions: 26,
           activeColor: accent,
-          onChanged: (value) => settings.setClockFontSize(value),
+          onChanged: (value) => settings.setClockFontSize(value, persist: false),
+          onChangeEnd: (value) => settings.setClockFontSize(value),
         ),
         const SizedBox(height: 4),
         const Text('时钟字体粗细', style: TextStyle(color: Colors.white, fontSize: 14)),
