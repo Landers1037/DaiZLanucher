@@ -45,6 +45,28 @@ object KuwoAutoBridge {
     const val CMD_NEXT = "MEDIA_NEXT"
     const val CMD_PRE = "MEDIA_PRE"
 
+    val BUILTIN_ARTWORK_EXTRA_KEYS = listOf(
+        "play_music_pic",
+        "music_pic",
+        "album_pic",
+        "pic",
+        "pic_url",
+        "cover",
+        "cover_url",
+        "img",
+        "image",
+        "artwork",
+        "album_art",
+        "play_music_cover",
+        "play_music_img"
+    )
+
+    data class ArtworkBroadcastCandidate(
+        val matchedKey: String,
+        val uriString: String? = null,
+        val bitmapBase64: String? = null
+    )
+
     data class KuwoBroadcastState(
         val statusCode: Int = STATUS_NONE,
         val title: String = "",
@@ -55,7 +77,11 @@ object KuwoAutoBridge {
         val updatedAtMs: Long = 0L,
         val lastSentCommand: String = "",
         val lastSentTargets: String = "",
-        val lastSentAtMs: Long = 0L
+        val lastSentAtMs: Long = 0L,
+        val extraKeys: List<String> = emptyList(),
+        val extraPreviews: Map<String, String> = emptyMap(),
+        val extraStringValues: Map<String, String> = emptyMap(),
+        val extraBitmapBase64: Map<String, String> = emptyMap()
     ) {
         val statusName: String
             get() = when (statusCode) {
@@ -250,8 +276,47 @@ object KuwoAutoBridge {
             "updatedAtMs" to state.updatedAtMs,
             "lastSentCommand" to state.lastSentCommand,
             "lastSentTargets" to state.lastSentTargets,
-            "lastSentAtMs" to state.lastSentAtMs
+            "lastSentAtMs" to state.lastSentAtMs,
+            "extraKeys" to state.extraKeys,
+            "extraPreviews" to state.extraPreviews
         )
+    }
+
+    fun findArtworkCandidate(customKeys: List<String>): ArtworkBroadcastCandidate? {
+        val state = cachedState
+        if (state.extraStringValues.isEmpty() && state.extraBitmapBase64.isEmpty()) {
+            return null
+        }
+        val searchKeys = LinkedHashSet<String>()
+        for (k in customKeys) {
+            val trimmed = k.trim()
+            if (trimmed.isNotEmpty()) searchKeys.add(trimmed)
+        }
+        searchKeys.addAll(BUILTIN_ARTWORK_EXTRA_KEYS)
+
+        for (candidateKey in searchKeys) {
+            val exactBmp = state.extraBitmapBase64[candidateKey]
+            if (!exactBmp.isNullOrEmpty()) {
+                return ArtworkBroadcastCandidate(matchedKey = candidateKey, bitmapBase64 = exactBmp)
+            }
+            val exactStr = state.extraStringValues[candidateKey]
+            if (!exactStr.isNullOrBlank()) {
+                return ArtworkBroadcastCandidate(matchedKey = candidateKey, uriString = exactStr)
+            }
+            val ciBmpEntry = state.extraBitmapBase64.entries.firstOrNull {
+                it.key.equals(candidateKey, ignoreCase = true) && it.value.isNotEmpty()
+            }
+            if (ciBmpEntry != null) {
+                return ArtworkBroadcastCandidate(matchedKey = ciBmpEntry.key, bitmapBase64 = ciBmpEntry.value)
+            }
+            val ciStrEntry = state.extraStringValues.entries.firstOrNull {
+                it.key.equals(candidateKey, ignoreCase = true) && it.value.isNotBlank()
+            }
+            if (ciStrEntry != null) {
+                return ArtworkBroadcastCandidate(matchedKey = ciStrEntry.key, uriString = ciStrEntry.value)
+            }
+        }
+        return null
     }
 
     private fun handlePlayerStatus(intent: Intent) {
@@ -259,6 +324,67 @@ object KuwoAutoBridge {
         val rawTitle = intent.getStringExtra(EXTRA_MUSIC_NAME)?.trim()
         val rawArtist = intent.getStringExtra(EXTRA_MUSIC_ARTIST)?.trim()
         val rawAlbum = intent.getStringExtra(EXTRA_MUSIC_ALBUM)?.trim()
+
+        val capturedKeys = ArrayList<String>()
+        val capturedPreviews = LinkedHashMap<String, String>()
+        val capturedStrings = LinkedHashMap<String, String>()
+        val capturedBitmaps = LinkedHashMap<String, String>()
+        val extras = intent.extras
+        if (extras != null) {
+            for (key in extras.keySet().sorted()) {
+                capturedKeys.add(key)
+                @Suppress("DEPRECATION")
+                val raw = extras.get(key)
+                when (raw) {
+                    null -> capturedPreviews[key] = "null"
+                    is String -> {
+                        val trimmed = raw.trim()
+                        if (trimmed.isNotEmpty()) {
+                            capturedStrings[key] = trimmed
+                        }
+                        capturedPreviews[key] = if (trimmed.length > 120) {
+                            "${trimmed.take(120)}..."
+                        } else {
+                            trimmed
+                        }
+                    }
+                    is CharSequence -> {
+                        val trimmed = raw.toString().trim()
+                        if (trimmed.isNotEmpty()) {
+                            capturedStrings[key] = trimmed
+                        }
+                        capturedPreviews[key] = if (trimmed.length > 120) {
+                            "${trimmed.take(120)}..."
+                        } else {
+                            trimmed
+                        }
+                    }
+                    is android.net.Uri -> {
+                        val str = raw.toString().trim()
+                        if (str.isNotEmpty()) {
+                            capturedStrings[key] = str
+                        }
+                        capturedPreviews[key] = str
+                    }
+                    is android.graphics.Bitmap -> {
+                        capturedPreviews[key] = "Bitmap(${raw.width}x${raw.height})"
+                        CarMediaNotificationService.encodeBitmapForBridge(raw)?.let { b64 ->
+                            capturedBitmaps[key] = b64
+                        }
+                    }
+                    is ByteArray -> {
+                        capturedPreviews[key] = "ByteArray(${raw.size})"
+                        CarMediaNotificationService.decodeBytesForBridge(raw)?.let { b64 ->
+                            capturedBitmaps[key] = b64
+                        }
+                    }
+                    else -> {
+                        val str = raw.toString()
+                        capturedPreviews[key] = if (str.length > 120) "${str.take(120)}..." else str
+                    }
+                }
+            }
+        }
 
         val prev = cachedState
         val nextTitle: String
@@ -286,7 +412,11 @@ object KuwoAutoBridge {
             album = nextAlbum,
             lastAction = "PLAYER_STATUS",
             receivedCount = prev.receivedCount + 1,
-            updatedAtMs = System.currentTimeMillis()
+            updatedAtMs = System.currentTimeMillis(),
+            extraKeys = capturedKeys,
+            extraPreviews = capturedPreviews,
+            extraStringValues = capturedStrings,
+            extraBitmapBase64 = capturedBitmaps
         )
         notifyChanged(isExit = false)
     }
@@ -300,7 +430,11 @@ object KuwoAutoBridge {
             album = "",
             lastAction = "EXIT",
             receivedCount = prev.receivedCount + 1,
-            updatedAtMs = System.currentTimeMillis()
+            updatedAtMs = System.currentTimeMillis(),
+            extraKeys = emptyList(),
+            extraPreviews = emptyMap(),
+            extraStringValues = emptyMap(),
+            extraBitmapBase64 = emptyMap()
         )
         notifyChanged(isExit = true)
     }

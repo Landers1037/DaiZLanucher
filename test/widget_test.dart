@@ -7,6 +7,7 @@ import 'package:daiz_launcher/services/native_bridge.dart';
 import 'package:daiz_launcher/services/weather_service.dart';
 import 'package:daiz_launcher/state/launcher_settings.dart';
 import 'package:daiz_launcher/ui/widgets/car_2d_silhouette.dart';
+import 'package:daiz_launcher/ui/widgets/vinyl_turntable_cover.dart';
 
 void main() {
   group('LauncherSettingsController tests', () {
@@ -32,6 +33,10 @@ void main() {
       expect(controller.isDefaultClockWallpaper, isTrue);
       expect(controller.clockFontSize, LauncherSettingsController.defaultClockFontSize);
       expect(controller.clockFontWeight, LauncherSettingsController.defaultClockFontWeight);
+      expect(controller.artworkFetchSource, MediaArtworkSource.auto);
+      expect(controller.customArtworkExtraKeys, isEmpty);
+      expect(controller.defaultArtworkStyle, DefaultArtworkStyle.vinylTurntable);
+      expect(controller.turntableCoverSize, TurntableCoverSize.compact);
 
       await controller.setThemePreset(LauncherThemePreset.amberGold);
       await controller.setCornerRadius(24.0);
@@ -49,6 +54,10 @@ void main() {
       await controller.setClockWallpaperPath('/tmp/clock_wallpaper.jpg');
       await controller.setClockFontSize(80);
       await controller.setClockFontWeight(600);
+      await controller.setArtworkFetchSource(MediaArtworkSource.notificationRemoteViews);
+      await controller.setCustomArtworkExtraKeys('play_music_pic, cover_url; play_music_pic');
+      await controller.setDefaultArtworkStyle(DefaultArtworkStyle.classicIcon);
+      await controller.setTurntableCoverSize(TurntableCoverSize.large);
 
       final reloaded = LauncherSettingsController();
       await reloaded.load();
@@ -72,6 +81,10 @@ void main() {
       expect(reloaded.hasCustomClockWallpaper, isTrue);
       expect(reloaded.clockFontSize, 80);
       expect(reloaded.clockFontWeight, 600);
+      expect(reloaded.artworkFetchSource, MediaArtworkSource.notificationRemoteViews);
+      expect(reloaded.customArtworkExtraKeys, ['play_music_pic', 'cover_url']);
+      expect(reloaded.defaultArtworkStyle, DefaultArtworkStyle.classicIcon);
+      expect(reloaded.turntableCoverSize, TurntableCoverSize.large);
 
       await reloaded.setClockBuiltinWallpaper(ClockBuiltinWallpaper.fromKey('pool'));
       final builtinReloaded = LauncherSettingsController();
@@ -864,6 +877,8 @@ void main() {
       expect(find.text('媒体诊断与播控通道（酷我车机）'), findsOneWidget);
       expect(find.text('已记住有效通道：酷我车载广播'), findsOneWidget);
 
+      await tester.ensureVisible(find.byKey(const ValueKey('media-channel-media_key')));
+      await tester.pump(const Duration(milliseconds: 100));
       await tester.tap(find.byKey(const ValueKey('media-channel-media_key')));
       await tester.pump(const Duration(milliseconds: 100));
       expect(preferredChannel, 'media_key');
@@ -1018,6 +1033,255 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('home-wifi-status')));
       await tester.pump(const Duration(milliseconds: 100));
       expect(openedWifiSettings, isTrue);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('dashboard renders vinyl turntable default artwork and respects style/force-default',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      const mediaChannel = MethodChannel('daiz_launcher/media');
+      // 1x1 transparent PNG in base64
+      const tinyPngBase64 =
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+      var payload = <String, Object?>{
+        'hasPermission': true,
+        'connected': true,
+        'hasActiveMedia': true,
+        'isKuwo': true,
+        'packageName': 'cn.kuwo.kwmusiccar',
+        'appName': '酷我音乐',
+        'title': 'Dead And Gone',
+        'artist': 'T.I.',
+        'album': '',
+        'lyricHint': '',
+        'isPlaying': true,
+        'durationMs': 300000,
+        'positionMs': 124000,
+        'artworkBase64': null,
+      };
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(mediaChannel, (call) async {
+        if (call.method == 'getMediaState') return payload;
+        if (call.method == 'setArtworkFetchConfig') return true;
+        return null;
+      });
+      addTearDown(() {
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(mediaChannel, null);
+      });
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+      await controller.setShowWeather(false);
+      await controller.setDefaultEntryPage(DefaultEntryPage.dashboard);
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.byKey(const ValueKey('vinyl-turntable-cover')), findsOneWidget);
+      expect(find.byKey(const ValueKey('classic-artwork-icon')), findsNothing);
+      expect(find.byIcon(Icons.pause_rounded), findsOneWidget);
+
+      // 切换为经典图标默认样式
+      await controller.setDefaultArtworkStyle(DefaultArtworkStyle.classicIcon);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const ValueKey('vinyl-turntable-cover')), findsNothing);
+      expect(find.byKey(const ValueKey('classic-artwork-icon')), findsOneWidget);
+
+      // 切回唱片机并模拟抓到真实封面，验证展示图片；再切换为仅显示默认封面，验证显示唱片机
+      await controller.setDefaultArtworkStyle(DefaultArtworkStyle.vinylTurntable);
+      payload = <String, Object?>{...payload, 'artworkBase64': tinyPngBase64};
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const ValueKey('vinyl-turntable-cover')), findsNothing);
+
+      await controller.setArtworkFetchSource(MediaArtworkSource.defaultOnly);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const ValueKey('vinyl-turntable-cover')), findsOneWidget);
+
+      // 暂停播放后播放按钮切换为 play_arrow_rounded 且无异常
+      payload = <String, Object?>{...payload, 'isPlaying': false};
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
+
+      // 切换唱片机大小为大（全宽），验证全宽容器渲染且占满大宽度
+      await controller.setTurntableCoverSize(TurntableCoverSize.large);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const ValueKey('turntable-large-container')), findsOneWidget);
+      final largeRect = tester.getRect(find.byKey(const ValueKey('turntable-large-container')));
+      expect(largeRect.width, greaterThan(450));
+      expect(largeRect.height, greaterThan(220));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('large turntable size degrades gracefully on compact 800x400 car screen',
+        (tester) async {
+      tester.view.physicalSize = const Size(800, 400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+      await controller.setDefaultEntryPage(DefaultEntryPage.dashboard);
+      await controller.setTurntableCoverSize(TurntableCoverSize.large);
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const ValueKey('vinyl-turntable-cover')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('vinyl turntable cover spins only when playing and visible', (tester) async {
+      Widget buildCover({required bool isPlaying, required bool isVisible}) {
+        return MaterialApp(
+          home: Scaffold(
+            backgroundColor: Colors.black,
+            body: Center(
+              child: SizedBox(
+                width: 92,
+                height: 92,
+                child: VinylTurntableCover(
+                  accent: const Color(0xFF38BDF8),
+                  isPlaying: isPlaying,
+                  isVisible: isVisible,
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+
+      await tester.pumpWidget(buildCover(isPlaying: true, isVisible: true));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('vinyl-turntable-cover')), findsOneWidget);
+      expect(tester.hasRunningAnimations, isTrue);
+
+      await tester.pumpWidget(buildCover(isPlaying: false, isVisible: true));
+      await tester.pump();
+      expect(tester.hasRunningAnimations, isFalse);
+
+      await tester.pumpWidget(buildCover(isPlaying: true, isVisible: false));
+      await tester.pump();
+      expect(tester.hasRunningAnimations, isFalse);
+
+      await tester.pumpWidget(buildCover(isPlaying: true, isVisible: true));
+      await tester.pump();
+      expect(tester.hasRunningAnimations, isTrue);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('settings configures artwork fetch source, custom extra keys, and default style',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      const mediaChannel = MethodChannel('daiz_launcher/media');
+      String? syncedSource;
+      List<String> syncedKeys = const [];
+
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(mediaChannel, (call) async {
+        if (call.method == 'setArtworkFetchConfig') {
+          final args = call.arguments as Map<dynamic, dynamic>;
+          syncedSource = args['source'] as String?;
+          syncedKeys = (args['customExtraKeys'] as List<dynamic>).cast<String>();
+          return true;
+        }
+        if (call.method == 'getMediaDiagnostics') {
+          return <String, Object?>{
+            'hasPermission': true,
+            'serviceConnected': true,
+            'isSystemMusicActive': true,
+            'preferredChannel': 'auto',
+            'verifiedChannel': '',
+            'lastCommandSummary': '',
+            'artworkSource': syncedSource ?? 'auto',
+            'customArtworkExtraKeys': syncedKeys,
+            'lastArtworkOrigin': 'notification_remote_views',
+            'activeSessions': const <Object?>[],
+            'notifications': const <Object?>[],
+            'kuwoBroadcast': <String, Object?>{
+              'registered': true,
+              'installedApps': const <Object?>[],
+              'receivedCount': 1,
+              'lastAction': 'PLAYER_STATUS',
+              'statusCode': 1,
+              'statusName': 'PLAYING(1)',
+              'title': '晴天',
+              'artist': '周杰伦',
+              'album': '叶惠美',
+              'extraKeys': ['PLAYERSTATUS', 'play_music_name', 'play_music_pic'],
+              'extraPreviews': {'play_music_pic': 'https://example.com/a.jpg'},
+              'lastSentCommand': '',
+              'lastSentTargets': '',
+            },
+          };
+        }
+        return null;
+      });
+      addTearDown(() {
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(mediaChannel, null);
+      });
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await tester.tap(find.text('设置'));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.scrollUntilVisible(
+        find.text('音乐封面抓取与默认样式'),
+        350,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(find.byKey(const ValueKey('turntable-size-large')));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('音乐封面抓取与默认样式'), findsOneWidget);
+      expect(find.text('唱片机大小'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('turntable-size-large')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.turntableCoverSize, TurntableCoverSize.large);
+
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('artwork-source-kuwo_broadcast_extra')),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('当前命中来源：通知栏自定义布局 (RemoteViews)'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('artwork-source-kuwo_broadcast_extra')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.artworkFetchSource, MediaArtworkSource.kuwoBroadcastExtra);
+      expect(syncedSource, 'kuwo_broadcast_extra');
+
+      await tester.ensureVisible(find.byKey(const ValueKey('artwork-custom-extra-keys')));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.enterText(
+        find.byKey(const ValueKey('artwork-custom-extra-keys')),
+        'my_cover, kw_pic',
+      );
+      await tester.tap(find.byKey(const ValueKey('save-artwork-extra-keys')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.customArtworkExtraKeys, ['my_cover', 'kw_pic']);
+      expect(syncedKeys, ['my_cover', 'kw_pic']);
+
+      await tester.ensureVisible(find.byKey(const ValueKey('default-artwork-classic_icon')));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.byKey(const ValueKey('default-artwork-classic_icon')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.defaultArtworkStyle, DefaultArtworkStyle.classicIcon);
       expect(tester.takeException(), isNull);
     });
   });

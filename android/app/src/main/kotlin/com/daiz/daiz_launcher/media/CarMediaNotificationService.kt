@@ -28,7 +28,13 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Base64
 import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.RemoteViews
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
@@ -56,9 +62,17 @@ class CarMediaNotificationService : NotificationListenerService() {
         val lyricHint: String,
         val isMediaStyle: Boolean,
         val sessionToken: MediaSession.Token?,
-        val artworkBase64: String?,
+        val iconArtworkBase64: String?,
+        val remoteViewsArtworkBase64: String?,
+        val hasLargeIcon: Boolean,
+        val hasContentView: Boolean,
+        val hasBigContentView: Boolean,
+        val extraKeys: List<String>,
         val updatedAtMs: Long
-    )
+    ) {
+        val hasAnyArtwork: Boolean
+            get() = iconArtworkBase64 != null || remoteViewsArtworkBase64 != null
+    }
 
     companion object {
         val KUWO_PACKAGES = listOf(
@@ -73,11 +87,26 @@ class CarMediaNotificationService : NotificationListenerService() {
         const val CHANNEL_MEDIA_KEY = "media_key"
         const val CHANNEL_TRANSPORT = "transport_controls"
 
+        const val ARTWORK_SOURCE_AUTO = "auto"
+        const val ARTWORK_SOURCE_MEDIA_SESSION = "media_session"
+        const val ARTWORK_SOURCE_NOTIFICATION_ICON = "notification_icon"
+        const val ARTWORK_SOURCE_NOTIFICATION_REMOTE_VIEWS = "notification_remote_views"
+        const val ARTWORK_SOURCE_KUWO_BROADCAST_EXTRA = "kuwo_broadcast_extra"
+        const val ARTWORK_SOURCE_DEFAULT_ONLY = "default_only"
+
         private val VALID_CHANNELS = setOf(
             CHANNEL_AUTO,
             CHANNEL_KUWO_BROADCAST,
             CHANNEL_MEDIA_KEY,
             CHANNEL_TRANSPORT
+        )
+        private val VALID_ARTWORK_SOURCES = setOf(
+            ARTWORK_SOURCE_AUTO,
+            ARTWORK_SOURCE_MEDIA_SESSION,
+            ARTWORK_SOURCE_NOTIFICATION_ICON,
+            ARTWORK_SOURCE_NOTIFICATION_REMOTE_VIEWS,
+            ARTWORK_SOURCE_KUWO_BROADCAST_EXTRA,
+            ARTWORK_SOURCE_DEFAULT_ONLY
         )
         private val KUWO_CHANNEL_ORDER = listOf(
             CHANNEL_KUWO_BROADCAST,
@@ -88,6 +117,8 @@ class CarMediaNotificationService : NotificationListenerService() {
         private const val PREFS_NAME = "daiz_media_prefs"
         private const val KEY_PREFERRED_CHANNEL = "preferred_channel"
         private const val KEY_VERIFIED_KUWO_CHANNEL = "verified_kuwo_channel"
+        private const val KEY_ARTWORK_SOURCE = "artwork_fetch_source"
+        private const val KEY_CUSTOM_ARTWORK_KEYS = "custom_artwork_extra_keys"
 
         private const val REBIND_THROTTLE_MS = 3000L
         private const val COMMAND_VERIFY_DELAY_MS = 380L
@@ -111,10 +142,13 @@ class CarMediaNotificationService : NotificationListenerService() {
         private var lastArtworkSignature: String = ""
         private var pendingArtworkUriSignature: String = ""
         private var cachedArtworkBase64: String? = null
+        private var lastArtworkOrigin: String = ""
         private var latestLyricHint: String = ""
 
         private var preferredChannelCache: String? = null
         private var verifiedKuwoChannelCache: String? = null
+        private var artworkSourceCache: String? = null
+        private var customArtworkExtraKeysCache: List<String>? = null
         private var lastCommandSummary: String = ""
         private var commandAttemptSeq = 0
         private var pendingVerifyRunnable: Runnable? = null
@@ -193,6 +227,7 @@ class CarMediaNotificationService : NotificationListenerService() {
                 lastArtworkSignature = ""
                 pendingArtworkUriSignature = ""
                 cachedArtworkBase64 = null
+                lastArtworkOrigin = ""
             }
             refreshActiveSessionsInternal(context, scheduleRetryIfEmpty = false)
         }
@@ -315,6 +350,68 @@ class CarMediaNotificationService : NotificationListenerService() {
             emitCurrentState(context.applicationContext)
             return true
         }
+
+        fun getArtworkSource(context: Context): String {
+            artworkSourceCache?.let { return it }
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val saved = prefs.getString(KEY_ARTWORK_SOURCE, ARTWORK_SOURCE_AUTO) ?: ARTWORK_SOURCE_AUTO
+            val normalized = if (saved in VALID_ARTWORK_SOURCES) saved else ARTWORK_SOURCE_AUTO
+            artworkSourceCache = normalized
+            return normalized
+        }
+
+        fun getCustomArtworkExtraKeys(context: Context): List<String> {
+            customArtworkExtraKeysCache?.let { return it }
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val raw = prefs.getString(KEY_CUSTOM_ARTWORK_KEYS, "") ?: ""
+            val parsed = parseCustomExtraKeys(raw)
+            customArtworkExtraKeysCache = parsed
+            return parsed
+        }
+
+        private fun parseCustomExtraKeys(raw: String): List<String> =
+            raw.split(',', '\n', ';', ' ')
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+
+        fun setArtworkFetchConfig(
+            context: Context,
+            source: String,
+            customExtraKeys: List<String>
+        ): Boolean {
+            val appCtx = context.applicationContext
+            appContext = appCtx
+            val normalizedSource = if (source in VALID_ARTWORK_SOURCES) source else ARTWORK_SOURCE_AUTO
+            val normalizedKeys = customExtraKeys
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+
+            artworkSourceCache = normalizedSource
+            customArtworkExtraKeysCache = normalizedKeys
+
+            appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_ARTWORK_SOURCE, normalizedSource)
+                .putString(KEY_CUSTOM_ARTWORK_KEYS, normalizedKeys.joinToString(","))
+                .apply()
+
+            lastArtworkSignature = ""
+            pendingArtworkUriSignature = ""
+            cachedArtworkBase64 = null
+            lastArtworkOrigin = ""
+
+            runOnMain {
+                instance?.let { syncActiveNotifications(it) }
+                refreshActiveSessionsInternal(appCtx, scheduleRetryIfEmpty = false)
+            }
+            return true
+        }
+
+        fun encodeBitmapForBridge(bitmap: Bitmap): String? = encodeCompressedArtwork(bitmap)
+
+        fun decodeBytesForBridge(bytes: ByteArray): String? = decodeDownsampledBytes(bytes)
 
         private fun getVerifiedKuwoChannel(context: Context): String {
             verifiedKuwoChannelCache?.let { return it }
@@ -903,7 +1000,7 @@ class CarMediaNotificationService : NotificationListenerService() {
                     val kuwoPkg = ctx?.let {
                         KuwoAutoBridge.resolvePreferredKuwoPackage(it)
                     }.orEmpty().ifEmpty { KUWO_PACKAGES.first() }
-                    val kuwoNotif = notificationMediaByPkg[kuwoPkg]
+                    val kuwoNotif = notificationMediaByPkg[kuwoPkg] ?: pickBestNotificationMedia(kuwoPkg)
                     val title = firstNonBlank(kuwoBroadcast.title, kuwoNotif?.title)
                     val artist = firstNonBlank(kuwoBroadcast.artist, kuwoNotif?.artist)
                     val album = firstNonBlank(kuwoBroadcast.album, kuwoNotif?.album)
@@ -916,6 +1013,16 @@ class CarMediaNotificationService : NotificationListenerService() {
                         if (it == kuwoPkg) "酷我音乐" else it
                     }
                     val lyric = firstNonBlank(kuwoNotif?.lyricHint, latestLyricHint)
+                    val artwork = resolveArtworkForState(
+                        ctx = ctx,
+                        pkg = kuwoPkg,
+                        title = title,
+                        artist = artist,
+                        album = album,
+                        metadata = null,
+                        notif = kuwoNotif,
+                        isKuwo = true
+                    )
                     return mapOf(
                         "hasPermission" to permitted,
                         "connected" to (serviceConnected || permitted || KuwoAutoBridge.isRegistered()),
@@ -930,22 +1037,32 @@ class CarMediaNotificationService : NotificationListenerService() {
                         "isPlaying" to isPlaying,
                         "durationMs" to 0L,
                         "positionMs" to 0L,
-                        "artworkBase64" to kuwoNotif?.artworkBase64
+                        "artworkBase64" to artwork
                     )
                 }
 
                 val notif = pickBestNotificationMedia()
                 if (notif != null && (notif.title.isNotEmpty() || notif.artist.isNotEmpty())) {
                     val pkg = notif.packageName
+                    val isKuwo = pkg in KUWO_PACKAGES
                     val appName = resolveAppName(ctx, pkg)
                     val audioActive = isSystemMusicActive(ctx)
-                    val art = notif.artworkBase64
+                    val art = resolveArtworkForState(
+                        ctx = ctx,
+                        pkg = pkg,
+                        title = notif.title,
+                        artist = notif.artist,
+                        album = notif.album,
+                        metadata = null,
+                        notif = notif,
+                        isKuwo = isKuwo
+                    )
                     val lyric = firstNonBlank(notif.lyricHint, latestLyricHint)
                     return mapOf(
                         "hasPermission" to permitted,
                         "connected" to serviceConnected,
                         "hasActiveMedia" to true,
-                        "isKuwo" to (pkg in KUWO_PACKAGES),
+                        "isKuwo" to isKuwo,
                         "packageName" to pkg,
                         "appName" to appName,
                         "title" to notif.title,
@@ -1016,38 +1133,16 @@ class CarMediaNotificationService : NotificationListenerService() {
                 isSystemMusicActive(ctx) && (title.isNotEmpty() || artist.isNotEmpty())
             }
 
-            val artUri = firstNonBlank(
-                metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI),
-                metadata?.getString(MediaMetadata.METADATA_KEY_ART_URI),
-                metadata?.getString(MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI)
+            val artwork = resolveArtworkForState(
+                ctx = ctx,
+                pkg = pkg,
+                title = title,
+                artist = artist,
+                album = album,
+                metadata = metadata,
+                notif = notifFallback,
+                isKuwo = isKuwo
             )
-            val rawBmp = metadata?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
-                ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_ART)
-                ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
-
-            val signature = "$pkg|$title|$artist|$album|$artUri"
-            if (signature != lastArtworkSignature) {
-                lastArtworkSignature = signature
-                pendingArtworkUriSignature = ""
-                cachedArtworkBase64 = when {
-                    rawBmp != null -> encodeCompressedArtwork(rawBmp)
-                    else -> notifFallback?.artworkBase64
-                }
-                if (rawBmp == null && artUri.isNotEmpty() && ctx != null) {
-                    loadArtworkFromUriAsync(ctx, artUri, signature)
-                }
-            } else if (cachedArtworkBase64 == null) {
-                if (rawBmp != null) {
-                    cachedArtworkBase64 = encodeCompressedArtwork(rawBmp)
-                } else if (notifFallback?.artworkBase64 != null) {
-                    cachedArtworkBase64 = notifFallback.artworkBase64
-                } else if (artUri.isNotEmpty() &&
-                    ctx != null &&
-                    pendingArtworkUriSignature != signature
-                ) {
-                    loadArtworkFromUriAsync(ctx, artUri, signature)
-                }
-            }
 
             val lyric = firstNonBlank(notifFallback?.lyricHint, latestLyricHint)
             return mapOf(
@@ -1064,8 +1159,160 @@ class CarMediaNotificationService : NotificationListenerService() {
                 "isPlaying" to isPlaying,
                 "durationMs" to durationMs,
                 "positionMs" to positionMs,
-                "artworkBase64" to cachedArtworkBase64
+                "artworkBase64" to artwork
             )
+        }
+
+        private fun resolveArtworkForState(
+            ctx: Context?,
+            pkg: String,
+            title: String,
+            artist: String,
+            album: String,
+            metadata: MediaMetadata?,
+            notif: CachedNotificationMedia?,
+            isKuwo: Boolean
+        ): String? {
+            val artworkSource = ctx?.let { getArtworkSource(it) } ?: ARTWORK_SOURCE_AUTO
+            val customKeys = ctx?.let { getCustomArtworkExtraKeys(it) } ?: emptyList()
+
+            if (artworkSource == ARTWORK_SOURCE_DEFAULT_ONLY) {
+                lastArtworkSignature = "default_only|$pkg|$title|$artist|$album"
+                pendingArtworkUriSignature = ""
+                cachedArtworkBase64 = null
+                lastArtworkOrigin = "default_only"
+                return null
+            }
+
+            val customMetadataBmp = if (metadata != null) {
+                customKeys.firstNotNullOfOrNull { key ->
+                    try {
+                        metadata.getBitmap(key)
+                    } catch (_: Throwable) {
+                        null
+                    }
+                }
+            } else {
+                null
+            }
+            val rawBmp = metadata?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+                ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_ART)
+                ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+                ?: customMetadataBmp
+
+            val customMetadataUri = if (metadata != null) {
+                customKeys.firstNotNullOfOrNull { key ->
+                    try {
+                        metadata.getString(key)?.trim()?.takeIf { it.isNotEmpty() }
+                    } catch (_: Throwable) {
+                        null
+                    }
+                }
+            } else {
+                null
+            }
+            val artUri = firstNonBlank(
+                metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI),
+                metadata?.getString(MediaMetadata.METADATA_KEY_ART_URI),
+                metadata?.getString(MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI),
+                customMetadataUri
+            )
+
+            val kuwoCandidate = if (isKuwo) {
+                KuwoAutoBridge.findArtworkCandidate(customKeys)
+            } else {
+                null
+            }
+
+            val iconArt = notif?.iconArtworkBase64
+            val remoteViewsArt = notif?.remoteViewsArtworkBase64
+            val notifArtSig = "${iconArt?.hashCode() ?: 0}:${remoteViewsArt?.hashCode() ?: 0}"
+
+            val signature = buildString {
+                append(artworkSource)
+                append('|').append(customKeys.joinToString(","))
+                append('|').append(pkg)
+                append('|').append(title)
+                append('|').append(artist)
+                append('|').append(album)
+                append('|').append(artUri)
+                append('|').append(kuwoCandidate?.matchedKey.orEmpty())
+                append('|').append(kuwoCandidate?.uriString.orEmpty())
+                append('|').append(kuwoCandidate?.bitmapBase64?.hashCode() ?: 0)
+                append('|').append(notifArtSig)
+            }
+
+            if (signature != lastArtworkSignature || cachedArtworkBase64 == null) {
+                if (signature != lastArtworkSignature) {
+                    lastArtworkSignature = signature
+                    pendingArtworkUriSignature = ""
+                    cachedArtworkBase64 = null
+                    lastArtworkOrigin = ""
+                }
+
+                val syncPair: Pair<String, String>? = when (artworkSource) {
+                    ARTWORK_SOURCE_MEDIA_SESSION -> {
+                        rawBmp?.let { encodeCompressedArtwork(it) }?.let {
+                            it to "media_session_bitmap"
+                        }
+                    }
+                    ARTWORK_SOURCE_NOTIFICATION_ICON -> {
+                        iconArt?.let { it to "notification_icon" }
+                    }
+                    ARTWORK_SOURCE_NOTIFICATION_REMOTE_VIEWS -> {
+                        remoteViewsArt?.let { it to "notification_remote_views" }
+                    }
+                    ARTWORK_SOURCE_KUWO_BROADCAST_EXTRA -> {
+                        kuwoCandidate?.bitmapBase64?.let {
+                            it to "kuwo_broadcast_extra:${kuwoCandidate.matchedKey}"
+                        }
+                    }
+                    else -> {
+                        when {
+                            rawBmp != null -> encodeCompressedArtwork(rawBmp)?.let {
+                                it to "media_session_bitmap"
+                            }
+                            iconArt != null -> iconArt to "notification_icon"
+                            remoteViewsArt != null -> remoteViewsArt to "notification_remote_views"
+                            kuwoCandidate?.bitmapBase64 != null -> {
+                                kuwoCandidate.bitmapBase64 to "kuwo_broadcast_extra:${kuwoCandidate.matchedKey}"
+                            }
+                            else -> null
+                        }
+                    }
+                }
+
+                if (syncPair != null) {
+                    cachedArtworkBase64 = syncPair.first
+                    lastArtworkOrigin = syncPair.second
+                } else if (ctx != null && pendingArtworkUriSignature != signature) {
+                    val asyncTarget: Pair<String, String>? = when (artworkSource) {
+                        ARTWORK_SOURCE_MEDIA_SESSION -> {
+                            if (artUri.isNotEmpty()) artUri to "media_session_uri" else null
+                        }
+                        ARTWORK_SOURCE_KUWO_BROADCAST_EXTRA -> {
+                            kuwoCandidate?.uriString?.takeIf { it.isNotEmpty() }?.let {
+                                it to "kuwo_broadcast_extra:${kuwoCandidate.matchedKey}"
+                            }
+                        }
+                        ARTWORK_SOURCE_AUTO -> {
+                            when {
+                                artUri.isNotEmpty() -> artUri to "media_session_uri"
+                                !kuwoCandidate?.uriString.isNullOrEmpty() -> {
+                                    kuwoCandidate!!.uriString!! to "kuwo_broadcast_extra:${kuwoCandidate.matchedKey}"
+                                }
+                                else -> null
+                            }
+                        }
+                        else -> null
+                    }
+                    if (asyncTarget != null) {
+                        loadArtworkFromUriAsync(ctx, asyncTarget.first, signature, asyncTarget.second)
+                    }
+                }
+            }
+
+            return cachedArtworkBase64
         }
 
         fun getDiagnostics(context: Context): Map<String, Any?> {
@@ -1081,6 +1328,14 @@ class CarMediaNotificationService : NotificationListenerService() {
             val sessionList = controllers.map { ctrl ->
                 val md = ctrl.metadata
                 val st = ctrl.playbackState
+                val hasBitmap = md?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) != null ||
+                    md?.getBitmap(MediaMetadata.METADATA_KEY_ART) != null ||
+                    md?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON) != null
+                val artUri = firstNonBlank(
+                    md?.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI),
+                    md?.getString(MediaMetadata.METADATA_KEY_ART_URI),
+                    md?.getString(MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI)
+                )
                 mapOf(
                     "packageName" to ctrl.packageName,
                     "appName" to resolveAppName(appCtx, ctrl.packageName),
@@ -1101,7 +1356,9 @@ class CarMediaNotificationService : NotificationListenerService() {
                         md?.getString(MediaMetadata.METADATA_KEY_ALBUM),
                         md?.getString(MediaMetadata.METADATA_KEY_DISPLAY_DESCRIPTION)
                     ),
-                    "durationMs" to (md?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L)
+                    "durationMs" to (md?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L),
+                    "hasBitmap" to hasBitmap,
+                    "artUri" to artUri
                 )
             }
 
@@ -1114,11 +1371,18 @@ class CarMediaNotificationService : NotificationListenerService() {
                     "artist" to item.artist,
                     "album" to item.album,
                     "lyricHint" to item.lyricHint,
-                    "hasArtwork" to (item.artworkBase64 != null),
+                    "hasArtwork" to item.hasAnyArtwork,
+                    "hasIconArtwork" to (item.iconArtworkBase64 != null),
+                    "hasRemoteViewsArtwork" to (item.remoteViewsArtworkBase64 != null),
+                    "hasLargeIcon" to item.hasLargeIcon,
+                    "hasContentView" to item.hasContentView,
+                    "hasBigContentView" to item.hasBigContentView,
+                    "extraKeys" to item.extraKeys,
                     "updatedAtMs" to item.updatedAtMs
                 )
             }
 
+            val snapshot = buildStateMap(appCtx)
             return mapOf(
                 "hasPermission" to hasNotificationPermission(appCtx),
                 "serviceConnected" to (instance != null),
@@ -1126,10 +1390,13 @@ class CarMediaNotificationService : NotificationListenerService() {
                 "preferredChannel" to getPreferredChannel(appCtx),
                 "verifiedChannel" to getVerifiedKuwoChannel(appCtx),
                 "lastCommandSummary" to lastCommandSummary,
+                "artworkSource" to getArtworkSource(appCtx),
+                "customArtworkExtraKeys" to getCustomArtworkExtraKeys(appCtx),
+                "lastArtworkOrigin" to lastArtworkOrigin,
                 "activeSessions" to sessionList,
                 "notifications" to notifList,
                 "kuwoBroadcast" to KuwoAutoBridge.diagnosticsMap(appCtx),
-                "currentSnapshot" to buildStateMap(appCtx).filterKeys { it != "artworkBase64" }
+                "currentSnapshot" to snapshot.filterKeys { it != "artworkBase64" }
             )
         }
 
@@ -1174,7 +1441,8 @@ class CarMediaNotificationService : NotificationListenerService() {
         private fun loadArtworkFromUriAsync(
             context: Context,
             uriString: String,
-            signature: String
+            signature: String,
+            origin: String
         ) {
             pendingArtworkUriSignature = signature
             val appCtx = context.applicationContext
@@ -1183,6 +1451,7 @@ class CarMediaNotificationService : NotificationListenerService() {
                 mainHandler.post {
                     if (lastArtworkSignature == signature && encoded != null) {
                         cachedArtworkBase64 = encoded
+                        lastArtworkOrigin = origin
                         emitCurrentState(appCtx)
                     }
                 }
@@ -1191,26 +1460,59 @@ class CarMediaNotificationService : NotificationListenerService() {
 
         private fun decodeArtworkUriToBase64(context: Context, uriString: String): String? {
             return try {
-                val lower = uriString.lowercase()
-                if (lower.startsWith("http://") || lower.startsWith("https://")) {
-                    val conn = (URL(uriString).openConnection() as? HttpURLConnection)?.apply {
-                        connectTimeout = 4000
-                        readTimeout = 4000
-                        instanceFollowRedirects = true
-                    } ?: return null
-                    try {
-                        if (conn.responseCode !in 200..299) return null
-                        val bytes = conn.inputStream.use { it.readBytes() }
-                        decodeDownsampledBytes(bytes)
-                    } finally {
-                        conn.disconnect()
+                val trimmed = uriString.trim()
+                if (trimmed.isEmpty()) return null
+                val lower = trimmed.lowercase()
+                if (lower.startsWith("data:image/")) {
+                    val idx = trimmed.indexOf("base64,")
+                    if (idx >= 0) {
+                        val b64 = trimmed.substring(idx + 7)
+                        val bytes = Base64.decode(b64, Base64.DEFAULT)
+                        return decodeDownsampledBytes(bytes)
                     }
-                } else {
-                    val uri = Uri.parse(uriString)
-                    val bytes = context.contentResolver.openInputStream(uri)?.use {
-                        it.readBytes()
-                    } ?: return null
-                    decodeDownsampledBytes(bytes)
+                }
+                if (lower.startsWith("http://") || lower.startsWith("https://")) {
+                    fetchHttpArtworkBytes(trimmed)?.let { return decodeDownsampledBytes(it) }
+                    if (lower.startsWith("http://")) {
+                        val httpsUrl = "https://" + trimmed.substring(7)
+                        fetchHttpArtworkBytes(httpsUrl)?.let { return decodeDownsampledBytes(it) }
+                    }
+                    return null
+                }
+                if (lower.startsWith("file://") || trimmed.startsWith("/")) {
+                    val path = if (lower.startsWith("file://")) {
+                        Uri.parse(trimmed).path ?: trimmed.removePrefix("file://")
+                    } else {
+                        trimmed
+                    }
+                    val file = File(path)
+                    if (file.exists() && file.canRead()) {
+                        val bytes = file.inputStream().use { it.readBytes() }
+                        return decodeDownsampledBytes(bytes)
+                    }
+                }
+                val uri = Uri.parse(trimmed)
+                val bytes = context.contentResolver.openInputStream(uri)?.use {
+                    it.readBytes()
+                } ?: return null
+                decodeDownsampledBytes(bytes)
+            } catch (_: Throwable) {
+                null
+            }
+        }
+
+        private fun fetchHttpArtworkBytes(urlString: String): ByteArray? {
+            return try {
+                val conn = (URL(urlString).openConnection() as? HttpURLConnection)?.apply {
+                    connectTimeout = 4000
+                    readTimeout = 4000
+                    instanceFollowRedirects = true
+                } ?: return null
+                try {
+                    if (conn.responseCode !in 200..299) return null
+                    conn.inputStream.use { it.readBytes() }
+                } finally {
+                    conn.disconnect()
                 }
             } catch (_: Throwable) {
                 null
@@ -1297,7 +1599,8 @@ class CarMediaNotificationService : NotificationListenerService() {
                 notification.category == Notification.CATEGORY_TRANSPORT
 
             val isKuwo = pkg in KUWO_PACKAGES
-            val matchesActive = pkg == activeController?.packageName
+            val matchesActive = pkg == activeController?.packageName ||
+                getActiveControllers(context).any { it.packageName == pkg }
             if (!isKuwo && !matchesActive && !isMediaStyle) {
                 return false
             }
@@ -1319,17 +1622,58 @@ class CarMediaNotificationService : NotificationListenerService() {
                 latestLyricHint = lyricCandidate
             }
 
-            // 忽略非媒体通知且无有效曲目标题的普通通知（例如更新提示/下载通知），避免覆盖已有媒体缓存
+            val hasLargeIcon = notification.getLargeIcon() != null
+            @Suppress("DEPRECATION")
+            val hasContentView = notification.contentView != null
+            @Suppress("DEPRECATION")
+            val hasBigContentView = notification.bigContentView != null
+            val extraKeys = extras.keySet()?.toList()?.sorted() ?: emptyList()
+
             val existing = notificationMediaByPkg[pkg]
             if (!isMediaStyle && title.isEmpty()) {
-                if (existing != null && lyricCandidate.isNotEmpty() && existing.lyricHint != lyricCandidate) {
+                val iconArt = extractNotificationIconArtwork(context, notification, extras)
+                val remoteArt = extractRemoteViewsArtwork(context, pkg, notification)
+                if (existing != null) {
+                    val changed = lyricCandidate.isNotEmpty() ||
+                        iconArt != null ||
+                        remoteArt != null ||
+                        hasContentView != existing.hasContentView ||
+                        hasBigContentView != existing.hasBigContentView
                     notificationMediaByPkg[pkg] = existing.copy(
+                        key = sbn.key,
+                        lyricHint = lyricCandidate.ifEmpty { existing.lyricHint },
+                        sessionToken = sessionToken ?: existing.sessionToken,
+                        iconArtworkBase64 = iconArt ?: existing.iconArtworkBase64,
+                        remoteViewsArtworkBase64 = remoteArt ?: existing.remoteViewsArtworkBase64,
+                        hasLargeIcon = hasLargeIcon || existing.hasLargeIcon,
+                        hasContentView = hasContentView || existing.hasContentView,
+                        hasBigContentView = hasBigContentView || existing.hasBigContentView,
+                        extraKeys = if (extraKeys.isNotEmpty()) extraKeys else existing.extraKeys,
+                        updatedAtMs = sbn.postTime
+                    )
+                    return changed
+                }
+                if (iconArt != null || remoteArt != null || hasLargeIcon || hasContentView || hasBigContentView) {
+                    notificationMediaByPkg[pkg] = CachedNotificationMedia(
+                        key = sbn.key,
+                        packageName = pkg,
+                        title = "",
+                        artist = "",
+                        album = "",
                         lyricHint = lyricCandidate,
+                        isMediaStyle = false,
+                        sessionToken = sessionToken,
+                        iconArtworkBase64 = iconArt,
+                        remoteViewsArtworkBase64 = remoteArt,
+                        hasLargeIcon = hasLargeIcon,
+                        hasContentView = hasContentView,
+                        hasBigContentView = hasBigContentView,
+                        extraKeys = extraKeys,
                         updatedAtMs = sbn.postTime
                     )
                     return true
                 }
-                return lyricCandidate.isNotEmpty()
+                return false
             }
 
             val resolvedTitle = title.ifEmpty { existing?.title ?: "" }
@@ -1340,16 +1684,15 @@ class CarMediaNotificationService : NotificationListenerService() {
                 existing?.album ?: ""
             }
 
-            val artworkBase64 = if (
-                existing != null &&
+            val sameTrackAsExisting = existing != null &&
                 existing.title == resolvedTitle &&
-                existing.artist == resolvedArtist &&
-                existing.artworkBase64 != null
-            ) {
-                existing.artworkBase64
-            } else {
-                extractNotificationArtwork(context, notification, extras) ?: existing?.artworkBase64
-            }
+                existing.artist == resolvedArtist
+
+            val freshIconArt = extractNotificationIconArtwork(context, notification, extras)
+            val freshRemoteArt = extractRemoteViewsArtwork(context, pkg, notification)
+
+            val iconArtworkBase64 = freshIconArt ?: if (sameTrackAsExisting) existing?.iconArtworkBase64 else null
+            val remoteViewsArtworkBase64 = freshRemoteArt ?: if (sameTrackAsExisting) existing?.remoteViewsArtworkBase64 else null
 
             notificationMediaByPkg[pkg] = CachedNotificationMedia(
                 key = sbn.key,
@@ -1360,7 +1703,12 @@ class CarMediaNotificationService : NotificationListenerService() {
                 lyricHint = lyricCandidate.ifEmpty { existing?.lyricHint ?: "" },
                 isMediaStyle = isMediaStyle,
                 sessionToken = sessionToken ?: existing?.sessionToken,
-                artworkBase64 = artworkBase64,
+                iconArtworkBase64 = iconArtworkBase64,
+                remoteViewsArtworkBase64 = remoteViewsArtworkBase64,
+                hasLargeIcon = hasLargeIcon,
+                hasContentView = hasContentView,
+                hasBigContentView = hasBigContentView,
+                extraKeys = extraKeys,
                 updatedAtMs = sbn.postTime
             )
             return true
@@ -1369,7 +1717,7 @@ class CarMediaNotificationService : NotificationListenerService() {
         private fun extractCharSeq(extras: Bundle, key: String): String =
             extras.getCharSequence(key)?.toString()?.trim().orEmpty()
 
-        private fun extractNotificationArtwork(
+        private fun extractNotificationIconArtwork(
             context: Context,
             notification: Notification,
             extras: Bundle
@@ -1393,7 +1741,167 @@ class CarMediaNotificationService : NotificationListenerService() {
                     iconToCompressedBase64(context, icon)?.let { return it }
                 }
             }
+            for (customKey in getCustomArtworkExtraKeys(context)) {
+                getParcelableCompat(extras, customKey, Bitmap::class.java)?.let { bmp ->
+                    encodeCompressedArtwork(bmp)?.let { return it }
+                }
+                getParcelableCompat(extras, customKey, Icon::class.java)?.let { icon ->
+                    iconToCompressedBase64(context, icon)?.let { return it }
+                }
+            }
             return null
+        }
+
+        private fun extractRemoteViewsArtwork(
+            context: Context,
+            pkg: String,
+            notification: Notification
+        ): String? {
+            @Suppress("DEPRECATION")
+            val candidateViews = listOfNotNull(
+                notification.bigContentView,
+                notification.contentView,
+                notification.headsUpContentView
+            )
+            if (candidateViews.isEmpty()) return null
+
+            val remotePkgContext = try {
+                context.createPackageContext(pkg, Context.CONTEXT_IGNORE_SECURITY)
+            } catch (_: Throwable) {
+                null
+            }
+
+            for (rv in candidateViews) {
+                extractBitmapFromRemoteViewsApply(context, remotePkgContext, rv)?.let { return it }
+                extractBitmapFromRemoteViewsReflection(rv)?.let { return it }
+            }
+            return null
+        }
+
+        private fun extractBitmapFromRemoteViewsApply(
+            context: Context,
+            remotePkgContext: Context?,
+            rv: RemoteViews
+        ): String? {
+            return try {
+                val container = FrameLayout(context)
+                val root = rv.apply(context, container)
+                var bestScore = -1.0
+                var bestBase64: String? = null
+
+                fun inspectView(view: View) {
+                    if (view is ImageView) {
+                        val drawable = view.drawable
+                        if (drawable != null) {
+                            val bmpDrawable = drawable as? BitmapDrawable
+                            val bmp = bmpDrawable?.bitmap
+                            val w = bmp?.width ?: drawable.intrinsicWidth
+                            val h = bmp?.height ?: drawable.intrinsicHeight
+                            if (w >= 40 && h >= 40) {
+                                val aspect = maxOf(w, h).toFloat() / minOf(w, h).toFloat()
+                                if (aspect <= 2.5f) {
+                                    val entryName = resolveViewEntryName(context, remotePkgContext, view.id)
+                                    val isControlLike = entryName.contains("play") ||
+                                        entryName.contains("pause") ||
+                                        entryName.contains("next") ||
+                                        entryName.contains("prev") ||
+                                        entryName.contains("close") ||
+                                        entryName.contains("exit") ||
+                                        entryName.contains("btn") ||
+                                        entryName.contains("like") ||
+                                        entryName.contains("fav") ||
+                                        entryName.contains("lrc") ||
+                                        entryName.contains("lyric") ||
+                                        entryName.contains("badge")
+                                    val isCoverLike = entryName.contains("cover") ||
+                                        entryName.contains("album") ||
+                                        entryName.contains("art") ||
+                                        entryName.contains("pic") ||
+                                        entryName.contains("thumb")
+
+                                    var score = (w * h).toDouble()
+                                    if (bmp != null) score *= 2.0
+                                    if (isCoverLike) score *= 3.0
+                                    if (isControlLike) score *= 0.05
+                                    if (view.hasOnClickListeners() && !isCoverLike) score *= 0.5
+                                    if (aspect <= 1.25f) score *= 1.3
+
+                                    if (score > bestScore) {
+                                        val encoded = if (bmp != null) {
+                                            encodeCompressedArtwork(bmp)
+                                        } else {
+                                            drawableToCompressedBase64(drawable)
+                                        }
+                                        if (encoded != null) {
+                                            bestScore = score
+                                            bestBase64 = encoded
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (view is ViewGroup) {
+                        for (i in 0 until view.childCount) {
+                            inspectView(view.getChildAt(i))
+                        }
+                    }
+                }
+
+                inspectView(root)
+                bestBase64
+            } catch (_: Throwable) {
+                null
+            }
+        }
+
+        private fun resolveViewEntryName(
+            context: Context,
+            remotePkgContext: Context?,
+            viewId: Int
+        ): String {
+            if (viewId == View.NO_ID || viewId == 0) return ""
+            val candidates = listOfNotNull(remotePkgContext?.resources, context.resources)
+            for (res in candidates) {
+                try {
+                    return res.getResourceEntryName(viewId).lowercase()
+                } catch (_: Throwable) {
+                }
+            }
+            return ""
+        }
+
+        private fun extractBitmapFromRemoteViewsReflection(rv: RemoteViews): String? {
+            return try {
+                val actionsField = RemoteViews::class.java.getDeclaredField("mActions").apply {
+                    isAccessible = true
+                }
+                val actions = actionsField.get(rv) as? List<*> ?: return null
+                var bestBmp: Bitmap? = null
+                var bestArea = 0
+                for (action in actions) {
+                    if (action == null) continue
+                    val cls = action.javaClass
+                    var bmp: Bitmap? = null
+                    for (field in cls.declaredFields) {
+                        if (Bitmap::class.java.isAssignableFrom(field.type)) {
+                            field.isAccessible = true
+                            bmp = field.get(action) as? Bitmap
+                            if (bmp != null) break
+                        }
+                    }
+                    if (bmp != null && !bmp.isRecycled && bmp.width >= 40 && bmp.height >= 40) {
+                        val area = bmp.width * bmp.height
+                        if (area > bestArea) {
+                            bestArea = area
+                            bestBmp = bmp
+                        }
+                    }
+                }
+                bestBmp?.let { encodeCompressedArtwork(it) }
+            } catch (_: Throwable) {
+                null
+            }
         }
 
         private fun iconToCompressedBase64(context: Context, icon: Icon): String? {

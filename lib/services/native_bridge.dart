@@ -225,6 +225,52 @@ enum MediaControlChannel {
   }
 }
 
+enum MediaArtworkSource {
+  auto(
+    'auto',
+    '自动尝试全部来源（推荐）',
+    '依次尝试 MediaSession、通知标准图标、通知自定义布局及酷我广播扩展字段',
+  ),
+  notificationRemoteViews(
+    'notification_remote_views',
+    '通知自定义布局 (RemoteViews)',
+    '从通知栏自定义视图 bigContentView / contentView 的 ImageView 中抓取封面',
+  ),
+  notificationIcon(
+    'notification_icon',
+    '通知标准图标 (largeIcon)',
+    '读取通知 largeIcon / EXTRA_LARGE_ICON* / EXTRA_PICTURE 字段',
+  ),
+  mediaSession(
+    'media_session',
+    '媒体会话 (MediaMetadata)',
+    '读取 MediaMetadata 的 ALBUM_ART / ART / *_URI 及自定义扩展键',
+  ),
+  kuwoBroadcastExtra(
+    'kuwo_broadcast_extra',
+    '酷我广播扩展字段',
+    '读取 PLAYER_STATUS 广播附带的常见封面字段及自定义扩展键',
+  ),
+  defaultOnly(
+    'default_only',
+    '仅显示默认封面',
+    '不抓取播放器封面，始终显示所选的默认封面样式',
+  );
+
+  const MediaArtworkSource(this.key, this.label, this.description);
+
+  final String key;
+  final String label;
+  final String description;
+
+  static MediaArtworkSource fromKey(String? key) {
+    return MediaArtworkSource.values.firstWhere(
+      (e) => e.key == key,
+      orElse: () => MediaArtworkSource.auto,
+    );
+  }
+}
+
 class MediaSessionDiagnostic {
   const MediaSessionDiagnostic({
     required this.packageName,
@@ -237,6 +283,8 @@ class MediaSessionDiagnostic {
     required this.artist,
     required this.album,
     required this.durationMs,
+    this.hasBitmap = false,
+    this.artUri = '',
   });
 
   factory MediaSessionDiagnostic.fromMap(Map<dynamic, dynamic> map) {
@@ -251,6 +299,8 @@ class MediaSessionDiagnostic {
       artist: map['artist'] as String? ?? '',
       album: map['album'] as String? ?? '',
       durationMs: (map['durationMs'] as num?)?.toInt() ?? 0,
+      hasBitmap: map['hasBitmap'] as bool? ?? false,
+      artUri: map['artUri'] as String? ?? '',
     );
   }
 
@@ -264,6 +314,8 @@ class MediaSessionDiagnostic {
   final String artist;
   final String album;
   final int durationMs;
+  final bool hasBitmap;
+  final String artUri;
 }
 
 class MediaNotificationDiagnostic {
@@ -276,9 +328,16 @@ class MediaNotificationDiagnostic {
     required this.album,
     required this.lyricHint,
     required this.hasArtwork,
+    this.hasIconArtwork = false,
+    this.hasRemoteViewsArtwork = false,
+    this.hasLargeIcon = false,
+    this.hasContentView = false,
+    this.hasBigContentView = false,
+    this.extraKeys = const [],
   });
 
   factory MediaNotificationDiagnostic.fromMap(Map<dynamic, dynamic> map) {
+    final rawExtraKeys = map['extraKeys'] as List<dynamic>? ?? const [];
     return MediaNotificationDiagnostic(
       packageName: map['packageName'] as String? ?? '',
       isMediaStyle: map['isMediaStyle'] as bool? ?? false,
@@ -288,6 +347,12 @@ class MediaNotificationDiagnostic {
       album: map['album'] as String? ?? '',
       lyricHint: map['lyricHint'] as String? ?? '',
       hasArtwork: map['hasArtwork'] as bool? ?? false,
+      hasIconArtwork: map['hasIconArtwork'] as bool? ?? false,
+      hasRemoteViewsArtwork: map['hasRemoteViewsArtwork'] as bool? ?? false,
+      hasLargeIcon: map['hasLargeIcon'] as bool? ?? false,
+      hasContentView: map['hasContentView'] as bool? ?? false,
+      hasBigContentView: map['hasBigContentView'] as bool? ?? false,
+      extraKeys: rawExtraKeys.map((e) => e.toString()).toList(),
     );
   }
 
@@ -299,6 +364,12 @@ class MediaNotificationDiagnostic {
   final String album;
   final String lyricHint;
   final bool hasArtwork;
+  final bool hasIconArtwork;
+  final bool hasRemoteViewsArtwork;
+  final bool hasLargeIcon;
+  final bool hasContentView;
+  final bool hasBigContentView;
+  final List<String> extraKeys;
 }
 
 class KuwoInstalledDiagnostic {
@@ -334,10 +405,14 @@ class KuwoBroadcastDiagnostic {
     required this.album,
     required this.lastSentCommand,
     required this.lastSentTargets,
+    this.extraKeys = const [],
+    this.extraPreviews = const {},
   });
 
   factory KuwoBroadcastDiagnostic.fromMap(Map<dynamic, dynamic> map) {
     final rawApps = map['installedApps'] as List<dynamic>? ?? const [];
+    final rawKeys = map['extraKeys'] as List<dynamic>? ?? const [];
+    final rawPreviews = map['extraPreviews'] as Map<dynamic, dynamic>? ?? const {};
     return KuwoBroadcastDiagnostic(
       registered: map['registered'] as bool? ?? false,
       installedApps: rawApps
@@ -353,6 +428,10 @@ class KuwoBroadcastDiagnostic {
       album: map['album'] as String? ?? '',
       lastSentCommand: map['lastSentCommand'] as String? ?? '',
       lastSentTargets: map['lastSentTargets'] as String? ?? '',
+      extraKeys: rawKeys.map((e) => e.toString()).toList(),
+      extraPreviews: rawPreviews.map(
+        (key, value) => MapEntry(key.toString(), value?.toString() ?? ''),
+      ),
     );
   }
 
@@ -367,6 +446,8 @@ class KuwoBroadcastDiagnostic {
   final String album;
   final String lastSentCommand;
   final String lastSentTargets;
+  final List<String> extraKeys;
+  final Map<String, String> extraPreviews;
 }
 
 class MediaDiagnostics {
@@ -377,6 +458,9 @@ class MediaDiagnostics {
     required this.preferredChannel,
     required this.verifiedChannel,
     required this.lastCommandSummary,
+    this.artworkSource = 'auto',
+    this.customArtworkExtraKeys = const [],
+    this.lastArtworkOrigin = '',
     required this.activeSessions,
     required this.notifications,
     required this.kuwoBroadcast,
@@ -392,6 +476,7 @@ class MediaDiagnostics {
         .map(MediaNotificationDiagnostic.fromMap)
         .toList();
     final kuwoMap = map['kuwoBroadcast'] as Map<dynamic, dynamic>? ?? const {};
+    final rawCustomKeys = map['customArtworkExtraKeys'] as List<dynamic>? ?? const [];
     return MediaDiagnostics(
       hasPermission: map['hasPermission'] as bool? ?? false,
       serviceConnected: map['serviceConnected'] as bool? ?? false,
@@ -399,6 +484,9 @@ class MediaDiagnostics {
       preferredChannel: map['preferredChannel'] as String? ?? 'auto',
       verifiedChannel: map['verifiedChannel'] as String? ?? '',
       lastCommandSummary: map['lastCommandSummary'] as String? ?? '',
+      artworkSource: map['artworkSource'] as String? ?? 'auto',
+      customArtworkExtraKeys: rawCustomKeys.map((e) => e.toString()).toList(),
+      lastArtworkOrigin: map['lastArtworkOrigin'] as String? ?? '',
       activeSessions: sessions,
       notifications: notifs,
       kuwoBroadcast: KuwoBroadcastDiagnostic.fromMap(kuwoMap),
@@ -411,6 +499,9 @@ class MediaDiagnostics {
   final String preferredChannel;
   final String verifiedChannel;
   final String lastCommandSummary;
+  final String artworkSource;
+  final List<String> customArtworkExtraKeys;
+  final String lastArtworkOrigin;
   final List<MediaSessionDiagnostic> activeSessions;
   final List<MediaNotificationDiagnostic> notifications;
   final KuwoBroadcastDiagnostic kuwoBroadcast;
@@ -419,16 +510,17 @@ class MediaDiagnostics {
     final buf = StringBuffer()
       ..writeln('权限与服务: 通知权限=${hasPermission ? "已授权" : "未授权"}, 监听服务=${serviceConnected ? "已连接" : "未连接"}, 系统音频=${isSystemMusicActive ? "播放中" : "空闲"}')
       ..writeln('播控通道: 当前策略=$preferredChannel, 已验证=${verifiedChannel.isEmpty ? "无" : verifiedChannel}')
+      ..writeln('封面抓取: 策略=$artworkSource, 命中来源=${lastArtworkOrigin.isEmpty ? "无" : lastArtworkOrigin}, 自定义键=${customArtworkExtraKeys.isEmpty ? "无" : customArtworkExtraKeys.join(",")}')
       ..writeln('最近指令: ${lastCommandSummary.isEmpty ? "无" : lastCommandSummary}')
       ..writeln('酷我安装包: ${kuwoBroadcast.installedApps.isEmpty ? "未检测到" : kuwoBroadcast.installedApps.map((e) => "${e.packageName} v${e.versionName}(${e.versionCode})").join("; ")}')
-      ..writeln('酷我广播: 已注册=${kuwoBroadcast.registered}, 收包=${kuwoBroadcast.receivedCount}, Action=${kuwoBroadcast.lastAction}, 状态=${kuwoBroadcast.statusName}, 歌名="${kuwoBroadcast.title}", 歌手="${kuwoBroadcast.artist}", 专辑="${kuwoBroadcast.album}", 最近发送=${kuwoBroadcast.lastSentCommand}->${kuwoBroadcast.lastSentTargets}')
+      ..writeln('酷我广播: 已注册=${kuwoBroadcast.registered}, 收包=${kuwoBroadcast.receivedCount}, Action=${kuwoBroadcast.lastAction}, 状态=${kuwoBroadcast.statusName}, 歌名="${kuwoBroadcast.title}", 歌手="${kuwoBroadcast.artist}", 专辑="${kuwoBroadcast.album}", 扩展键=${kuwoBroadcast.extraKeys.join(",")}, 最近发送=${kuwoBroadcast.lastSentCommand}->${kuwoBroadcast.lastSentTargets}')
       ..writeln('媒体会话(${activeSessions.length}):');
     for (final s in activeSessions) {
-      buf.writeln('  - ${s.packageName}${s.isPreferred ? " [当前]" : ""}: state=${s.playbackState}, actions=${s.actions}, title="${s.title}", artist="${s.artist}", album="${s.album}"');
+      buf.writeln('  - ${s.packageName}${s.isPreferred ? " [当前]" : ""}: state=${s.playbackState}, actions=${s.actions}, bitmap=${s.hasBitmap}, artUri="${s.artUri}", title="${s.title}", artist="${s.artist}", album="${s.album}"');
     }
     buf.writeln('通知缓存(${notifications.length}):');
     for (final n in notifications) {
-      buf.writeln('  - ${n.packageName}: mediaStyle=${n.isMediaStyle}, token=${n.hasSessionToken}, title="${n.title}", artist="${n.artist}", lyric="${n.lyricHint}"');
+      buf.writeln('  - ${n.packageName}: mediaStyle=${n.isMediaStyle}, token=${n.hasSessionToken}, iconArt=${n.hasIconArtwork}, remoteViewsArt=${n.hasRemoteViewsArtwork}, largeIcon=${n.hasLargeIcon}, contentView=${n.hasContentView}, bigView=${n.hasBigContentView}, extraKeys=${n.extraKeys.join(",")}, title="${n.title}", artist="${n.artist}", lyric="${n.lyricHint}"');
     }
     return buf.toString().trim();
   }
@@ -483,6 +575,16 @@ class MediaBridge {
   Future<bool> setMediaControlChannel(String channel) async =>
       (await _invokeSafely<bool>(_method, 'setMediaControlChannel', {
             'channel': channel,
+          })) ??
+      false;
+
+  Future<bool> setArtworkFetchConfig({
+    required String source,
+    required List<String> customExtraKeys,
+  }) async =>
+      (await _invokeSafely<bool>(_method, 'setArtworkFetchConfig', {
+            'source': source,
+            'customExtraKeys': customExtraKeys,
           })) ??
       false;
 

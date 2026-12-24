@@ -6,6 +6,7 @@ import 'package:daiz_launcher/state/launcher_settings.dart';
 import 'package:daiz_launcher/ui/widgets/car_surface_card.dart';
 import 'package:daiz_launcher/ui/widgets/clock_wallpaper.dart';
 import 'package:daiz_launcher/ui/widgets/theme_color_picker.dart';
+import 'package:daiz_launcher/ui/widgets/vinyl_turntable_cover.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({
@@ -28,14 +29,24 @@ class SettingsPage extends StatefulWidget {
 class _SettingsPageState extends State<SettingsPage> {
   final SystemBridge _systemBridge = SystemBridge();
   final MediaBridge _mediaBridge = MediaBridge();
+  late final TextEditingController _customExtraKeysController;
   SystemMemoryInfo? _memoryInfo;
   MediaDiagnostics? _mediaDiagnostics;
 
   @override
   void initState() {
     super.initState();
+    _customExtraKeysController = TextEditingController(
+      text: widget.settings.customArtworkExtraKeysText,
+    );
     _loadMemory();
     _loadMediaDiagnostics();
+  }
+
+  @override
+  void dispose() {
+    _customExtraKeysController.dispose();
+    super.dispose();
   }
 
   @override
@@ -60,6 +71,29 @@ class _SettingsPageState extends State<SettingsPage> {
   Future<void> _selectMediaChannel(MediaControlChannel channel) async {
     await _mediaBridge.setMediaControlChannel(channel.key);
     await _loadMediaDiagnostics();
+  }
+
+  Future<void> _selectArtworkSource(MediaArtworkSource source) async {
+    await widget.settings.setArtworkFetchSource(source);
+    await _mediaBridge.setArtworkFetchConfig(
+      source: source.key,
+      customExtraKeys: widget.settings.customArtworkExtraKeys,
+    );
+    await _loadMediaDiagnostics();
+  }
+
+  Future<void> _saveCustomArtworkExtraKeys() async {
+    await widget.settings.setCustomArtworkExtraKeys(_customExtraKeysController.text);
+    _customExtraKeysController.text = widget.settings.customArtworkExtraKeysText;
+    await _mediaBridge.setArtworkFetchConfig(
+      source: widget.settings.artworkFetchSource.key,
+      customExtraKeys: widget.settings.customArtworkExtraKeys,
+    );
+    await _loadMediaDiagnostics();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('已保存封面扩展字段配置')),
+    );
   }
 
   Future<void> _showMediaDiagnosticsDialog() async {
@@ -846,8 +880,314 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
           const SizedBox(height: 14),
 
-          // 6. 媒体播控与诊断（酷我车机版适配）
+          // 6. 音乐封面抓取与默认样式
+          _buildArtworkSettingsCard(s, accent),
+          const SizedBox(height: 14),
+
+          // 7. 媒体播控与诊断（酷我车机版适配）
           _buildMediaDiagnosticsCard(s, accent),
+        ],
+      ),
+    );
+  }
+
+  String _formatArtworkOrigin(String origin) {
+    if (origin.isEmpty) return '暂无命中';
+    if (origin == 'media_session_bitmap') return '媒体会话内嵌 Bitmap';
+    if (origin == 'media_session_uri') return '媒体会话封面 URI';
+    if (origin == 'notification_icon') return '通知栏标准图标 (largeIcon)';
+    if (origin == 'notification_remote_views') return '通知栏自定义布局 (RemoteViews)';
+    if (origin == 'default_only') return '强制使用默认封面';
+    if (origin.startsWith('kuwo_broadcast_extra:')) {
+      final key = origin.substring('kuwo_broadcast_extra:'.length);
+      return '酷我广播扩展字段 ($key)';
+    }
+    return origin;
+  }
+
+  Widget _buildArtworkSettingsCard(LauncherSettingsController s, Color accent) {
+    final diag = _mediaDiagnostics;
+    final selectedSource = s.artworkFetchSource;
+    final innerRadius = (s.cornerRadius - 4).clamp(6.0, 20.0);
+
+    return CarSurfaceCard(
+      settings: s,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _SectionTitle(
+            icon: Icons.album_rounded,
+            title: '音乐封面抓取与默认样式',
+            accent: accent,
+          ),
+          const SizedBox(height: 8),
+          Text(
+            '可切换不同封面抓取通道或填写广播/通知扩展字段测试抓取效果；未抓到封面时自动展示所选默认封面。',
+            style: TextStyle(color: Colors.white.withValues(alpha: 0.68), fontSize: 12.5),
+          ),
+          const SizedBox(height: 12),
+          const Text(
+            '封面抓取策略',
+            style: TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: MediaArtworkSource.values.map((src) {
+              final selected = src == selectedSource;
+              return ChoiceChip(
+                key: ValueKey('artwork-source-${src.key}'),
+                label: Text(src.label),
+                selected: selected,
+                selectedColor: accent.withValues(alpha: 0.28),
+                backgroundColor: Colors.white.withValues(alpha: 0.06),
+                labelStyle: TextStyle(
+                  color: selected ? Colors.white : Colors.white70,
+                  fontSize: 12.5,
+                ),
+                side: BorderSide(
+                  color: selected ? accent : Colors.white.withValues(alpha: 0.14),
+                ),
+                onSelected: (_) => _selectArtworkSource(src),
+              );
+            }).toList(),
+          ),
+          const SizedBox(height: 8),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.05),
+              borderRadius: BorderRadius.circular(innerRadius),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  selectedSource.description,
+                  style: TextStyle(color: Colors.white.withValues(alpha: 0.8), fontSize: 12.5),
+                ),
+                if (diag != null && diag.lastArtworkOrigin.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    '当前命中来源：${_formatArtworkOrigin(diag.lastArtworkOrigin)}',
+                    style: TextStyle(color: accent, fontSize: 12, fontWeight: FontWeight.w600),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          const Text(
+            '自定义扩展字段名（多个用逗号分隔）',
+            style: TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  key: const ValueKey('artwork-custom-extra-keys'),
+                  controller: _customExtraKeysController,
+                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    hintText: '例如：play_music_pic, cover_url, album_art',
+                    hintStyle: TextStyle(color: Colors.white.withValues(alpha: 0.4), fontSize: 12.5),
+                    filled: true,
+                    fillColor: Colors.white.withValues(alpha: 0.06),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(innerRadius),
+                      borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.14)),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(innerRadius),
+                      borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.14)),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(innerRadius),
+                      borderSide: BorderSide(color: accent),
+                    ),
+                  ),
+                  onSubmitted: (_) => _saveCustomArtworkExtraKeys(),
+                ),
+              ),
+              const SizedBox(width: 8),
+              FilledButton.tonal(
+                key: const ValueKey('save-artwork-extra-keys'),
+                onPressed: _saveCustomArtworkExtraKeys,
+                child: const Text('保存字段'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            '已内置自动尝试：play_music_pic, music_pic, album_pic, pic, pic_url, cover, cover_url, img, image, artwork。可在“打开媒体诊断详情”中查看播放器实际发出的字段名。',
+            style: TextStyle(color: Colors.white.withValues(alpha: 0.56), fontSize: 11.5),
+          ),
+          const SizedBox(height: 12),
+          const Divider(color: Colors.white12),
+          const SizedBox(height: 10),
+          const Text(
+            '默认封面',
+            style: TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: DefaultArtworkStyle.values.map((style) {
+              final selected = style == s.defaultArtworkStyle;
+              final isLast = style == DefaultArtworkStyle.values.last;
+              return Expanded(
+                child: Padding(
+                  padding: EdgeInsets.only(right: isLast ? 0 : 10),
+                  child: InkWell(
+                    key: ValueKey('default-artwork-${style.key}'),
+                    onTap: () => s.setDefaultArtworkStyle(style),
+                    borderRadius: BorderRadius.circular(innerRadius),
+                    child: Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: selected
+                            ? accent.withValues(alpha: 0.18)
+                            : Colors.white.withValues(alpha: 0.05),
+                        borderRadius: BorderRadius.circular(innerRadius),
+                        border: Border.all(
+                          color: selected ? accent : Colors.white.withValues(alpha: 0.12),
+                          width: selected ? 1.5 : 1,
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          SizedBox(
+                            width: 52,
+                            height: 52,
+                            child: style == DefaultArtworkStyle.vinylTurntable
+                                ? VinylTurntableCover(
+                                    accent: accent,
+                                    isPlaying: false,
+                                    isVisible: false,
+                                    cornerRadius: 10,
+                                  )
+                                : Container(
+                                    decoration: BoxDecoration(
+                                      color: Colors.white.withValues(alpha: 0.08),
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(
+                                        color: Colors.white.withValues(alpha: 0.12),
+                                      ),
+                                    ),
+                                    child: Icon(
+                                      Icons.album_rounded,
+                                      size: 28,
+                                      color: accent.withValues(alpha: 0.8),
+                                    ),
+                                  ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  style.label,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  style.description,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: Colors.white.withValues(alpha: 0.62),
+                                    fontSize: 11.5,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+          const SizedBox(height: 12),
+          const Text(
+            '唱片机大小',
+            style: TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '当默认封面设为「唱片机」时生效；设为「大（全宽）」时将在播放器上方占满宽度居中显示',
+            style: TextStyle(color: Colors.white.withValues(alpha: 0.58), fontSize: 12),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: TurntableCoverSize.values.map((sizeOption) {
+              final selected = sizeOption == s.turntableCoverSize;
+              final isLast = sizeOption == TurntableCoverSize.values.last;
+              final enabled = s.defaultArtworkStyle == DefaultArtworkStyle.vinylTurntable;
+              return Expanded(
+                child: Padding(
+                  padding: EdgeInsets.only(right: isLast ? 0 : 10),
+                  child: InkWell(
+                    key: ValueKey('turntable-size-${sizeOption.key}'),
+                    onTap: enabled ? () => s.setTurntableCoverSize(sizeOption) : null,
+                    borderRadius: BorderRadius.circular(innerRadius),
+                    child: Opacity(
+                      opacity: enabled ? 1.0 : 0.45,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: selected && enabled
+                              ? accent.withValues(alpha: 0.18)
+                              : Colors.white.withValues(alpha: 0.05),
+                          borderRadius: BorderRadius.circular(innerRadius),
+                          border: Border.all(
+                            color: selected && enabled
+                                ? accent
+                                : Colors.white.withValues(alpha: 0.12),
+                            width: selected && enabled ? 1.5 : 1,
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              sizeOption.label,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              sizeOption.description,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: Colors.white.withValues(alpha: 0.62),
+                                fontSize: 11,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
         ],
       ),
     );
@@ -1694,6 +2034,20 @@ class _MediaDiagnosticsDialogState extends State<_MediaDiagnosticsDialog> {
                             diag.isSystemMusicActive ? '播放中' : '空闲',
                           ),
                           _DiagLine(
+                            '封面抓取策略',
+                            MediaArtworkSource.fromKey(diag.artworkSource).label,
+                          ),
+                          _DiagLine(
+                            '封面命中来源',
+                            diag.lastArtworkOrigin.ifEmpty('暂无'),
+                          ),
+                          _DiagLine(
+                            '自定义扩展键',
+                            diag.customArtworkExtraKeys.isEmpty
+                                ? '(未设置)'
+                                : diag.customArtworkExtraKeys.join(', '),
+                          ),
+                          _DiagLine(
                             '酷我安装包',
                             diag.kuwoBroadcast.installedApps.isEmpty
                                 ? '未检测到已知酷我包名'
@@ -1722,6 +2076,19 @@ class _MediaDiagnosticsDialogState extends State<_MediaDiagnosticsDialog> {
                           _DiagLine('歌手', diag.kuwoBroadcast.artist.ifEmpty('(空)')),
                           _DiagLine('专辑', diag.kuwoBroadcast.album.ifEmpty('(空)')),
                           _DiagLine(
+                            '广播扩展键',
+                            diag.kuwoBroadcast.extraKeys.isEmpty
+                                ? '(空)'
+                                : diag.kuwoBroadcast.extraKeys.join(', '),
+                          ),
+                          if (diag.kuwoBroadcast.extraPreviews.isNotEmpty)
+                            _DiagLine(
+                              '扩展键预览',
+                              diag.kuwoBroadcast.extraPreviews.entries
+                                  .map((e) => '${e.key}=${e.value}')
+                                  .join('\n'),
+                            ),
+                          _DiagLine(
                             '最近发送',
                             diag.kuwoBroadcast.lastSentCommand.isEmpty
                                 ? '无'
@@ -1745,6 +2112,7 @@ class _MediaDiagnosticsDialogState extends State<_MediaDiagnosticsDialog> {
                                     '${s.packageName}${s.isPreferred ? " [当前选中]" : ""}\n'
                                     '状态: ${s.playbackState} | 进度: ${s.positionMs}/${s.durationMs}ms\n'
                                     'Actions: ${s.actions}\n'
+                                    '封面: Bitmap=${s.hasBitmap} | URI=${s.artUri.ifEmpty("(空)")}\n'
                                     '歌名: ${s.title.ifEmpty("(空)")} | 歌手: ${s.artist.ifEmpty("(空)")} | 专辑: ${s.album.ifEmpty("(空)")}',
                                     style: const TextStyle(color: Colors.white70, fontSize: 12),
                                   ),
@@ -1764,7 +2132,9 @@ class _MediaDiagnosticsDialogState extends State<_MediaDiagnosticsDialog> {
                                 return Padding(
                                   padding: const EdgeInsets.only(bottom: 8),
                                   child: Text(
-                                    '${n.packageName} (MediaStyle=${n.isMediaStyle}, Token=${n.hasSessionToken}, 封面=${n.hasArtwork})\n'
+                                    '${n.packageName} (MediaStyle=${n.isMediaStyle}, Token=${n.hasSessionToken}, Icon封面=${n.hasIconArtwork}, RemoteViews封面=${n.hasRemoteViewsArtwork})\n'
+                                    '布局: largeIcon=${n.hasLargeIcon}, contentView=${n.hasContentView}, bigView=${n.hasBigContentView}\n'
+                                    'Extras键: ${n.extraKeys.isEmpty ? "(空)" : n.extraKeys.join(", ")}\n'
                                     '歌名: ${n.title.ifEmpty("(空)")} | 歌手: ${n.artist.ifEmpty("(空)")} | 歌词提示: ${n.lyricHint.ifEmpty("(空)")}',
                                     style: const TextStyle(color: Colors.white70, fontSize: 12),
                                   ),

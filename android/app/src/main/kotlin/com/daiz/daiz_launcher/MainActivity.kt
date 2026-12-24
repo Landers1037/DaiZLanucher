@@ -174,6 +174,19 @@ class MainActivity : FlutterActivity() {
                     val channel = call.argument<String>("channel") ?: CarMediaNotificationService.CHANNEL_AUTO
                     result.success(CarMediaNotificationService.setPreferredChannel(applicationContext, channel))
                 }
+                "setArtworkFetchConfig" -> {
+                    val source = call.argument<String>("source")
+                        ?: CarMediaNotificationService.ARTWORK_SOURCE_AUTO
+                    val rawKeys = call.argument<List<*>>("customExtraKeys").orEmpty()
+                    val customKeys = rawKeys.mapNotNull { it?.toString() }
+                    result.success(
+                        CarMediaNotificationService.setArtworkFetchConfig(
+                            applicationContext,
+                            source,
+                            customKeys
+                        )
+                    )
+                }
                 "testMediaChannel" -> {
                     val channel = call.argument<String>("channel") ?: ""
                     val command = call.argument<String>("command") ?: ""

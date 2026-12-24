@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:daiz_launcher/services/native_bridge.dart';
 
 enum PerformanceTier {
   low('low', '低档（2GB 极速）', '关闭模糊与高耗特效，静止0帧，离页即释放3D内存', 20 * 1024 * 1024),
@@ -281,6 +282,43 @@ enum BackgroundPreset {
   }
 }
 
+enum DefaultArtworkStyle {
+  vinylTurntable('vinyl_turntable', '唱片机', '缓慢转动的复古黑胶/白胶唱片机样式'),
+  classicIcon('classic_icon', '经典图标', '简洁唱片图标占位样式');
+
+  const DefaultArtworkStyle(this.key, this.label, this.description);
+
+  final String key;
+  final String label;
+  final String description;
+
+  static DefaultArtworkStyle fromKey(String? key) {
+    return DefaultArtworkStyle.values.firstWhere(
+      (e) => e.key == key,
+      orElse: () => DefaultArtworkStyle.vinylTurntable,
+    );
+  }
+}
+
+enum TurntableCoverSize {
+  compact('compact', '小（侧边）', '唱片机与歌名左右并排，保持紧凑布局'),
+  medium('medium', '中（加大）', '加大侧边唱片机尺寸，兼顾封面与文字'),
+  large('large', '大（全宽）', '如图2占满卡片宽度居中展示唱片机，歌名在下方显示');
+
+  const TurntableCoverSize(this.key, this.label, this.description);
+
+  final String key;
+  final String label;
+  final String description;
+
+  static TurntableCoverSize fromKey(String? key) {
+    return TurntableCoverSize.values.firstWhere(
+      (e) => e.key == key,
+      orElse: () => TurntableCoverSize.compact,
+    );
+  }
+}
+
 class LauncherSettingsController extends ChangeNotifier {
   static const _kThemePreset = 'theme_preset';
   static const _kUseCustomTheme = 'use_custom_theme';
@@ -312,6 +350,10 @@ class LauncherSettingsController extends ChangeNotifier {
   static const _kClockBuiltinWallpaper = 'clock_builtin_wallpaper';
   static const _kClockFontSize = 'clock_font_size';
   static const _kClockFontWeight = 'clock_font_weight';
+  static const _kArtworkFetchSource = 'artwork_fetch_source';
+  static const _kCustomArtworkExtraKeys = 'custom_artwork_extra_keys';
+  static const _kDefaultArtworkStyle = 'default_artwork_style';
+  static const _kTurntableCoverSize = 'turntable_cover_size';
   static const defaultClockWallpaperAsset = 'assets/wallpaper/wallpaper.jpg';
   static const defaultClockFontSize = 64.0;
   static const defaultClockFontWeight = 300;
@@ -351,6 +393,10 @@ class LauncherSettingsController extends ChangeNotifier {
   ClockBuiltinWallpaper _clockBuiltinWallpaper = ClockBuiltinWallpaper.defaultWallpaper;
   double _clockFontSize = defaultClockFontSize;
   int _clockFontWeight = defaultClockFontWeight;
+  MediaArtworkSource _artworkFetchSource = MediaArtworkSource.auto;
+  List<String> _customArtworkExtraKeys = const [];
+  DefaultArtworkStyle _defaultArtworkStyle = DefaultArtworkStyle.vinylTurntable;
+  TurntableCoverSize _turntableCoverSize = TurntableCoverSize.compact;
 
   LauncherThemePreset get themePreset => _themePreset;
   bool get useCustomTheme => _useCustomTheme;
@@ -404,6 +450,11 @@ class LauncherSettingsController extends ChangeNotifier {
   bool get isDefaultClockWallpaper =>
       !hasCustomClockWallpaper &&
       _clockBuiltinWallpaper.key == ClockBuiltinWallpaper.defaultWallpaper.key;
+  MediaArtworkSource get artworkFetchSource => _artworkFetchSource;
+  List<String> get customArtworkExtraKeys => List.unmodifiable(_customArtworkExtraKeys);
+  String get customArtworkExtraKeysText => _customArtworkExtraKeys.join(', ');
+  DefaultArtworkStyle get defaultArtworkStyle => _defaultArtworkStyle;
+  TurntableCoverSize get turntableCoverSize => _turntableCoverSize;
 
   bool get enableBlurEffects => _performanceTier == PerformanceTier.high;
 
@@ -447,6 +498,12 @@ class LauncherSettingsController extends ChangeNotifier {
     _clockFontWeight = _normalizeClockFontWeight(
       p.getInt(_kClockFontWeight) ?? defaultClockFontWeight,
     );
+    _artworkFetchSource = MediaArtworkSource.fromKey(p.getString(_kArtworkFetchSource));
+    _customArtworkExtraKeys = parseCustomArtworkExtraKeys(
+      p.getString(_kCustomArtworkExtraKeys) ?? '',
+    );
+    _defaultArtworkStyle = DefaultArtworkStyle.fromKey(p.getString(_kDefaultArtworkStyle));
+    _turntableCoverSize = TurntableCoverSize.fromKey(p.getString(_kTurntableCoverSize));
 
     _applyImageCachePolicy();
     notifyListeners();
@@ -678,6 +735,45 @@ class LauncherSettingsController extends ChangeNotifier {
     _clockFontWeight = _normalizeClockFontWeight(value);
     await _prefs?.setInt(_kClockFontWeight, _clockFontWeight);
     notifyListeners();
+  }
+
+  Future<void> setArtworkFetchSource(MediaArtworkSource source) async {
+    _artworkFetchSource = source;
+    await _prefs?.setString(_kArtworkFetchSource, source.key);
+    notifyListeners();
+  }
+
+  Future<void> setCustomArtworkExtraKeys(String rawText) async {
+    _customArtworkExtraKeys = parseCustomArtworkExtraKeys(rawText);
+    await _prefs?.setString(
+      _kCustomArtworkExtraKeys,
+      _customArtworkExtraKeys.join(','),
+    );
+    notifyListeners();
+  }
+
+  Future<void> setDefaultArtworkStyle(DefaultArtworkStyle style) async {
+    _defaultArtworkStyle = style;
+    await _prefs?.setString(_kDefaultArtworkStyle, style.key);
+    notifyListeners();
+  }
+
+  Future<void> setTurntableCoverSize(TurntableCoverSize size) async {
+    _turntableCoverSize = size;
+    await _prefs?.setString(_kTurntableCoverSize, size.key);
+    notifyListeners();
+  }
+
+  static List<String> parseCustomArtworkExtraKeys(String rawText) {
+    final seen = <String>{};
+    final result = <String>[];
+    for (final token in rawText.split(RegExp(r'[,;\s\n]+'))) {
+      final cleaned = token.trim();
+      if (cleaned.isNotEmpty && seen.add(cleaned)) {
+        result.add(cleaned);
+      }
+    }
+    return result;
   }
 
   static int _normalizeClockFontWeight(int value) {

@@ -5,6 +5,7 @@ import 'package:daiz_launcher/services/weather_service.dart';
 import 'package:daiz_launcher/state/launcher_settings.dart';
 import 'package:daiz_launcher/ui/widgets/car_surface_card.dart';
 import 'package:daiz_launcher/ui/widgets/clock_wallpaper.dart';
+import 'package:daiz_launcher/ui/widgets/vinyl_turntable_cover.dart';
 
 class DashboardPage extends StatefulWidget {
   const DashboardPage({
@@ -39,11 +40,13 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
   DateTime _now = DateTime.now();
   int _displayPositionMs = 0;
   bool _waitingPermissionReturn = false;
+  String _lastSyncedArtworkConfig = '';
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    widget.settings.addListener(_onSettingsChanged);
     _initMedia();
     _clockTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!mounted) return;
@@ -56,7 +59,24 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
     });
   }
 
+  void _onSettingsChanged() {
+    _syncArtworkConfigIfNeeded();
+  }
+
+  Future<void> _syncArtworkConfigIfNeeded() async {
+    final source = widget.settings.artworkFetchSource.key;
+    final keys = widget.settings.customArtworkExtraKeys;
+    final sig = '$source|${keys.join(",")}';
+    if (sig == _lastSyncedArtworkConfig) return;
+    _lastSyncedArtworkConfig = sig;
+    await _mediaBridge.setArtworkFetchConfig(
+      source: source,
+      customExtraKeys: keys,
+    );
+  }
+
   Future<void> _initMedia() async {
+    await _syncArtworkConfigIfNeeded();
     await _refreshMediaState();
     _mediaSub = _mediaBridge.stream.listen((state) {
       if (!mounted) return;
@@ -102,6 +122,7 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
 
   @override
   void dispose() {
+    widget.settings.removeListener(_onSettingsChanged);
     WidgetsBinding.instance.removeObserver(this);
     _permissionRefreshTimer?.cancel();
     _clockTimer.cancel();
@@ -512,82 +533,7 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
 
           // 封面 + 曲目信息
           Expanded(
-            child: Center(
-              child: Row(
-                children: [
-                  Container(
-                    width: _media.hasPermission ? 92 : 76,
-                    height: _media.hasPermission ? 92 : 76,
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.08),
-                      borderRadius: BorderRadius.circular(radius),
-                      border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
-                    ),
-                    clipBehavior: Clip.antiAlias,
-                    child: _media.artworkBytes != null
-                        ? Image.memory(
-                            _media.artworkBytes!,
-                            fit: BoxFit.cover,
-                            gaplessPlayback: true,
-                          )
-                        : Icon(
-                            Icons.album_rounded,
-                            size: _media.hasPermission ? 46 : 38,
-                            color: accent.withValues(alpha: 0.75),
-                          ),
-                  ),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          _media.title.isNotEmpty
-                              ? _media.title
-                              : (_media.isPlaying ? '正在播放' : '等待音乐播放'),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 20,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          _media.artist.isNotEmpty
-                              ? (_media.album.isNotEmpty
-                                  ? '${_media.artist} · ${_media.album}'
-                                  : _media.artist)
-                              : (_media.album.isNotEmpty
-                                  ? _media.album
-                                  : '播放音乐后将自动同步歌名与封面'),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: Colors.white.withValues(alpha: 0.7),
-                            fontSize: 13.5,
-                          ),
-                        ),
-                        if (_media.lyricHint.isNotEmpty) ...[
-                          const SizedBox(height: 6),
-                          Text(
-                            _media.lyricHint,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: accent.withValues(alpha: 0.92),
-                              fontSize: 12.5,
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
+            child: _buildMediaCenterSection(settings, accent, radius),
           ),
 
           // 进度条与时间
@@ -651,6 +597,168 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildMediaCenterSection(
+    LauncherSettingsController settings,
+    Color accent,
+    double radius,
+  ) {
+    final forceDefault = settings.artworkFetchSource == MediaArtworkSource.defaultOnly;
+    final usingDefaultArtwork = forceDefault || _media.artworkBytes == null;
+    final usingTurntable =
+        usingDefaultArtwork && settings.defaultArtworkStyle == DefaultArtworkStyle.vinylTurntable;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (usingTurntable &&
+            settings.turntableCoverSize == TurntableCoverSize.large &&
+            constraints.maxHeight >= 185) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const SizedBox(height: 8),
+              Expanded(
+                child: Align(
+                  alignment: Alignment.center,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: constraints.maxWidth,
+                      maxHeight: constraints.maxWidth,
+                    ),
+                    child: Container(
+                      key: const ValueKey('turntable-large-container'),
+                      width: constraints.maxWidth,
+                      height: double.infinity,
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(radius),
+                        border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: _buildArtworkContent(settings, accent, radius),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              _buildTrackInfoColumn(accent),
+              const SizedBox(height: 6),
+            ],
+          );
+        }
+
+        final preferredSize = switch (usingTurntable ? settings.turntableCoverSize : TurntableCoverSize.compact) {
+          TurntableCoverSize.compact => _media.hasPermission ? 92.0 : 76.0,
+          TurntableCoverSize.medium => _media.hasPermission ? 132.0 : 108.0,
+          TurntableCoverSize.large => _media.hasPermission ? 116.0 : 92.0,
+        };
+        final coverSize = preferredSize
+            .clamp(56.0, (constraints.maxHeight - 8).clamp(56.0, 160.0))
+            .clamp(56.0, (constraints.maxWidth * 0.44).clamp(56.0, 160.0));
+
+        return Center(
+          child: Row(
+            children: [
+              Container(
+                key: const ValueKey('turntable-side-container'),
+                width: coverSize,
+                height: coverSize,
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.08),
+                  borderRadius: BorderRadius.circular(radius),
+                  border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: _buildArtworkContent(settings, accent, radius),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: _buildTrackInfoColumn(accent),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildTrackInfoColumn(Color accent) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          _media.title.isNotEmpty
+              ? _media.title
+              : (_media.isPlaying ? '正在播放' : '等待音乐播放'),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 20,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          _media.artist.isNotEmpty
+              ? (_media.album.isNotEmpty
+                  ? '${_media.artist} · ${_media.album}'
+                  : _media.artist)
+              : (_media.album.isNotEmpty
+                  ? _media.album
+                  : '播放音乐后将自动同步歌名与封面'),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: Colors.white.withValues(alpha: 0.7),
+            fontSize: 13.5,
+          ),
+        ),
+        if (_media.lyricHint.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          Text(
+            _media.lyricHint,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: accent.withValues(alpha: 0.92),
+              fontSize: 12.5,
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildArtworkContent(
+    LauncherSettingsController settings,
+    Color accent,
+    double radius,
+  ) {
+    final forceDefault = settings.artworkFetchSource == MediaArtworkSource.defaultOnly;
+    if (!forceDefault && _media.artworkBytes != null) {
+      return Image.memory(
+        _media.artworkBytes!,
+        fit: BoxFit.cover,
+        gaplessPlayback: true,
+      );
+    }
+    if (settings.defaultArtworkStyle == DefaultArtworkStyle.vinylTurntable) {
+      return VinylTurntableCover(
+        accent: accent,
+        isPlaying: _media.isPlaying,
+        isVisible: widget.isVisible,
+        cornerRadius: radius,
+      );
+    }
+    return Icon(
+      Icons.album_rounded,
+      key: const ValueKey('classic-artwork-icon'),
+      size: _media.hasPermission ? 46 : 38,
+      color: accent.withValues(alpha: 0.75),
     );
   }
 
