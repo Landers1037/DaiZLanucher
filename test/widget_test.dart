@@ -660,7 +660,8 @@ void main() {
       await tester.pump(const Duration(milliseconds: 120));
 
       expect(find.byKey(const ValueKey('car-2d-silhouette')), findsOneWidget);
-      expect(find.text('2D 兼容模式'), findsOneWidget);
+      expect(find.text('2D 兼容模式'), findsNothing);
+      expect(find.byTooltip('重置视角'), findsNothing);
       expect(find.text('当前设备 GPU 仅支持 OpenGL ES 2.0，已切换 2D 兼容模式'), findsNothing);
       await tester.pump(const Duration(milliseconds: 400));
       expect(tester.takeException(), isNull);
@@ -697,7 +698,8 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 120));
       expect(find.byKey(const ValueKey('car-2d-silhouette')), findsOneWidget);
-      expect(find.text('2D 展示'), findsOneWidget);
+      expect(find.text('2D 展示'), findsNothing);
+      expect(find.byTooltip('重置视角'), findsNothing);
       expect(find.text('已在设置中切换为 2D 展示'), findsNothing);
       expect(find.text('2014 款大众途观'), findsNothing);
       expect(tester.takeException(), isNull);

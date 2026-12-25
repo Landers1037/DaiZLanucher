@@ -150,13 +150,10 @@ class _Home3dPageState extends State<Home3dPage> with WidgetsBindingObserver {
     );
   }
 
+  bool get _isUsing2dView =>
+      widget.settings.forceCar2dDisplay || _loadedSource == '2d_fallback';
+
   String _modelLabel() {
-    if (widget.settings.forceCar2dDisplay) {
-      return '2D 展示';
-    }
-    if (_loadedSource == '2d_fallback') {
-      return '2D 兼容模式';
-    }
     if (_loadedSource == 'custom_file' && widget.settings.customModelPath != null) {
       return '已载入自定义 3D 模型';
     }
@@ -255,42 +252,43 @@ class _Home3dPageState extends State<Home3dPage> with WidgetsBindingObserver {
               ),
             ),
 
-            // 右上角模型标签与性能档位提示
-            Positioned(
-              top: 22,
-              right: 22,
-              child: Row(
-                children: [
-                  CarSurfaceCard(
-                    settings: widget.settings,
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                    alpha: 0.56,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.view_in_ar_rounded, size: 16, color: accent),
-                        const SizedBox(width: 6),
-                        Text(
-                          _modelLabel(),
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
+            // 右上角模型标签与重置视角按钮（仅 3D 视图时展示）
+            if (!_isUsing2dView)
+              Positioned(
+                top: 22,
+                right: 22,
+                child: Row(
+                  children: [
+                    CarSurfaceCard(
+                      settings: widget.settings,
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                      alpha: 0.56,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.view_in_ar_rounded, size: 16, color: accent),
+                          const SizedBox(width: 6),
+                          Text(
+                            _modelLabel(),
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  _PillIconButton(
-                    settings: widget.settings,
-                    icon: Icons.center_focus_strong_rounded,
-                    tooltip: '重置视角',
-                    onTap: () => _viewportKey.currentState?.resetCamera(),
-                  ),
-                ],
+                    const SizedBox(width: 8),
+                    _PillIconButton(
+                      settings: widget.settings,
+                      icon: Icons.center_focus_strong_rounded,
+                      tooltip: '重置视角',
+                      onTap: () => _viewportKey.currentState?.resetCamera(),
+                    ),
+                  ],
+                ),
               ),
-            ),
 
             // 底部快捷条
             Positioned(
