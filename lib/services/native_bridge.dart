@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/services.dart';
 
@@ -540,20 +541,78 @@ class MediaBridge {
   static const _events = EventChannel('daiz_launcher/media_events');
   static const _spectrumEvents = EventChannel('daiz_launcher/spectrum_events');
 
-  Stream<MediaPlaybackState> get stream => _events
-      .receiveBroadcastStream()
-      .where((event) => event is Map)
-      .map((event) => MediaPlaybackState.fromMap(event as Map));
+  static StreamController<MediaPlaybackState>? _mediaController;
+  static StreamSubscription<dynamic>? _mediaNativeSub;
+  static StreamController<List<double>>? _spectrumController;
+  static StreamSubscription<dynamic>? _spectrumNativeSub;
+  static final Set<Object> _spectrumOwners = <Object>{};
+  static Future<void> _spectrumLock = Future<void>.value();
+  static bool _nativeSpectrumCapturing = false;
 
-  Stream<List<double>> get spectrumStream => _spectrumEvents
-      .receiveBroadcastStream()
-      .map((event) {
-        if (event is! List) return const <double>[];
-        return event
-            .map((value) => (value as num?)?.toDouble() ?? 0.0)
-            .toList(growable: false);
-      })
-      .handleError((_) {});
+  Stream<MediaPlaybackState> get stream => _ensureMediaStream();
+
+  Stream<List<double>> get spectrumStream => _ensureSpectrumStream();
+
+  static Stream<MediaPlaybackState> _ensureMediaStream() {
+    _mediaController ??= StreamController<MediaPlaybackState>.broadcast(
+      onListen: _listenNativeMedia,
+      onCancel: _cancelNativeMedia,
+    );
+    return _mediaController!.stream;
+  }
+
+  static void _listenNativeMedia() {
+    _mediaNativeSub ??= _events.receiveBroadcastStream().listen(
+      (event) {
+        if (event is Map) {
+          _mediaController?.add(MediaPlaybackState.fromMap(event));
+        }
+      },
+      onError: (_) {},
+    );
+  }
+
+  static void _cancelNativeMedia() {
+    _mediaNativeSub?.cancel();
+    _mediaNativeSub = null;
+  }
+
+  static Stream<List<double>> _ensureSpectrumStream() {
+    _spectrumController ??= StreamController<List<double>>.broadcast(
+      onListen: _listenNativeSpectrum,
+      onCancel: _cancelNativeSpectrum,
+    );
+    return _spectrumController!.stream;
+  }
+
+  static void _listenNativeSpectrum() {
+    _spectrumNativeSub ??= _spectrumEvents.receiveBroadcastStream().listen(
+      (event) {
+        if (event is! List) {
+          _spectrumController?.add(const <double>[]);
+          return;
+        }
+        _spectrumController?.add(
+          event
+              .map((value) => (value as num?)?.toDouble() ?? 0.0)
+              .toList(growable: false),
+        );
+      },
+      onError: (_) {},
+    );
+  }
+
+  static void _cancelNativeSpectrum() {
+    _spectrumNativeSub?.cancel();
+    _spectrumNativeSub = null;
+  }
+
+  static Future<T> _withSpectrumLock<T>(Future<T> Function() action) {
+    final previous = _spectrumLock;
+    final gate = Completer<void>();
+    _spectrumLock = gate.future;
+    return previous.then((_) => action()).whenComplete(gate.complete);
+  }
 
   Future<MediaPlaybackState> getMediaState() async {
     try {
@@ -628,6 +687,36 @@ class MediaBridge {
 
   Future<bool> stopSpectrumCapture() async =>
       (await _invokeSafely<bool>(_method, 'stopSpectrumCapture')) ?? false;
+
+  /// 按持有者申请频谱采集；仅首个持有者会真正启动原生采集。
+  Future<bool> acquireSpectrumCapture(Object owner) {
+    return _withSpectrumLock(() async {
+      final alreadyHeld = _spectrumOwners.contains(owner);
+      _spectrumOwners.add(owner);
+      if (_nativeSpectrumCapturing) return true;
+      final started = await startSpectrumCapture();
+      if (!started) {
+        if (!alreadyHeld) {
+          _spectrumOwners.remove(owner);
+        }
+        await stopSpectrumCapture();
+        _nativeSpectrumCapturing = false;
+        return false;
+      }
+      _nativeSpectrumCapturing = true;
+      return true;
+    });
+  }
+
+  /// 释放持有者的频谱采集；全部释放后才停止原生采集。
+  Future<bool> releaseSpectrumCapture(Object owner) {
+    return _withSpectrumLock(() async {
+      if (!_spectrumOwners.remove(owner)) return true;
+      if (_spectrumOwners.isNotEmpty) return true;
+      _nativeSpectrumCapturing = false;
+      return stopSpectrumCapture();
+    });
+  }
 }
 
 class InstalledAppItem {

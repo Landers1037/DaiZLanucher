@@ -71,6 +71,7 @@ class MusicSpectrumBar extends StatefulWidget {
     this.performanceTier = PerformanceTier.medium,
     this.spectrumStream,
     this.height = 42,
+    this.bandCount = kMusicSpectrumBandCount,
   });
 
   final bool isPlaying;
@@ -81,6 +82,7 @@ class MusicSpectrumBar extends StatefulWidget {
   final PerformanceTier performanceTier;
   final Stream<List<double>>? spectrumStream;
   final double height;
+  final int bandCount;
 
   @override
   State<MusicSpectrumBar> createState() => _MusicSpectrumBarState();
@@ -90,19 +92,27 @@ class _MusicSpectrumBarState extends State<MusicSpectrumBar>
     with SingleTickerProviderStateMixin {
   late final AnimationController _ticker;
   StreamSubscription<List<double>>? _spectrumSub;
-  final List<double> _levels = List<double>.filled(kMusicSpectrumBandCount, 0.06);
-  final List<double> _targets = List<double>.filled(kMusicSpectrumBandCount, 0.06);
+  late List<double> _levels;
+  late List<double> _targets;
   DateTime? _lastLiveFrameAt;
   bool _hasLiveEnergy = false;
   double _simTime = 0;
+
+  int get _bandCount => widget.bandCount.clamp(4, kMusicSpectrumBandCount);
 
   bool get _shouldAnimate => widget.isPlaying && widget.isVisible;
 
   bool get _enableGlow => widget.performanceTier != PerformanceTier.low;
 
+  void _resetBands() {
+    _levels = List<double>.filled(_bandCount, 0.06);
+    _targets = List<double>.filled(_bandCount, 0.06);
+  }
+
   @override
   void initState() {
     super.initState();
+    _resetBands();
     _ticker = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 16),
@@ -114,6 +124,9 @@ class _MusicSpectrumBarState extends State<MusicSpectrumBar>
   @override
   void didUpdateWidget(covariant MusicSpectrumBar oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.bandCount != widget.bandCount) {
+      _resetBands();
+    }
     if (oldWidget.spectrumStream != widget.spectrumStream) {
       _subscribeSpectrum();
     }
@@ -135,8 +148,12 @@ class _MusicSpectrumBarState extends State<MusicSpectrumBar>
     _spectrumSub = stream.listen((bands) {
       if (!mounted || bands.isEmpty) return;
       var energy = 0.0;
-      for (var i = 0; i < kMusicSpectrumBandCount; i++) {
-        final value = i < bands.length ? bands[i].clamp(0.0, 1.0) : 0.0;
+      final count = _levels.length;
+      for (var i = 0; i < count; i++) {
+        final srcIndex = bands.length <= 1
+            ? 0
+            : ((i * (bands.length - 1)) / (count - 1)).round().clamp(0, bands.length - 1);
+        final value = bands[srcIndex].clamp(0.0, 1.0);
         _targets[i] = value;
         energy += value;
       }
@@ -158,7 +175,7 @@ class _MusicSpectrumBarState extends State<MusicSpectrumBar>
 
   void _decayToIdle() {
     var changed = false;
-    for (var i = 0; i < kMusicSpectrumBandCount; i++) {
+    for (var i = 0; i < _levels.length; i++) {
       if ((_levels[i] - 0.06).abs() > 0.004) {
         _levels[i] = 0.06;
         changed = true;
@@ -180,7 +197,7 @@ class _MusicSpectrumBarState extends State<MusicSpectrumBar>
     if (!_shouldAnimate) return;
     _simTime += 0.016;
     final live = _useLiveBands;
-    for (var i = 0; i < kMusicSpectrumBandCount; i++) {
+    for (var i = 0; i < _levels.length; i++) {
       final target = live ? _targets[i] : _simulatedBand(i, _simTime);
       final current = _levels[i];
       final rising = target > current;
@@ -191,7 +208,8 @@ class _MusicSpectrumBarState extends State<MusicSpectrumBar>
   }
 
   double _simulatedBand(int index, double time) {
-    final t = index / (kMusicSpectrumBandCount - 1);
+    final count = _levels.length;
+    final t = count <= 1 ? 0.0 : index / (count - 1);
     final bass = 0.34 + 0.42 * (0.5 + 0.5 * math.sin(time * 2.15));
     final mid = 0.22 + 0.38 * (0.5 + 0.5 * math.sin(time * 3.35 + index * 0.41));
     final high = 0.16 + 0.28 * (0.5 + 0.5 * math.sin(time * 4.8 + index * 0.63));

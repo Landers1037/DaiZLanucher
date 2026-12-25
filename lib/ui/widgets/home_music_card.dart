@@ -1,0 +1,494 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:daiz_launcher/services/native_bridge.dart';
+import 'package:daiz_launcher/state/launcher_settings.dart';
+import 'package:daiz_launcher/ui/widgets/music_spectrum_bar.dart';
+import 'package:daiz_launcher/ui/widgets/vinyl_turntable_cover.dart';
+
+/// 主页右下角横条形音乐卡片：左侧缩小正方形唱片/频谱，右侧歌名作者与播控。
+class HomeMusicCard extends StatefulWidget {
+  const HomeMusicCard({
+    super.key,
+    required this.settings,
+    required this.isVisible,
+  });
+
+  final LauncherSettingsController settings;
+  final bool isVisible;
+
+  @override
+  State<HomeMusicCard> createState() => _HomeMusicCardState();
+}
+
+class _HomeMusicCardState extends State<HomeMusicCard> with WidgetsBindingObserver {
+  final MediaBridge _mediaBridge = MediaBridge();
+  late final Stream<List<double>> _spectrumStream = _mediaBridge.spectrumStream;
+  StreamSubscription<MediaPlaybackState>? _mediaSub;
+  MediaPlaybackState _media = MediaPlaybackState.empty();
+
+  Timer? _pollTimer;
+  Timer? _deferredRefreshTimer;
+  Timer? _commandRefreshTimer1;
+  Timer? _commandRefreshTimer2;
+  String _lastSyncedArtworkConfig = '';
+  bool? _optimisticIsPlaying;
+  DateTime? _optimisticUntil;
+  bool _spectrumCaptureActive = false;
+  int _spectrumCaptureEpoch = 0;
+
+  bool get _effectiveIsPlaying {
+    final until = _optimisticUntil;
+    if (_optimisticIsPlaying != null && until != null && DateTime.now().isBefore(until)) {
+      return _optimisticIsPlaying!;
+    }
+    return _media.isPlaying;
+  }
+
+  bool get _shouldCaptureSpectrum =>
+      widget.isVisible &&
+      widget.settings.musicPlayerStyle == MusicPlayerStyle.spectrum &&
+      _effectiveIsPlaying;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    widget.settings.addListener(_onSettingsChanged);
+    _initMedia();
+    _syncPollTimer();
+    _syncSpectrumCapture();
+  }
+
+  void _onSettingsChanged() {
+    _syncArtworkConfigIfNeeded();
+    _syncSpectrumCapture();
+  }
+
+  Future<void> _syncArtworkConfigIfNeeded() async {
+    final source = widget.settings.artworkFetchSource.key;
+    final keys = widget.settings.customArtworkExtraKeys;
+    final sig = '$source|${keys.join(",")}';
+    if (sig == _lastSyncedArtworkConfig) return;
+    _lastSyncedArtworkConfig = sig;
+    await _mediaBridge.setArtworkFetchConfig(
+      source: source,
+      customExtraKeys: keys,
+    );
+  }
+
+  Future<void> _initMedia() async {
+    await _syncArtworkConfigIfNeeded();
+    if (widget.isVisible) {
+      await _refreshMediaState();
+    }
+    _mediaSub = _mediaBridge.stream.listen((state) {
+      if (!mounted) return;
+      if (!widget.isVisible) {
+        _applyMediaState(state);
+        return;
+      }
+      setState(() {
+        _applyMediaState(state);
+      });
+    });
+  }
+
+  void _applyMediaState(MediaPlaybackState next) {
+    if (_optimisticIsPlaying != null) {
+      final until = _optimisticUntil;
+      final expired = until == null || !DateTime.now().isBefore(until);
+      final trackChanged =
+          next.packageName != _media.packageName ||
+          next.title != _media.title ||
+          next.artist != _media.artist;
+      if (next.isPlaying == _optimisticIsPlaying || expired || trackChanged) {
+        _optimisticIsPlaying = null;
+        _optimisticUntil = null;
+      }
+    }
+    _media = next;
+    _syncSpectrumCapture();
+  }
+
+  Future<void> _refreshMediaState() async {
+    final latest = await _mediaBridge.getMediaState();
+    if (!mounted) return;
+    if (!widget.isVisible) {
+      _applyMediaState(latest);
+      return;
+    }
+    setState(() {
+      _applyMediaState(latest);
+    });
+  }
+
+  void _syncPollTimer() {
+    if (widget.isVisible) {
+      if (_pollTimer != null) return;
+      _pollTimer = Timer.periodic(const Duration(seconds: 3), (_) {
+        if (mounted && widget.isVisible) {
+          _refreshMediaState();
+        }
+      });
+    } else {
+      _pollTimer?.cancel();
+      _pollTimer = null;
+    }
+  }
+
+  Future<void> _syncSpectrumCapture() async {
+    final epoch = ++_spectrumCaptureEpoch;
+    final shouldCapture = _shouldCaptureSpectrum;
+    if (shouldCapture) {
+      final started = await _mediaBridge.acquireSpectrumCapture(this);
+      if (!mounted || epoch != _spectrumCaptureEpoch) {
+        await _mediaBridge.releaseSpectrumCapture(this);
+        return;
+      }
+      _spectrumCaptureActive = started;
+      if (!started) {
+        await _mediaBridge.releaseSpectrumCapture(this);
+      }
+    } else {
+      _spectrumCaptureActive = false;
+      await _mediaBridge.releaseSpectrumCapture(this);
+    }
+  }
+
+  void _scheduleCommandFollowUpRefresh({
+    Duration firstDelay = const Duration(milliseconds: 450),
+    Duration secondDelay = const Duration(milliseconds: 1150),
+  }) {
+    _commandRefreshTimer1?.cancel();
+    _commandRefreshTimer2?.cancel();
+    _commandRefreshTimer1 = Timer(firstDelay, () {
+      if (mounted && widget.isVisible) {
+        _refreshMediaState();
+      }
+    });
+    _commandRefreshTimer2 = Timer(secondDelay, () {
+      if (mounted && widget.isVisible) {
+        _refreshMediaState();
+      }
+    });
+  }
+
+  Future<void> _handlePlayPauseTap() async {
+    final targetPlaying = !_effectiveIsPlaying;
+    setState(() {
+      _optimisticIsPlaying = targetPlaying;
+      _optimisticUntil = DateTime.now().add(const Duration(milliseconds: 1100));
+    });
+    _syncSpectrumCapture();
+    _scheduleCommandFollowUpRefresh(
+      firstDelay: const Duration(milliseconds: 480),
+      secondDelay: const Duration(milliseconds: 1150),
+    );
+    final sent = await _mediaBridge.playPause();
+    if (!sent && mounted) {
+      setState(() {
+        _optimisticIsPlaying = null;
+        _optimisticUntil = null;
+      });
+      _refreshMediaState();
+    }
+  }
+
+  Future<void> _handleSkipTap({required bool next}) async {
+    _scheduleCommandFollowUpRefresh(
+      firstDelay: const Duration(milliseconds: 400),
+      secondDelay: const Duration(milliseconds: 1000),
+    );
+    if (next) {
+      await _mediaBridge.next();
+    } else {
+      await _mediaBridge.previous();
+    }
+  }
+
+  Future<void> _openPlayer() async {
+    final ok = await _mediaBridge.openPlayer();
+    if (!ok && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('无法打开当前音乐应用')),
+      );
+    }
+  }
+
+  void _scheduleDeferredMediaRefresh() {
+    _deferredRefreshTimer?.cancel();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !widget.isVisible) return;
+      _deferredRefreshTimer?.cancel();
+      _deferredRefreshTimer = Timer(const Duration(milliseconds: 280), () {
+        if (!mounted || !widget.isVisible) return;
+        _refreshMediaState();
+      });
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant HomeMusicCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.isVisible != widget.isVisible) {
+      _syncPollTimer();
+      if (widget.isVisible) {
+        _scheduleDeferredMediaRefresh();
+        _syncSpectrumCapture();
+      } else {
+        _deferredRefreshTimer?.cancel();
+        _deferredRefreshTimer = null;
+        _syncSpectrumCapture();
+      }
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      _mediaBridge.releaseSpectrumCapture(this);
+      _spectrumCaptureActive = false;
+    } else if (state == AppLifecycleState.resumed && widget.isVisible) {
+      _refreshMediaState();
+      _syncSpectrumCapture();
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.settings.removeListener(_onSettingsChanged);
+    WidgetsBinding.instance.removeObserver(this);
+    _pollTimer?.cancel();
+    _deferredRefreshTimer?.cancel();
+    _commandRefreshTimer1?.cancel();
+    _commandRefreshTimer2?.cancel();
+    _mediaSub?.cancel();
+    if (_spectrumCaptureActive) {
+      _mediaBridge.releaseSpectrumCapture(this);
+    }
+    super.dispose();
+  }
+
+  String _titleText() {
+    if (_media.title.isNotEmpty) return _media.title;
+    return _effectiveIsPlaying ? '正在播放' : '等待音乐播放';
+  }
+
+  String _artistText() {
+    if (_media.artist.isNotEmpty) return _media.artist;
+    if (_media.album.isNotEmpty) return _media.album;
+    return '播放后自动同步';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final settings = widget.settings;
+    final accent = settings.theme.accent;
+    final radius = BorderRadius.circular(settings.cornerRadius);
+    final innerRadius = (settings.cornerRadius - 6).clamp(6.0, 18.0);
+
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 392),
+      child: Material(
+        key: const ValueKey('home-music-card'),
+        color: settings.theme.surfaceCard.withValues(alpha: 0.72),
+        borderRadius: radius,
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(8, 8, 10, 8),
+          decoration: BoxDecoration(
+            borderRadius: radius,
+            border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+          ),
+          child: Row(
+            children: [
+              InkWell(
+                key: const ValueKey('home-music-card-open'),
+                onTap: _openPlayer,
+                borderRadius: BorderRadius.circular(innerRadius),
+                child: _buildLeftVisual(settings, accent, innerRadius),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    InkWell(
+                      onTap: _openPlayer,
+                      borderRadius: BorderRadius.circular(innerRadius),
+                      child: Text.rich(
+                        TextSpan(
+                          children: [
+                            TextSpan(
+                              text: _titleText(),
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            TextSpan(
+                              text: ' · ${_artistText()}',
+                              style: TextStyle(
+                                color: Colors.white.withValues(alpha: 0.68),
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ],
+                        ),
+                        key: const ValueKey('home-music-card-title'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        _HomeMusicControlButton(
+                          key: const ValueKey('home-music-prev'),
+                          icon: Icons.skip_previous_rounded,
+                          radius: innerRadius,
+                          onTap: () => _handleSkipTap(next: false),
+                        ),
+                        const SizedBox(width: 6),
+                        Material(
+                          color: accent,
+                          borderRadius: BorderRadius.circular(innerRadius + 2),
+                          child: InkWell(
+                            key: const ValueKey('home-music-play-pause'),
+                            onTap: _handlePlayPauseTap,
+                            borderRadius: BorderRadius.circular(innerRadius + 2),
+                            child: SizedBox(
+                              width: 36,
+                              height: 28,
+                              child: Icon(
+                                _effectiveIsPlaying
+                                    ? Icons.pause_rounded
+                                    : Icons.play_arrow_rounded,
+                                size: 20,
+                                color: Colors.black87,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        _HomeMusicControlButton(
+                          key: const ValueKey('home-music-next'),
+                          icon: Icons.skip_next_rounded,
+                          radius: innerRadius,
+                          onTap: () => _handleSkipTap(next: true),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLeftVisual(
+    LauncherSettingsController settings,
+    Color accent,
+    double innerRadius,
+  ) {
+    const size = 54.0;
+    final child = settings.musicPlayerStyle == MusicPlayerStyle.spectrum
+        ? Padding(
+            padding: const EdgeInsets.fromLTRB(5, 10, 5, 8),
+            child: MusicSpectrumBar(
+              isPlaying: _effectiveIsPlaying,
+              isVisible: widget.isVisible,
+              colorMode: settings.spectrumColorMode,
+              primaryColor: settings.spectrumPrimaryColor,
+              secondaryColor: settings.spectrumSecondaryColor,
+              performanceTier: settings.performanceTier,
+              spectrumStream: _spectrumStream,
+              height: 34,
+              bandCount: 10,
+            ),
+          )
+        : _buildArtwork(settings, accent, innerRadius);
+
+    return Container(
+      key: const ValueKey('home-music-card-artwork'),
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(innerRadius),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: child,
+    );
+  }
+
+  Widget _buildArtwork(
+    LauncherSettingsController settings,
+    Color accent,
+    double innerRadius,
+  ) {
+    final forceDefault = settings.artworkFetchSource == MediaArtworkSource.defaultOnly;
+    if (!forceDefault && _media.artworkBytes != null) {
+      return Image.memory(
+        _media.artworkBytes!,
+        fit: BoxFit.cover,
+        gaplessPlayback: true,
+      );
+    }
+    if (settings.defaultArtworkStyle == DefaultArtworkStyle.vinylTurntable) {
+      return VinylTurntableCover(
+        accent: accent,
+        isPlaying: _effectiveIsPlaying,
+        isVisible: widget.isVisible,
+        cornerRadius: innerRadius,
+        discColor: settings.turntableDiscColor,
+        baseColor: settings.turntableBaseColor,
+      );
+    }
+    return Icon(
+      Icons.album_rounded,
+      key: const ValueKey('home-music-classic-artwork'),
+      size: 28,
+      color: accent.withValues(alpha: 0.75),
+    );
+  }
+}
+
+class _HomeMusicControlButton extends StatelessWidget {
+  const _HomeMusicControlButton({
+    super.key,
+    required this.icon,
+    required this.radius,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final double radius;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.white.withValues(alpha: 0.09),
+      borderRadius: BorderRadius.circular(radius),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(radius),
+        child: SizedBox(
+          width: 32,
+          height: 28,
+          child: Icon(icon, size: 20, color: Colors.white),
+        ),
+      ),
+    );
+  }
+}

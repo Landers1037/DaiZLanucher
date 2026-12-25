@@ -5,6 +5,7 @@ import 'package:daiz_launcher/services/weather_service.dart';
 import 'package:daiz_launcher/state/launcher_settings.dart';
 import 'package:daiz_launcher/ui/widgets/car_3d_viewport.dart';
 import 'package:daiz_launcher/ui/widgets/car_surface_card.dart';
+import 'package:daiz_launcher/ui/widgets/home_music_card.dart';
 import 'package:daiz_launcher/ui/widgets/launcher_background.dart';
 
 class Home3dPage extends StatefulWidget {
@@ -303,33 +304,45 @@ class _Home3dPageState extends State<Home3dPage> with WidgetsBindingObserver {
                     onTap: _openWifiSettings,
                   ),
                   const Spacer(),
-                  _QuickActionPill(
-                    settings: widget.settings,
-                    icon: Icons.navigation_rounded,
-                    label: '高德地图',
-                    onTap: () => _launchFirstAvailable(
-                      const ['com.autonavi.amapauto', 'com.autonavi.minimap'],
-                      '高德地图',
+                  if (widget.settings.homeBottomCardMode == HomeBottomCardMode.musicCard)
+                    Flexible(
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: HomeMusicCard(
+                          settings: widget.settings,
+                          isVisible: widget.isVisible,
+                        ),
+                      ),
+                    )
+                  else ...[
+                    _QuickActionPill(
+                      settings: widget.settings,
+                      icon: Icons.navigation_rounded,
+                      label: '高德地图',
+                      onTap: () => _launchFirstAvailable(
+                        const ['com.autonavi.amapauto', 'com.autonavi.minimap'],
+                        '高德地图',
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 10),
-                  _QuickActionPill(
-                    settings: widget.settings,
-                    icon: Icons.music_note_rounded,
-                    label: '酷我音乐',
-                    onTap: () => _launchFirstAvailable(
-                      const ['cn.kuwo.kwmusiccas', 'cn.kuwo.kwmusiccar', 'cn.kuwo.player', 'cn.kuwo.music'],
-                      '酷我音乐',
+                    const SizedBox(width: 10),
+                    _QuickActionPill(
+                      settings: widget.settings,
+                      icon: Icons.music_note_rounded,
+                      label: '酷我音乐',
+                      onTap: () => _launchFirstAvailable(
+                        const ['cn.kuwo.kwmusiccas', 'cn.kuwo.kwmusiccar', 'cn.kuwo.player', 'cn.kuwo.music'],
+                        '酷我音乐',
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 10),
-                  _QuickActionPill(
-                    settings: widget.settings,
-                    icon: Icons.dashboard_rounded,
-                    label: '分屏桌面',
-                    accentHighlight: true,
-                    onTap: widget.onGoDashboard,
-                  ),
+                    const SizedBox(width: 10),
+                    _QuickActionPill(
+                      settings: widget.settings,
+                      icon: Icons.dashboard_rounded,
+                      label: '分屏桌面',
+                      accentHighlight: true,
+                      onTap: widget.onGoDashboard,
+                    ),
+                  ],
                 ],
               ),
             ),

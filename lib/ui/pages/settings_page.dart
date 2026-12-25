@@ -1016,6 +1016,78 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             ],
           ),
+          const SizedBox(height: 8),
+          const Divider(color: Colors.white12),
+          const SizedBox(height: 12),
+          _SectionTitle(
+            icon: Icons.dashboard_customize_outlined,
+            title: '主页卡片设置',
+            accent: accent,
+          ),
+          const SizedBox(height: 8),
+          Text(
+            '选择主页右下角展示的卡片，默认保持当前快捷APP入口',
+            style: TextStyle(color: Colors.white.withValues(alpha: 0.68), fontSize: 12.5),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: HomeBottomCardMode.values.map((mode) {
+              final selected = mode == s.homeBottomCardMode;
+              final isLast = mode == HomeBottomCardMode.values.last;
+              return Expanded(
+                child: Padding(
+                  padding: EdgeInsets.only(right: isLast ? 0 : 10),
+                  child: InkWell(
+                    key: ValueKey('home-card-mode-${mode.key}'),
+                    onTap: () => s.setHomeBottomCardMode(mode),
+                    borderRadius: BorderRadius.circular(s.cornerRadius),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                      decoration: BoxDecoration(
+                        color: selected
+                            ? accent.withValues(alpha: 0.18)
+                            : Colors.white.withValues(alpha: 0.05),
+                        borderRadius: BorderRadius.circular(s.cornerRadius),
+                        border: Border.all(
+                          color: selected ? accent : Colors.white.withValues(alpha: 0.12),
+                          width: selected ? 1.5 : 1,
+                        ),
+                      ),
+                      child: Column(
+                        children: [
+                          Icon(
+                            switch (mode) {
+                              HomeBottomCardMode.quickApps => Icons.apps_rounded,
+                              HomeBottomCardMode.musicCard => Icons.album_rounded,
+                            },
+                            color: selected ? accent : Colors.white60,
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            mode.label,
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                              fontSize: 14,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            mode.description,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: Colors.white.withValues(alpha: 0.62),
+                              fontSize: 11.5,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
         ],
       ),
     );

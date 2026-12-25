@@ -196,6 +196,24 @@ enum AppLibraryLayoutMode {
   }
 }
 
+enum HomeBottomCardMode {
+  quickApps('quick_apps', '快捷APP', '主页右下角展示高德地图、酷我音乐与分屏桌面快捷入口'),
+  musicCard('music_card', '音乐卡片', '主页右下角展示横条形播放器，可直接控制当前音乐');
+
+  const HomeBottomCardMode(this.key, this.label, this.description);
+
+  final String key;
+  final String label;
+  final String description;
+
+  static HomeBottomCardMode fromKey(String? key) {
+    return HomeBottomCardMode.values.firstWhere(
+      (e) => e.key == key,
+      orElse: () => HomeBottomCardMode.quickApps,
+    );
+  }
+}
+
 enum HomeCarModel {
   tiguan2014(
     'tiguan_2014',
@@ -441,6 +459,7 @@ class LauncherSettingsController extends ChangeNotifier {
   static const _kHomeCarModel = 'home_car_model';
   static const _kForceCar2dDisplay = 'force_car_2d_display';
   static const _kAppLibraryLayout = 'app_library_layout';
+  static const _kHomeBottomCardMode = 'home_bottom_card_mode';
   static const _kDefaultEntryPage = 'default_entry_page';
   static const _kDockBadgeText = 'dock_badge_text';
   static const _kClockWallpaperPath = 'clock_wallpaper_path';
@@ -500,6 +519,7 @@ class LauncherSettingsController extends ChangeNotifier {
   HomeCarModel _homeCarModel = HomeCarModel.tiguan2014;
   bool _forceCar2dDisplay = false;
   AppLibraryLayoutMode _appLibraryLayout = AppLibraryLayoutMode.verticalScroll;
+  HomeBottomCardMode _homeBottomCardMode = HomeBottomCardMode.quickApps;
   DefaultEntryPage _defaultEntryPage = DefaultEntryPage.home;
   String _dockBadgeText = 'CAR';
   String? _clockWallpaperPath;
@@ -557,6 +577,7 @@ class LauncherSettingsController extends ChangeNotifier {
   HomeCarModel get homeCarModel => _homeCarModel;
   bool get forceCar2dDisplay => _forceCar2dDisplay;
   AppLibraryLayoutMode get appLibraryLayout => _appLibraryLayout;
+  HomeBottomCardMode get homeBottomCardMode => _homeBottomCardMode;
   DefaultEntryPage get defaultEntryPage => _defaultEntryPage;
   String get dockBadgeText => _dockBadgeText;
   String? get clockWallpaperPath => _clockWallpaperPath;
@@ -646,6 +667,7 @@ class LauncherSettingsController extends ChangeNotifier {
     _homeCarModel = HomeCarModel.fromKey(p.getString(_kHomeCarModel));
     _forceCar2dDisplay = p.getBool(_kForceCar2dDisplay) ?? false;
     _appLibraryLayout = AppLibraryLayoutMode.fromKey(p.getString(_kAppLibraryLayout));
+    _homeBottomCardMode = HomeBottomCardMode.fromKey(p.getString(_kHomeBottomCardMode));
     _defaultEntryPage = DefaultEntryPage.fromKey(p.getString(_kDefaultEntryPage));
     final rawBadge = p.getString(_kDockBadgeText)?.trim();
     _dockBadgeText = (rawBadge == null || rawBadge.isEmpty) ? 'CAR' : rawBadge;
@@ -877,6 +899,12 @@ class LauncherSettingsController extends ChangeNotifier {
   Future<void> setAppLibraryLayout(AppLibraryLayoutMode mode) async {
     _appLibraryLayout = mode;
     await _prefs?.setString(_kAppLibraryLayout, mode.key);
+    notifyListeners();
+  }
+
+  Future<void> setHomeBottomCardMode(HomeBottomCardMode mode) async {
+    _homeBottomCardMode = mode;
+    await _prefs?.setString(_kHomeBottomCardMode, mode.key);
     notifyListeners();
   }
 

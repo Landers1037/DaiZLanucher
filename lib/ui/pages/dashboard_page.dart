@@ -146,15 +146,18 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
     final epoch = ++_spectrumCaptureEpoch;
     final shouldCapture = _shouldCaptureSpectrum;
     if (shouldCapture) {
-      final started = await _mediaBridge.startSpectrumCapture();
-      if (!mounted || epoch != _spectrumCaptureEpoch) return;
+      final started = await _mediaBridge.acquireSpectrumCapture(this);
+      if (!mounted || epoch != _spectrumCaptureEpoch) {
+        await _mediaBridge.releaseSpectrumCapture(this);
+        return;
+      }
       _spectrumCaptureActive = started;
       if (!started) {
-        await _mediaBridge.stopSpectrumCapture();
+        await _mediaBridge.releaseSpectrumCapture(this);
       }
     } else {
       _spectrumCaptureActive = false;
-      await _mediaBridge.stopSpectrumCapture();
+      await _mediaBridge.releaseSpectrumCapture(this);
     }
   }
 
@@ -286,7 +289,7 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden ||
         state == AppLifecycleState.detached) {
-      _mediaBridge.stopSpectrumCapture();
+      _mediaBridge.releaseSpectrumCapture(this);
       _spectrumCaptureActive = false;
     } else if (state == AppLifecycleState.resumed && widget.isVisible) {
       _now = DateTime.now();
@@ -315,7 +318,7 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
     _clockTimer?.cancel();
     _mediaSub?.cancel();
     if (_spectrumCaptureActive) {
-      _mediaBridge.stopSpectrumCapture();
+      _mediaBridge.releaseSpectrumCapture(this);
     }
     super.dispose();
   }

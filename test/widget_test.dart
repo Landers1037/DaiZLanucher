@@ -24,6 +24,7 @@ void main() {
       expect(controller.showWeather, isTrue);
       expect(controller.performanceTier, PerformanceTier.medium);
       expect(controller.appLibraryLayout, AppLibraryLayoutMode.verticalScroll);
+      expect(controller.homeBottomCardMode, HomeBottomCardMode.quickApps);
       expect(controller.defaultEntryPage, DefaultEntryPage.home);
       expect(controller.homeCarModel, HomeCarModel.tiguan2014);
       expect(controller.forceCar2dDisplay, isFalse);
@@ -57,6 +58,7 @@ void main() {
       await controller.setHomeBackground(BackgroundPreset.deepNight);
       await controller.setAppsBackground(BackgroundPreset.emeraldForest);
       await controller.setAppLibraryLayout(AppLibraryLayoutMode.horizontalPaged);
+      await controller.setHomeBottomCardMode(HomeBottomCardMode.musicCard);
       await controller.setDefaultEntryPage(DefaultEntryPage.apps);
       await controller.setHomeCarModel(HomeCarModel.porsche911Turbo2002);
       await controller.setForceCar2dDisplay(true);
@@ -88,6 +90,7 @@ void main() {
       expect(reloaded.homeBgPreset, BackgroundPreset.deepNight);
       expect(reloaded.appsBgPreset, BackgroundPreset.emeraldForest);
       expect(reloaded.appLibraryLayout, AppLibraryLayoutMode.horizontalPaged);
+      expect(reloaded.homeBottomCardMode, HomeBottomCardMode.musicCard);
       expect(reloaded.defaultEntryPage, DefaultEntryPage.apps);
       expect(reloaded.homeCarModel, HomeCarModel.porsche911Turbo2002);
       expect(reloaded.forceCar2dDisplay, isTrue);
@@ -2090,6 +2093,179 @@ void main() {
       await tester.pumpWidget(buildBar(isPlaying: true, isVisible: true));
       await tester.pump();
       expect(tester.hasRunningAnimations, isTrue);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('settings switches home bottom card between quick apps and music card',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      const mediaChannel = MethodChannel('daiz_launcher/media');
+      var openPlayerCalls = 0;
+      var playPauseCalls = 0;
+      var nextCalls = 0;
+      var previousCalls = 0;
+      var payload = <String, Object?>{
+        'hasPermission': true,
+        'connected': true,
+        'hasActiveMedia': true,
+        'isKuwo': true,
+        'packageName': 'cn.kuwo.kwmusiccar',
+        'appName': '酷我音乐',
+        'title': '晴天',
+        'artist': '周杰伦',
+        'album': '叶惠美',
+        'lyricHint': '',
+        'isPlaying': true,
+        'durationMs': 269000,
+        'positionMs': 32000,
+        'artworkBase64': null,
+      };
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(mediaChannel, (call) async {
+        if (call.method == 'getMediaState') return payload;
+        if (call.method == 'setArtworkFetchConfig') return true;
+        if (call.method == 'openPlayer') {
+          openPlayerCalls += 1;
+          return true;
+        }
+        if (call.method == 'playPause') {
+          playPauseCalls += 1;
+          payload = <String, Object?>{...payload, 'isPlaying': !(payload['isPlaying'] as bool)};
+          return true;
+        }
+        if (call.method == 'next') {
+          nextCalls += 1;
+          payload = <String, Object?>{...payload, 'title': '七里香', 'artist': '周杰伦'};
+          return true;
+        }
+        if (call.method == 'previous') {
+          previousCalls += 1;
+          return true;
+        }
+        if (call.method == 'startSpectrumCapture') return false;
+        if (call.method == 'stopSpectrumCapture') return true;
+        return null;
+      });
+      addTearDown(() {
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(mediaChannel, null);
+      });
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('高德地图'), findsOneWidget);
+      expect(find.text('分屏桌面'), findsOneWidget);
+      expect(find.byKey(const ValueKey('home-music-card')), findsNothing);
+
+      await tester.tap(find.byKey(const ValueKey('dock-tab-settings')));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.scrollUntilVisible(
+        find.text('主页卡片设置'),
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(find.byKey(const ValueKey('home-card-mode-music_card')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('快捷APP'), findsOneWidget);
+      expect(find.text('音乐卡片'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('home-card-mode-music_card')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.homeBottomCardMode, HomeBottomCardMode.musicCard);
+
+      await tester.tap(find.byKey(const ValueKey('dock-tab-home')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const ValueKey('home-music-card')), findsOneWidget);
+      expect(find.text('高德地图'), findsNothing);
+      expect(find.text('分屏桌面'), findsNothing);
+      expect(find.textContaining('晴天'), findsOneWidget);
+      expect(find.textContaining('周杰伦'), findsOneWidget);
+      expect(find.byKey(const ValueKey('vinyl-turntable-cover')), findsWidgets);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('home-music-card')),
+          matching: find.byKey(const ValueKey('music-spectrum-bar')),
+        ),
+        findsNothing,
+      );
+
+      await tester.tap(find.byKey(const ValueKey('home-music-play-pause')));
+      await tester.pump();
+      expect(playPauseCalls, 1);
+      expect(find.byIcon(Icons.play_arrow_rounded), findsWidgets);
+
+      await tester.tap(find.byKey(const ValueKey('home-music-next')));
+      await tester.pump(const Duration(milliseconds: 450));
+      await tester.pump();
+      expect(nextCalls, 1);
+      expect(find.textContaining('七里香'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('home-music-prev')));
+      await tester.pump();
+      expect(previousCalls, 1);
+
+      await tester.tap(find.byKey(const ValueKey('home-music-card-open')));
+      await tester.pump();
+      expect(openPlayerCalls, 1);
+
+      await controller.setMusicPlayerStyle(MusicPlayerStyle.spectrum);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('home-music-card')),
+          matching: find.byKey(const ValueKey('music-spectrum-bar')),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('home-music-card')),
+          matching: find.byKey(const ValueKey('vinyl-turntable-cover')),
+        ),
+        findsNothing,
+      );
+
+      await tester.tap(find.byKey(const ValueKey('dock-tab-settings')));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.ensureVisible(find.byKey(const ValueKey('home-card-mode-quick_apps')));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.byKey(const ValueKey('home-card-mode-quick_apps')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.homeBottomCardMode, HomeBottomCardMode.quickApps);
+
+      await tester.tap(find.byKey(const ValueKey('dock-tab-home')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const ValueKey('home-music-card')), findsNothing);
+      expect(find.text('高德地图'), findsOneWidget);
+      expect(find.text('分屏桌面'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('home music card stays overflow-free on compact 800x400 car screen',
+        (tester) async {
+      tester.view.physicalSize = const Size(800, 400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+      await controller.setHomeBottomCardMode(HomeBottomCardMode.musicCard);
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const ValueKey('home-music-card')), findsOneWidget);
+      expect(find.byKey(const ValueKey('home-wifi-status')), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });
