@@ -504,6 +504,7 @@ class LauncherSettingsController extends ChangeNotifier {
   static const _kCustomSpectrumSecondaryColor = 'custom_spectrum_secondary_color';
   static const _kGpsSpeedFallbackEnabled = 'gps_speed_fallback_enabled';
   static const _kCustomCanActions = 'custom_can_actions';
+  static const _kDashboardClockShowVehicleInfo = 'dashboard_clock_show_vehicle_info';
   static const defaultClockWallpaperAsset = 'assets/wallpaper/wallpaper.jpg';
   static const defaultClockFontSize = 64.0;
   static const defaultClockFontWeight = 300;
@@ -567,6 +568,10 @@ class LauncherSettingsController extends ChangeNotifier {
   bool _gpsSpeedFallbackEnabled = true;
   List<String> _customCanActions = const [];
   final Map<VehicleCardItem, bool> _vehicleCardItemVisibility = {
+    for (final item in VehicleCardItem.values) item: true,
+  };
+  bool _dashboardClockShowVehicleInfo = false;
+  final Map<VehicleCardItem, bool> _dashboardVehicleItemVisibility = {
     for (final item in VehicleCardItem.values) item: true,
   };
 
@@ -679,6 +684,9 @@ class LauncherSettingsController extends ChangeNotifier {
   bool get vehicleShowFuelConsumption =>
       isVehicleCardItemVisible(VehicleCardItem.fuelConsumption);
   bool get vehicleShowMileage => isVehicleCardItemVisible(VehicleCardItem.mileage);
+  bool get dashboardClockShowVehicleInfo => _dashboardClockShowVehicleInfo;
+  bool isDashboardVehicleItemVisible(VehicleCardItem item) =>
+      _dashboardVehicleItemVisibility[item] ?? true;
 
   bool get enableBlurEffects => _performanceTier == PerformanceTier.high;
 
@@ -761,7 +769,11 @@ class LauncherSettingsController extends ChangeNotifier {
     );
     for (final item in VehicleCardItem.values) {
       _vehicleCardItemVisibility[item] = p.getBool(item.storageKey) ?? true;
+      _dashboardVehicleItemVisibility[item] =
+          p.getBool('dashboard_clock_${item.storageKey}') ?? true;
     }
+    _dashboardClockShowVehicleInfo =
+        p.getBool(_kDashboardClockShowVehicleInfo) ?? false;
 
     _applyImageCachePolicy();
     notifyListeners();
@@ -1133,6 +1145,26 @@ class LauncherSettingsController extends ChangeNotifier {
     for (final item in VehicleCardItem.values) {
       _vehicleCardItemVisibility[item] = true;
       await _prefs?.setBool(item.storageKey, true);
+    }
+    notifyListeners();
+  }
+
+  Future<void> setDashboardClockShowVehicleInfo(bool visible) async {
+    _dashboardClockShowVehicleInfo = visible;
+    await _prefs?.setBool(_kDashboardClockShowVehicleInfo, visible);
+    notifyListeners();
+  }
+
+  Future<void> setDashboardVehicleItemVisible(VehicleCardItem item, bool visible) async {
+    _dashboardVehicleItemVisibility[item] = visible;
+    await _prefs?.setBool('dashboard_clock_${item.storageKey}', visible);
+    notifyListeners();
+  }
+
+  Future<void> resetDashboardVehicleItemsVisible() async {
+    for (final item in VehicleCardItem.values) {
+      _dashboardVehicleItemVisibility[item] = true;
+      await _prefs?.setBool('dashboard_clock_${item.storageKey}', true);
     }
     notifyListeners();
   }

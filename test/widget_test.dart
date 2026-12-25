@@ -2511,6 +2511,148 @@ void main() {
       expect(find.byKey(const ValueKey('home-wifi-status')), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets(
+        'settings enables vehicle card under dashboard clock with independent item toggles',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      const vehicleChannel = MethodChannel('daiz_launcher/vehicle');
+      const vehicleStreamChannel = MethodChannel('daiz_launcher/vehicle_stream');
+      final snapshot = <String, Object?>{
+        'canConnected': true,
+        'activeSource': 'broadcast:com.nwd.canbus.DATA',
+        'speedKmh': 54.0,
+        'speedSource': 'can',
+        'gear': 'D',
+        'isReverse': false,
+        'frontLeftDoor': false,
+        'frontRightDoor': false,
+        'rearLeftDoor': false,
+        'rearRightDoor': false,
+        'trunkOpen': false,
+        'hoodOpen': false,
+        'rpm': 1620,
+        'batteryVoltage': 14.1,
+        'fuelConsumption': 6.8,
+        'fuelLevelPercent': 80,
+        'mileageKm': 31200.0,
+        'outdoorTempC': 19.0,
+        'updatedAtMs': 1700000000000,
+      };
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(vehicleChannel, (call) async {
+        if (call.method == 'getSnapshot') return snapshot;
+        if (call.method == 'setGpsFallbackEnabled') return true;
+        if (call.method == 'setCustomActions') return true;
+        if (call.method == 'hasLocationPermission') return true;
+        return null;
+      });
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        vehicleStreamChannel,
+        (call) async => null,
+      );
+      addTearDown(() {
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(vehicleChannel, null);
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(vehicleStreamChannel, null);
+      });
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+      await controller.setHomeBottomCardMode(HomeBottomCardMode.vehicleCard);
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // 默认桌面时钟卡片不展示车辆信息
+      await tester.tap(find.byKey(const ValueKey('dock-tab-dashboard')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const ValueKey('dashboard-vehicle-card')), findsNothing);
+
+      // 到设置页「时钟壁纸与字体」开启桌面时钟下方车辆信息卡片
+      await tester.tap(find.byKey(const ValueKey('dock-tab-settings')));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('dashboard-clock-vehicle-switch')),
+        280,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(find.byKey(const ValueKey('dashboard-clock-vehicle-switch')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const ValueKey('dashboard-vehicle-items-panel')), findsNothing);
+
+      await tester.tap(find.byKey(const ValueKey('dashboard-clock-vehicle-switch')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.dashboardClockShowVehicleInfo, isTrue);
+      expect(find.byKey(const ValueKey('dashboard-vehicle-items-panel')), findsOneWidget);
+
+      // 仅关闭桌面时钟卡片里的「实时车速」和「行驶里程」，主页开关应保持开启
+      await tester.ensureVisible(find.byKey(const ValueKey('dashboard-vehicle-item-tile-speed')));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.byKey(const ValueKey('dashboard-vehicle-item-tile-speed')));
+      await tester.ensureVisible(find.byKey(const ValueKey('dashboard-vehicle-item-tile-mileage')));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.byKey(const ValueKey('dashboard-vehicle-item-tile-mileage')));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(controller.isDashboardVehicleItemVisible(VehicleCardItem.speed), isFalse);
+      expect(controller.isDashboardVehicleItemVisible(VehicleCardItem.mileage), isFalse);
+      expect(controller.vehicleShowSpeed, isTrue);
+      expect(controller.vehicleShowMileage, isTrue);
+
+      // 验证持久化的独立性
+      final reloaded = LauncherSettingsController();
+      await reloaded.load();
+      expect(reloaded.dashboardClockShowVehicleInfo, isTrue);
+      expect(reloaded.isDashboardVehicleItemVisible(VehicleCardItem.speed), isFalse);
+      expect(reloaded.isDashboardVehicleItemVisible(VehicleCardItem.mileage), isFalse);
+      expect(reloaded.vehicleShowSpeed, isTrue);
+      expect(reloaded.vehicleShowMileage, isTrue);
+
+      // 切到分屏桌面，验证圆角卡片展示且隐藏了车速与里程，其余项正常展示
+      await tester.tap(find.byKey(const ValueKey('dock-tab-dashboard')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const ValueKey('dashboard-vehicle-card')), findsOneWidget);
+      expect(find.byKey(const ValueKey('dashboard-vehicle-speed')), findsNothing);
+      expect(find.byKey(const ValueKey('dashboard-vehicle-metric-mileage')), findsNothing);
+      expect(find.byKey(const ValueKey('dashboard-vehicle-gear')), findsOneWidget);
+      expect(find.byKey(const ValueKey('dashboard-vehicle-door-status')), findsOneWidget);
+      expect(find.byKey(const ValueKey('dashboard-vehicle-metric-voltage')), findsOneWidget);
+      expect(find.text('14.1V'), findsOneWidget);
+      expect(find.text('1620rpm'), findsOneWidget);
+
+      // 切回主页，主页的车速与里程仍正常展示
+      await tester.tap(find.byKey(const ValueKey('dock-tab-home')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const ValueKey('home-vehicle-speed')), findsOneWidget);
+      expect(find.byKey(const ValueKey('home-vehicle-metric-mileage')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('dashboard clock vehicle card stays overflow-free on compact 800x400 car screen',
+        (tester) async {
+      tester.view.physicalSize = const Size(800, 400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+      await controller.setDefaultEntryPage(DefaultEntryPage.dashboard);
+      await controller.setWeatherFormat(WeatherDisplayFormat.detailed);
+      await controller.setDashboardClockShowVehicleInfo(true);
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const ValueKey('dashboard-vehicle-card')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
   });
 }
 

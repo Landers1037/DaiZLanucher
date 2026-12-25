@@ -4,17 +4,25 @@ import 'package:flutter/material.dart';
 import 'package:daiz_launcher/services/native_bridge.dart';
 import 'package:daiz_launcher/state/launcher_settings.dart';
 
-/// 主页右下角横条形车辆信息卡片：左侧展示实时车速与当前挡位，右侧展示车门状态与基础车辆指标。
-/// 所有展示项均受桌面设置中对应开关控制。
+/// 圆角横条形车辆信息卡片：可用于主页右下角或分屏桌面左侧时钟下方。
+/// 所有展示项均受外部传入或主页设置的独立开关控制。
 class HomeVehicleCard extends StatefulWidget {
   const HomeVehicleCard({
     super.key,
     required this.settings,
     required this.isVisible,
+    this.keyPrefix = 'home-vehicle',
+    this.isItemVisible,
+    this.fillWidth = false,
+    this.surfaceAlpha = 0.72,
   });
 
   final LauncherSettingsController settings;
   final bool isVisible;
+  final String keyPrefix;
+  final bool Function(VehicleCardItem item)? isItemVisible;
+  final bool fillWidth;
+  final double surfaceAlpha;
 
   @override
   State<HomeVehicleCard> createState() => _HomeVehicleCardState();
@@ -126,15 +134,17 @@ class _HomeVehicleCardState extends State<HomeVehicleCard> with WidgetsBindingOb
     final accent = settings.theme.accent;
     final radius = BorderRadius.circular(settings.cornerRadius);
     final innerRadius = (settings.cornerRadius - 6).clamp(6.0, 18.0);
+    final checkVisible = widget.isItemVisible ?? settings.isVehicleCardItemVisible;
+    final prefix = widget.keyPrefix;
 
-    final showSpeed = settings.vehicleShowSpeed;
-    final showGear = settings.vehicleShowGear;
-    final showDoors = settings.vehicleShowDoors;
-    final showVoltage = settings.vehicleShowVoltage;
-    final showRpm = settings.vehicleShowRpm;
-    final showTemp = settings.vehicleShowTemp;
-    final showFuel = settings.vehicleShowFuelConsumption;
-    final showMileage = settings.vehicleShowMileage;
+    final showSpeed = checkVisible(VehicleCardItem.speed);
+    final showGear = checkVisible(VehicleCardItem.gear);
+    final showDoors = checkVisible(VehicleCardItem.doors);
+    final showVoltage = checkVisible(VehicleCardItem.voltage);
+    final showRpm = checkVisible(VehicleCardItem.rpm);
+    final showTemp = checkVisible(VehicleCardItem.outdoorTemp);
+    final showFuel = checkVisible(VehicleCardItem.fuelConsumption);
+    final showMileage = checkVisible(VehicleCardItem.mileage);
 
     final speedText = _snapshot.speedKmh != null
         ? _snapshot.speedKmh!.round().toString()
@@ -164,7 +174,7 @@ class _HomeVehicleCardState extends State<HomeVehicleCard> with WidgetsBindingOb
     final metricPills = <Widget>[
       if (showVoltage)
         _MetricPill(
-          key: const ValueKey('home-vehicle-metric-voltage'),
+          key: ValueKey('$prefix-metric-voltage'),
           label: _snapshot.batteryVoltage != null
               ? '${_snapshot.batteryVoltage!.toStringAsFixed(1)}V'
               : '--V',
@@ -172,13 +182,13 @@ class _HomeVehicleCardState extends State<HomeVehicleCard> with WidgetsBindingOb
         ),
       if (showRpm)
         _MetricPill(
-          key: const ValueKey('home-vehicle-metric-rpm'),
+          key: ValueKey('$prefix-metric-rpm'),
           label: _snapshot.rpm != null ? '${_snapshot.rpm}rpm' : '--rpm',
           radius: innerRadius,
         ),
       if (showTemp)
         _MetricPill(
-          key: const ValueKey('home-vehicle-metric-outdoor_temp'),
+          key: ValueKey('$prefix-metric-outdoor_temp'),
           label: _snapshot.outdoorTempC != null
               ? '${_snapshot.outdoorTempC!.toStringAsFixed(0)}°C'
               : '--°C',
@@ -186,7 +196,7 @@ class _HomeVehicleCardState extends State<HomeVehicleCard> with WidgetsBindingOb
         ),
       if (showFuel)
         _MetricPill(
-          key: const ValueKey('home-vehicle-metric-fuel_consumption'),
+          key: ValueKey('$prefix-metric-fuel_consumption'),
           label: _snapshot.fuelConsumption != null
               ? '${_snapshot.fuelConsumption!.toStringAsFixed(1)}L/100'
               : '--L/100',
@@ -194,7 +204,7 @@ class _HomeVehicleCardState extends State<HomeVehicleCard> with WidgetsBindingOb
         ),
       if (showMileage)
         _MetricPill(
-          key: const ValueKey('home-vehicle-metric-mileage'),
+          key: ValueKey('$prefix-metric-mileage'),
           label: _snapshot.mileageKm != null
               ? '${_snapshot.mileageKm!.round()}km'
               : '--km',
@@ -205,199 +215,204 @@ class _HomeVehicleCardState extends State<HomeVehicleCard> with WidgetsBindingOb
     final hasLeft = showSpeed || showGear;
     final hasRight = showDoors || metricPills.isNotEmpty;
 
-    return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 468),
-      child: Material(
-        key: const ValueKey('home-vehicle-card'),
-        color: settings.theme.surfaceCard.withValues(alpha: 0.72),
-        borderRadius: radius,
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(12, 9, 12, 9),
-          decoration: BoxDecoration(
-            borderRadius: radius,
-            border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+    final rightColumn = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (showDoors)
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                hasOpenDoor
+                    ? Icons.warning_amber_rounded
+                    : Icons.directions_car_filled_rounded,
+                size: 14,
+                color: doorColor,
+              ),
+              const SizedBox(width: 5),
+              Flexible(
+                child: Text(
+                  doorStatusText,
+                  key: ValueKey('$prefix-door-status'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: hasOpenDoor ? const Color(0xFFFCD34D) : Colors.white,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
           ),
-          child: (!hasLeft && !hasRight)
-              ? Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.visibility_off_outlined,
-                      size: 15,
-                      color: Colors.white.withValues(alpha: 0.65),
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
+        if (showDoors && metricPills.isNotEmpty) const SizedBox(height: 6),
+        if (metricPills.isNotEmpty)
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            children: metricPills,
+          ),
+      ],
+    );
+
+    final cardContent = Material(
+      key: ValueKey('$prefix-card'),
+      color: settings.theme.surfaceCard.withValues(alpha: widget.surfaceAlpha),
+      borderRadius: radius,
+      child: Container(
+        width: widget.fillWidth ? double.infinity : null,
+        padding: const EdgeInsets.fromLTRB(12, 9, 12, 9),
+        decoration: BoxDecoration(
+          borderRadius: radius,
+          border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+        ),
+        child: (!hasLeft && !hasRight)
+            ? Row(
+                mainAxisSize: widget.fillWidth ? MainAxisSize.max : MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.visibility_off_outlined,
+                    size: 15,
+                    color: Colors.white.withValues(alpha: 0.65),
+                  ),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
                       '已在设置中隐藏全部车辆显示项',
-                      key: const ValueKey('home-vehicle-empty-hint'),
+                      key: ValueKey('$prefix-empty-hint'),
                       style: TextStyle(
                         color: Colors.white.withValues(alpha: 0.72),
                         fontSize: 12,
                         fontWeight: FontWeight.w500,
                       ),
                     ),
-                  ],
-                )
-              : Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (hasLeft)
-                      Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          if (showSpeed)
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              crossAxisAlignment: CrossAxisAlignment.end,
-                              children: [
-                                Text(
-                                  speedText,
-                                  key: const ValueKey('home-vehicle-speed'),
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 26,
-                                    fontWeight: FontWeight.w800,
-                                    height: 1.0,
-                                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ],
+              )
+            : Row(
+                mainAxisSize: widget.fillWidth ? MainAxisSize.max : MainAxisSize.min,
+                children: [
+                  if (hasLeft)
+                    Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (showSpeed)
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Text(
+                                speedText,
+                                key: ValueKey('$prefix-speed'),
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 26,
+                                  fontWeight: FontWeight.w800,
+                                  height: 1.0,
+                                  fontFeatures: [FontFeature.tabularFigures()],
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 2),
+                                child: Text(
+                                  'km/h',
+                                  style: TextStyle(
+                                    color: Colors.white.withValues(alpha: 0.68),
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
                                   ),
                                 ),
-                                const SizedBox(width: 4),
-                                Padding(
-                                  padding: const EdgeInsets.only(bottom: 2),
+                              ),
+                            ],
+                          ),
+                        if (showSpeed && showGear) const SizedBox(height: 4),
+                        if (showSpeed || showGear)
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (showSpeed)
+                                Container(
+                                  key: ValueKey('$prefix-speed-source'),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 1.5,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: _snapshot.speedSource == 'none'
+                                        ? Colors.white.withValues(alpha: 0.1)
+                                        : accent.withValues(alpha: 0.24),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
                                   child: Text(
-                                    'km/h',
+                                    sourceLabel,
                                     style: TextStyle(
-                                      color: Colors.white.withValues(alpha: 0.68),
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w600,
+                                      color: _snapshot.speedSource == 'none'
+                                          ? Colors.white60
+                                          : accent,
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w700,
                                     ),
                                   ),
                                 ),
-                              ],
-                            ),
-                          if (showSpeed && showGear) const SizedBox(height: 4),
-                          if (showSpeed || showGear)
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (showSpeed)
-                                  Container(
-                                    key: const ValueKey('home-vehicle-speed-source'),
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 6,
-                                      vertical: 1.5,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: _snapshot.speedSource == 'none'
-                                          ? Colors.white.withValues(alpha: 0.1)
-                                          : accent.withValues(alpha: 0.24),
-                                      borderRadius: BorderRadius.circular(6),
-                                    ),
-                                    child: Text(
-                                      sourceLabel,
-                                      style: TextStyle(
-                                        color: _snapshot.speedSource == 'none'
-                                            ? Colors.white60
-                                            : accent,
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
+                              if (showSpeed && showGear) const SizedBox(width: 6),
+                              if (showGear)
+                                Container(
+                                  key: ValueKey('$prefix-gear'),
+                                  padding: EdgeInsets.symmetric(
+                                    horizontal: showSpeed ? 7 : 10,
+                                    vertical: showSpeed ? 1.5 : 5,
                                   ),
-                                if (showSpeed && showGear) const SizedBox(width: 6),
-                                if (showGear)
-                                  Container(
-                                    key: const ValueKey('home-vehicle-gear'),
-                                    padding: EdgeInsets.symmetric(
-                                      horizontal: showSpeed ? 7 : 10,
-                                      vertical: showSpeed ? 1.5 : 5,
+                                  decoration: BoxDecoration(
+                                    color: isReverse
+                                        ? const Color(0xFFEF4444).withValues(alpha: 0.28)
+                                        : Colors.white.withValues(alpha: 0.12),
+                                    borderRadius: BorderRadius.circular(
+                                      showSpeed ? 6 : 8,
                                     ),
-                                    decoration: BoxDecoration(
+                                    border: Border.all(
                                       color: isReverse
-                                          ? const Color(0xFFEF4444).withValues(alpha: 0.28)
-                                          : Colors.white.withValues(alpha: 0.12),
-                                      borderRadius: BorderRadius.circular(
-                                        showSpeed ? 6 : 8,
-                                      ),
-                                      border: Border.all(
-                                        color: isReverse
-                                            ? const Color(0xFFEF4444)
-                                            : Colors.white.withValues(alpha: 0.18),
-                                      ),
-                                    ),
-                                    child: Text(
-                                      '挡位 $gearLabel',
-                                      style: TextStyle(
-                                        color: isReverse
-                                            ? const Color(0xFFFCA5A5)
-                                            : Colors.white,
-                                        fontSize: showSpeed ? 10.5 : 13,
-                                        fontWeight: FontWeight.w700,
-                                      ),
+                                          ? const Color(0xFFEF4444)
+                                          : Colors.white.withValues(alpha: 0.18),
                                     ),
                                   ),
-                              ],
-                            ),
-                        ],
-                      ),
-                    if (hasLeft && hasRight)
-                      Container(
-                        margin: const EdgeInsets.symmetric(horizontal: 10),
-                        width: 1,
-                        height: 40,
-                        color: Colors.white.withValues(alpha: 0.14),
-                      ),
-                    if (hasRight)
-                      Flexible(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            if (showDoors)
-                              Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    hasOpenDoor
-                                        ? Icons.warning_amber_rounded
-                                        : Icons.directions_car_filled_rounded,
-                                    size: 14,
-                                    color: doorColor,
-                                  ),
-                                  const SizedBox(width: 5),
-                                  Flexible(
-                                    child: Text(
-                                      doorStatusText,
-                                      key: const ValueKey('home-vehicle-door-status'),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        color: hasOpenDoor
-                                            ? const Color(0xFFFCD34D)
-                                            : Colors.white,
-                                        fontSize: 12.5,
-                                        fontWeight: FontWeight.w700,
-                                      ),
+                                  child: Text(
+                                    '挡位 $gearLabel',
+                                    style: TextStyle(
+                                      color: isReverse
+                                          ? const Color(0xFFFCA5A5)
+                                          : Colors.white,
+                                      fontSize: showSpeed ? 10.5 : 13,
+                                      fontWeight: FontWeight.w700,
                                     ),
                                   ),
-                                ],
-                              ),
-                            if (showDoors && metricPills.isNotEmpty)
-                              const SizedBox(height: 6),
-                            if (metricPills.isNotEmpty)
-                              Wrap(
-                                spacing: 6,
-                                runSpacing: 4,
-                                children: metricPills,
-                              ),
-                          ],
-                        ),
-                      ),
-                  ],
-                ),
-        ),
+                                ),
+                            ],
+                          ),
+                      ],
+                    ),
+                  if (hasLeft && hasRight)
+                    Container(
+                      margin: const EdgeInsets.symmetric(horizontal: 10),
+                      width: 1,
+                      height: 40,
+                      color: Colors.white.withValues(alpha: 0.14),
+                    ),
+                  if (hasRight)
+                    widget.fillWidth
+                        ? Expanded(child: rightColumn)
+                        : Flexible(child: rightColumn),
+                ],
+              ),
       ),
+    );
+
+    if (widget.fillWidth) return cardContent;
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 468),
+      child: cardContent,
     );
   }
 }

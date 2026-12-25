@@ -982,6 +982,34 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
           const SizedBox(height: 16),
           _ClockFontControls(settings: s, accent: accent),
+          const SizedBox(height: 12),
+          SwitchListTile.adaptive(
+            key: const ValueKey('dashboard-clock-vehicle-switch'),
+            contentPadding: EdgeInsets.zero,
+            title: const Text('桌面时钟卡片下方展示车辆信息', style: TextStyle(color: Colors.white)),
+            subtitle: Text(
+              '开启后在分屏桌面左侧时钟天气下方用圆角卡片展示车辆信息，显示项开关与主页独立',
+              style: TextStyle(color: Colors.white.withValues(alpha: 0.62), fontSize: 12),
+            ),
+            value: s.dashboardClockShowVehicleInfo,
+            activeTrackColor: accent,
+            onChanged: (v) => s.setDashboardClockShowVehicleInfo(v),
+          ),
+          if (s.dashboardClockShowVehicleInfo) ...[
+            const SizedBox(height: 8),
+            _VehicleItemTogglesPanel(
+              panelKey: const ValueKey('dashboard-vehicle-items-panel'),
+              settings: s,
+              accent: accent,
+              title: '桌面时钟车辆信息显示项',
+              subtitle: '这里的开关仅作用于分屏桌面时钟卡片，与主页「车辆信息卡片」相互独立',
+              keyPrefix: 'dashboard-vehicle-item',
+              resetKey: const ValueKey('dashboard-vehicle-items-reset'),
+              isItemVisible: s.isDashboardVehicleItemVisible,
+              onToggleItem: s.setDashboardVehicleItemVisible,
+              onResetAll: s.resetDashboardVehicleItemsVisible,
+            ),
+          ],
           const SizedBox(height: 14),
           const Divider(color: Colors.white12),
           const SizedBox(height: 12),
@@ -1187,156 +1215,19 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Widget _buildVehicleCardItemToggles(LauncherSettingsController s, Color accent) {
-    final innerRadius = (s.cornerRadius - 4).clamp(6.0, 20.0);
-    final hasAnyDisabled = VehicleCardItem.values.any(
-      (item) => !s.isVehicleCardItemVisible(item),
-    );
-
-    return Container(
-      key: const ValueKey('vehicle-card-items-panel'),
-      width: double.infinity,
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.04),
-        borderRadius: BorderRadius.circular(innerRadius),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(Icons.tune_rounded, size: 17, color: accent),
-              const SizedBox(width: 6),
-              const Expanded(
-                child: Text(
-                  '车辆信息卡片显示项',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-              if (hasAnyDisabled)
-                TextButton(
-                  key: const ValueKey('vehicle-items-reset'),
-                  style: TextButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  ),
-                  onPressed: s.resetVehicleCardItemsVisible,
-                  child: const Text('全部开启', style: TextStyle(fontSize: 12)),
-                ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          Text(
-            s.homeBottomCardMode == HomeBottomCardMode.vehicleCard
-                ? '可自由开启或关闭主页「车辆信息卡片」中展示的各项数据'
-                : '可提前配置主页「车辆信息卡片」要展示的数据项（切换为车辆信息卡片后生效）',
-            style: TextStyle(
-              color: Colors.white.withValues(alpha: 0.6),
-              fontSize: 11.5,
-            ),
-          ),
-          const SizedBox(height: 10),
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final twoCols = constraints.maxWidth >= 500;
-              final tileWidth = twoCols
-                  ? (constraints.maxWidth - 10) / 2
-                  : constraints.maxWidth;
-              return Wrap(
-                spacing: 10,
-                runSpacing: 8,
-                children: VehicleCardItem.values.map((item) {
-                  final enabled = s.isVehicleCardItemVisible(item);
-                  final icon = switch (item) {
-                    VehicleCardItem.speed => Icons.speed_rounded,
-                    VehicleCardItem.gear => Icons.settings_input_component_rounded,
-                    VehicleCardItem.doors => Icons.sensor_door_outlined,
-                    VehicleCardItem.voltage => Icons.battery_charging_full_rounded,
-                    VehicleCardItem.rpm => Icons.av_timer_rounded,
-                    VehicleCardItem.outdoorTemp => Icons.thermostat_rounded,
-                    VehicleCardItem.fuelConsumption => Icons.local_gas_station_rounded,
-                    VehicleCardItem.mileage => Icons.route_rounded,
-                  };
-                  return SizedBox(
-                    width: tileWidth,
-                    child: InkWell(
-                      key: ValueKey('vehicle-item-tile-${item.key}'),
-                      onTap: () => s.setVehicleCardItemVisible(item, !enabled),
-                      borderRadius: BorderRadius.circular(
-                        (innerRadius - 2).clamp(6.0, 14.0),
-                      ),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: enabled
-                              ? accent.withValues(alpha: 0.1)
-                              : Colors.white.withValues(alpha: 0.03),
-                          borderRadius: BorderRadius.circular(
-                            (innerRadius - 2).clamp(6.0, 14.0),
-                          ),
-                          border: Border.all(
-                            color: enabled
-                                ? accent.withValues(alpha: 0.36)
-                                : Colors.white.withValues(alpha: 0.08),
-                          ),
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(
-                              icon,
-                              size: 18,
-                              color: enabled ? accent : Colors.white38,
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    item.label,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: enabled ? Colors.white : Colors.white60,
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                  Text(
-                                    item.description,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: Colors.white.withValues(alpha: 0.5),
-                                      fontSize: 11,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            Switch.adaptive(
-                              key: ValueKey('vehicle-item-switch-${item.key}'),
-                              value: enabled,
-                              activeTrackColor: accent,
-                              onChanged: (v) => s.setVehicleCardItemVisible(item, v),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  );
-                }).toList(),
-              );
-            },
-          ),
-        ],
-      ),
+    return _VehicleItemTogglesPanel(
+      panelKey: const ValueKey('vehicle-card-items-panel'),
+      settings: s,
+      accent: accent,
+      title: '车辆信息卡片显示项',
+      subtitle: s.homeBottomCardMode == HomeBottomCardMode.vehicleCard
+          ? '可自由开启或关闭主页「车辆信息卡片」中展示的各项数据'
+          : '可提前配置主页「车辆信息卡片」要展示的数据项（切换为车辆信息卡片后生效）',
+      keyPrefix: 'vehicle-item',
+      resetKey: const ValueKey('vehicle-items-reset'),
+      isItemVisible: s.isVehicleCardItemVisible,
+      onToggleItem: s.setVehicleCardItemVisible,
+      onResetAll: s.resetVehicleCardItemsVisible,
     );
   }
 
@@ -3433,6 +3324,183 @@ class _DiagLine extends StatelessWidget {
 
 extension _DiagStringExt on String {
   String ifEmpty(String fallback) => isEmpty ? fallback : this;
+}
+
+class _VehicleItemTogglesPanel extends StatelessWidget {
+  const _VehicleItemTogglesPanel({
+    required this.panelKey,
+    required this.settings,
+    required this.accent,
+    required this.title,
+    required this.subtitle,
+    required this.keyPrefix,
+    required this.resetKey,
+    required this.isItemVisible,
+    required this.onToggleItem,
+    required this.onResetAll,
+  });
+
+  final Key panelKey;
+  final LauncherSettingsController settings;
+  final Color accent;
+  final String title;
+  final String subtitle;
+  final String keyPrefix;
+  final Key resetKey;
+  final bool Function(VehicleCardItem item) isItemVisible;
+  final Future<void> Function(VehicleCardItem item, bool visible) onToggleItem;
+  final Future<void> Function() onResetAll;
+
+  @override
+  Widget build(BuildContext context) {
+    final innerRadius = (settings.cornerRadius - 4).clamp(6.0, 20.0);
+    final hasAnyDisabled = VehicleCardItem.values.any((item) => !isItemVisible(item));
+
+    return Container(
+      key: panelKey,
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.04),
+        borderRadius: BorderRadius.circular(innerRadius),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.tune_rounded, size: 17, color: accent),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  title,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              if (hasAnyDisabled)
+                TextButton(
+                  key: resetKey,
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  ),
+                  onPressed: onResetAll,
+                  child: const Text('全部开启', style: TextStyle(fontSize: 12)),
+                ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            subtitle,
+            style: TextStyle(
+              color: Colors.white.withValues(alpha: 0.6),
+              fontSize: 11.5,
+            ),
+          ),
+          const SizedBox(height: 10),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final twoCols = constraints.maxWidth >= 500;
+              final tileWidth = twoCols
+                  ? (constraints.maxWidth - 10) / 2
+                  : constraints.maxWidth;
+              return Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                children: VehicleCardItem.values.map((item) {
+                  final enabled = isItemVisible(item);
+                  final icon = switch (item) {
+                    VehicleCardItem.speed => Icons.speed_rounded,
+                    VehicleCardItem.gear => Icons.settings_input_component_rounded,
+                    VehicleCardItem.doors => Icons.sensor_door_outlined,
+                    VehicleCardItem.voltage => Icons.battery_charging_full_rounded,
+                    VehicleCardItem.rpm => Icons.av_timer_rounded,
+                    VehicleCardItem.outdoorTemp => Icons.thermostat_rounded,
+                    VehicleCardItem.fuelConsumption => Icons.local_gas_station_rounded,
+                    VehicleCardItem.mileage => Icons.route_rounded,
+                  };
+                  return SizedBox(
+                    width: tileWidth,
+                    child: InkWell(
+                      key: ValueKey('$keyPrefix-tile-${item.key}'),
+                      onTap: () => onToggleItem(item, !enabled),
+                      borderRadius: BorderRadius.circular(
+                        (innerRadius - 2).clamp(6.0, 14.0),
+                      ),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: enabled
+                              ? accent.withValues(alpha: 0.1)
+                              : Colors.white.withValues(alpha: 0.03),
+                          borderRadius: BorderRadius.circular(
+                            (innerRadius - 2).clamp(6.0, 14.0),
+                          ),
+                          border: Border.all(
+                            color: enabled
+                                ? accent.withValues(alpha: 0.36)
+                                : Colors.white.withValues(alpha: 0.08),
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              icon,
+                              size: 18,
+                              color: enabled ? accent : Colors.white38,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    item.label,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: enabled ? Colors.white : Colors.white60,
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  Text(
+                                    item.description,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: Colors.white.withValues(alpha: 0.5),
+                                      fontSize: 11,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Switch.adaptive(
+                              key: ValueKey('$keyPrefix-switch-${item.key}'),
+                              value: enabled,
+                              activeTrackColor: accent,
+                              onChanged: (v) => onToggleItem(item, v),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                }).toList(),
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _VehicleDiagnosticsDialog extends StatefulWidget {

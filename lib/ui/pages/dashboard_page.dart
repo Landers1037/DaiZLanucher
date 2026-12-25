@@ -5,6 +5,7 @@ import 'package:daiz_launcher/services/weather_service.dart';
 import 'package:daiz_launcher/state/launcher_settings.dart';
 import 'package:daiz_launcher/ui/widgets/car_surface_card.dart';
 import 'package:daiz_launcher/ui/widgets/clock_wallpaper.dart';
+import 'package:daiz_launcher/ui/widgets/home_vehicle_card.dart';
 import 'package:daiz_launcher/ui/widgets/music_spectrum_bar.dart';
 import 'package:daiz_launcher/ui/widgets/vinyl_turntable_cover.dart';
 
@@ -483,11 +484,55 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
           Divider(color: Colors.white.withValues(alpha: 0.22), height: 1),
           const SizedBox(height: 14),
 
-          // 天气卡片区域
+          // 天气卡片与底部车辆信息卡片区域
           Expanded(
-            child: settings.showWeather
-                ? _buildWeatherSection(settings, accent)
-                : _buildWeatherHiddenHint(accent),
+            child: LayoutBuilder(
+              builder: (context, innerConstraints) {
+                final weatherWidget = settings.showWeather
+                    ? _buildWeatherSection(settings, accent)
+                    : _buildWeatherHiddenHint(accent);
+
+                if (!settings.dashboardClockShowVehicleInfo) {
+                  return weatherWidget;
+                }
+
+                final vehicleCard = HomeVehicleCard(
+                  settings: settings,
+                  isVisible: widget.isVisible,
+                  keyPrefix: 'dashboard-vehicle',
+                  isItemVisible: settings.isDashboardVehicleItemVisible,
+                  fillWidth: true,
+                  surfaceAlpha: 0.66,
+                );
+
+                if (innerConstraints.maxHeight < 175) {
+                  return SingleChildScrollView(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        weatherWidget,
+                        const SizedBox(height: 10),
+                        vehicleCard,
+                      ],
+                    ),
+                  );
+                }
+
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: weatherWidget,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    vehicleCard,
+                  ],
+                );
+              },
+            ),
           ),
         ],
       ),
