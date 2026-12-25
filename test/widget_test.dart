@@ -2268,6 +2268,249 @@ void main() {
       expect(find.byKey(const ValueKey('home-wifi-status')), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets('settings switches home bottom card to vehicle card and displays live CAN/GPS metrics',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      const vehicleChannel = MethodChannel('daiz_launcher/vehicle');
+      const vehicleStreamChannel = MethodChannel('daiz_launcher/vehicle_stream');
+      var syncedGps = true;
+      var syncedActions = <String>[];
+      var snapshot = <String, Object?>{
+        'canConnected': true,
+        'activeSource': 'broadcast:com.nwd.canbus.DATA',
+        'speedKmh': 62.0,
+        'speedSource': 'can',
+        'gear': 'D',
+        'isReverse': false,
+        'frontLeftDoor': false,
+        'frontRightDoor': false,
+        'rearLeftDoor': false,
+        'rearRightDoor': false,
+        'trunkOpen': false,
+        'hoodOpen': false,
+        'rpm': 1850,
+        'batteryVoltage': 13.8,
+        'fuelConsumption': 7.4,
+        'fuelLevelPercent': 75,
+        'mileageKm': 42310.0,
+        'outdoorTempC': 22.0,
+        'updatedAtMs': 1700000000000,
+      };
+
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(vehicleChannel, (call) async {
+        if (call.method == 'getSnapshot') return snapshot;
+        if (call.method == 'setGpsFallbackEnabled') {
+          final args = call.arguments as Map<dynamic, dynamic>;
+          syncedGps = args['enabled'] as bool;
+          return true;
+        }
+        if (call.method == 'setCustomActions') {
+          final args = call.arguments as Map<dynamic, dynamic>;
+          syncedActions = (args['actions'] as List<dynamic>).cast<String>();
+          return true;
+        }
+        if (call.method == 'hasLocationPermission') return true;
+        if (call.method == 'getDiagnostics') {
+          return <String, Object?>{
+            'receiverRegistered': true,
+            'listeningActionCount': 42,
+            'customActions': syncedActions,
+            'gpsFallbackEnabled': syncedGps,
+            'hasLocationPermission': true,
+            'gpsActive': false,
+            'canConnected': true,
+            'activeSource': 'broadcast:com.nwd.canbus.DATA',
+            'lastBroadcastAction': 'com.nwd.canbus.DATA',
+            'lastFrameHex': '2E 41 02 01',
+            'receivedBroadcastCount': 8,
+            'detectedCanPackages': ['com.nwd.canbus (1.0)'],
+            'systemProperties': {'ro.board.platform': 't3'},
+            'snapshot': snapshot,
+            'logs': [
+              <String, Object?>{
+                'timestampMs': 1700000000000,
+                'source': 'broadcast',
+                'action': 'com.nwd.canbus.DATA',
+                'summary': 'speed=62, gear=D',
+                'hex': '2E 41 02 01',
+              },
+            ],
+            'reportText': '=== K2001N CAN REPORT ===',
+          };
+        }
+        return null;
+      });
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        vehicleStreamChannel,
+        (call) async => null,
+      );
+      addTearDown(() {
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(vehicleChannel, null);
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(vehicleStreamChannel, null);
+      });
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // 到设置页切换为「车辆信息卡片」
+      await tester.tap(find.byKey(const ValueKey('dock-tab-settings')));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('home-card-mode-vehicle_card')),
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(find.byKey(const ValueKey('home-card-mode-vehicle_card')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('车辆信息卡片'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('home-card-mode-vehicle_card')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.homeBottomCardMode, HomeBottomCardMode.vehicleCard);
+
+      // 切回主页查看车辆信息卡片
+      await tester.tap(find.byKey(const ValueKey('dock-tab-home')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const ValueKey('home-vehicle-card')), findsOneWidget);
+      expect(find.text('高德地图'), findsNothing);
+      expect(find.text('62'), findsOneWidget);
+      expect(find.text('CAN'), findsOneWidget);
+      expect(find.text('挡位 D'), findsOneWidget);
+      expect(find.text('车门已全关'), findsOneWidget);
+      expect(find.text('13.8V'), findsOneWidget);
+      expect(find.text('1850rpm'), findsOneWidget);
+      expect(find.text('22°C'), findsOneWidget);
+      expect(find.text('7.4L/100'), findsOneWidget);
+      expect(find.text('42310km'), findsOneWidget);
+
+      // 模拟原生推送车门打开与倒挡状态
+      snapshot = <String, Object?>{
+        ...snapshot,
+        'speedKmh': 8.0,
+        'speedSource': 'gps',
+        'gear': 'R',
+        'isReverse': true,
+        'frontLeftDoor': true,
+        'trunkOpen': true,
+      };
+      final envelope = const StandardMethodCodec().encodeSuccessEnvelope(snapshot);
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        'daiz_launcher/vehicle_stream',
+        envelope,
+        (_) {},
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('8'), findsOneWidget);
+      expect(find.text('GPS'), findsOneWidget);
+      expect(find.text('挡位 R'), findsOneWidget);
+      expect(find.text('未关：主驾门 · 后备箱'), findsOneWidget);
+
+      // 回到设置页关闭部分车辆显示项（车速、转速、行驶里程），验证主页同步隐藏对应项
+      await tester.tap(find.byKey(const ValueKey('dock-tab-settings')));
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('vehicle-card-items-panel')),
+        250,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(find.byKey(const ValueKey('vehicle-item-tile-speed')));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.byKey(const ValueKey('vehicle-item-tile-speed')));
+      await tester.ensureVisible(find.byKey(const ValueKey('vehicle-item-tile-rpm')));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.byKey(const ValueKey('vehicle-item-tile-rpm')));
+      await tester.ensureVisible(find.byKey(const ValueKey('vehicle-item-tile-mileage')));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.byKey(const ValueKey('vehicle-item-tile-mileage')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.vehicleShowSpeed, isFalse);
+      expect(controller.vehicleShowRpm, isFalse);
+      expect(controller.vehicleShowMileage, isFalse);
+      expect(find.byKey(const ValueKey('vehicle-items-reset')), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('dock-tab-home')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const ValueKey('home-vehicle-speed')), findsNothing);
+      expect(find.byKey(const ValueKey('home-vehicle-gear')), findsOneWidget);
+      expect(find.byKey(const ValueKey('home-vehicle-door-status')), findsOneWidget);
+      expect(find.text('13.8V'), findsOneWidget);
+      expect(find.text('1850rpm'), findsNothing);
+      expect(find.text('42310km'), findsNothing);
+      expect(find.text('7.4L/100'), findsOneWidget);
+
+      // 全部关闭后展示精简隐藏提示，再通过「全部开启」恢复
+      for (final item in VehicleCardItem.values) {
+        await controller.setVehicleCardItemVisible(item, false);
+      }
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const ValueKey('home-vehicle-empty-hint')), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('dock-tab-settings')));
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.ensureVisible(find.byKey(const ValueKey('vehicle-items-reset')));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.byKey(const ValueKey('vehicle-items-reset')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.vehicleShowSpeed, isTrue);
+      expect(controller.vehicleShowRpm, isTrue);
+      expect(controller.vehicleShowMileage, isTrue);
+
+      // 回到设置页验证 CAN 诊断面板与自定义 Action 保存
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('open-vehicle-diagnostics')),
+        350,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(find.byKey(const ValueKey('custom-can-actions-input')));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.enterText(
+        find.byKey(const ValueKey('custom-can-actions-input')),
+        'com.nwd.canbus.DATA, com.custom.CAR',
+      );
+      await tester.tap(find.byKey(const ValueKey('save-custom-can-actions')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.customCanActions, ['com.nwd.canbus.DATA', 'com.custom.CAR']);
+      expect(syncedActions, ['com.nwd.canbus.DATA', 'com.custom.CAR']);
+
+      await tester.tap(find.byKey(const ValueKey('open-vehicle-diagnostics')));
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(find.text('K2001N / 睿志诚 CAN 诊断详情'), findsOneWidget);
+      expect(find.text('com.nwd.canbus (1.0)'), findsOneWidget);
+      expect(find.byKey(const ValueKey('copy-vehicle-diag-report')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('home vehicle card stays overflow-free on compact 800x400 car screen',
+        (tester) async {
+      tester.view.physicalSize = const Size(800, 400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+      await controller.setHomeBottomCardMode(HomeBottomCardMode.vehicleCard);
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const ValueKey('home-vehicle-card')), findsOneWidget);
+      expect(find.byKey(const ValueKey('home-wifi-status')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
   });
 }
 

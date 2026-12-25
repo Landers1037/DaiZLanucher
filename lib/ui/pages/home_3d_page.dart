@@ -6,6 +6,7 @@ import 'package:daiz_launcher/state/launcher_settings.dart';
 import 'package:daiz_launcher/ui/widgets/car_3d_viewport.dart';
 import 'package:daiz_launcher/ui/widgets/car_surface_card.dart';
 import 'package:daiz_launcher/ui/widgets/home_music_card.dart';
+import 'package:daiz_launcher/ui/widgets/home_vehicle_card.dart';
 import 'package:daiz_launcher/ui/widgets/launcher_background.dart';
 
 class Home3dPage extends StatefulWidget {
@@ -309,6 +310,16 @@ class _Home3dPageState extends State<Home3dPage> with WidgetsBindingObserver {
                       child: Align(
                         alignment: Alignment.centerRight,
                         child: HomeMusicCard(
+                          settings: widget.settings,
+                          isVisible: widget.isVisible,
+                        ),
+                      ),
+                    )
+                  else if (widget.settings.homeBottomCardMode == HomeBottomCardMode.vehicleCard)
+                    Flexible(
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: HomeVehicleCard(
                           settings: widget.settings,
                           isVisible: widget.isVisible,
                         ),

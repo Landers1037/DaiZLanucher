@@ -31,18 +31,26 @@ class SettingsPage extends StatefulWidget {
 class _SettingsPageState extends State<SettingsPage> {
   final SystemBridge _systemBridge = SystemBridge();
   final MediaBridge _mediaBridge = MediaBridge();
+  final VehicleBridge _vehicleBridge = VehicleBridge();
   late final TextEditingController _customExtraKeysController;
+  late final TextEditingController _customCanActionsController;
   Timer? _deferredInfoTimer;
   DateTime? _lastDiagnosticsLoadedAt;
+  DateTime? _lastVehicleDiagLoadedAt;
   SystemMemoryInfo? _memoryInfo;
   MediaDiagnostics? _mediaDiagnostics;
+  VehicleDiagnostics? _vehicleDiagnostics;
   bool _hasAudioPermission = false;
+  bool _hasLocationPermission = false;
 
   @override
   void initState() {
     super.initState();
     _customExtraKeysController = TextEditingController(
       text: widget.settings.customArtworkExtraKeysText,
+    );
+    _customCanActionsController = TextEditingController(
+      text: widget.settings.customCanActionsText,
     );
     if (widget.isVisible) {
       _scheduleDeferredInfoLoad();
@@ -53,6 +61,7 @@ class _SettingsPageState extends State<SettingsPage> {
   void dispose() {
     _deferredInfoTimer?.cancel();
     _customExtraKeysController.dispose();
+    _customCanActionsController.dispose();
     super.dispose();
   }
 
@@ -76,10 +85,16 @@ class _SettingsPageState extends State<SettingsPage> {
         if (!mounted || !widget.isVisible) return;
         _loadMemory();
         _loadAudioPermission();
+        _loadLocationPermission();
         final last = _lastDiagnosticsLoadedAt;
         if (last == null ||
             DateTime.now().difference(last) >= const Duration(seconds: 10)) {
           _loadMediaDiagnostics();
+        }
+        final lastVehicle = _lastVehicleDiagLoadedAt;
+        if (lastVehicle == null ||
+            DateTime.now().difference(lastVehicle) >= const Duration(seconds: 10)) {
+          _loadVehicleDiagnostics();
         }
       });
     });
@@ -99,6 +114,76 @@ class _SettingsPageState extends State<SettingsPage> {
   Future<void> _loadAudioPermission() async {
     final granted = await _mediaBridge.hasAudioPermission();
     if (mounted) setState(() => _hasAudioPermission = granted);
+  }
+
+  Future<void> _loadLocationPermission() async {
+    final granted = await _vehicleBridge.hasLocationPermission();
+    if (mounted) setState(() => _hasLocationPermission = granted);
+  }
+
+  Future<void> _loadVehicleDiagnostics() async {
+    final diag = await _vehicleBridge.getDiagnostics();
+    _lastVehicleDiagLoadedAt = DateTime.now();
+    if (mounted) {
+      setState(() {
+        _vehicleDiagnostics = diag;
+        if (diag != null) {
+          _hasLocationPermission = diag.hasLocationPermission;
+        }
+      });
+    }
+  }
+
+  Future<void> _requestLocationPermission() async {
+    final granted = await _vehicleBridge.requestLocationPermission();
+    if (!mounted) return;
+    setState(() => _hasLocationPermission = granted);
+    await _loadVehicleDiagnostics();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          granted ? '已授予定位权限，GPS 车速兜底已就绪' : '未授予定位权限，将仅依赖 CAN 车速',
+        ),
+      ),
+    );
+  }
+
+  Future<void> _toggleGpsSpeedFallback(bool enabled) async {
+    await widget.settings.setGpsSpeedFallbackEnabled(enabled);
+    await _vehicleBridge.setGpsFallbackEnabled(enabled);
+    if (enabled && !_hasLocationPermission) {
+      await _requestLocationPermission();
+    } else {
+      await _loadVehicleDiagnostics();
+    }
+  }
+
+  Future<void> _saveCustomCanActions() async {
+    await widget.settings.setCustomCanActions(_customCanActionsController.text);
+    _customCanActionsController.text = widget.settings.customCanActionsText;
+    await _vehicleBridge.setCustomActions(widget.settings.customCanActions);
+    await _loadVehicleDiagnostics();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('已更新自定义 CAN 广播监听列表')),
+    );
+  }
+
+  Future<void> _showVehicleDiagnosticsDialog() async {
+    await _loadVehicleDiagnostics();
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (_) => _VehicleDiagnosticsDialog(
+        vehicleBridge: _vehicleBridge,
+        initialDiagnostics: _vehicleDiagnostics,
+        accent: widget.settings.theme.accent,
+        surfaceColor: widget.settings.theme.surfaceCard,
+        cornerRadius: widget.settings.cornerRadius,
+      ),
+    );
+    await _loadVehicleDiagnostics();
   }
 
   Future<void> _requestAudioPermission() async {
@@ -292,6 +377,7 @@ class _SettingsPageState extends State<SettingsPage> {
       (_) => _buildHomeCarModelSettingsCard(s, accent),
       (_) => _buildArtworkSettingsCard(s, accent),
       (_) => _buildMediaDiagnosticsCard(s, accent),
+      (_) => _buildVehicleDiagnosticsCard(s, accent),
     ];
 
     return Container(
@@ -1030,63 +1116,224 @@ class _SettingsPageState extends State<SettingsPage> {
             style: TextStyle(color: Colors.white.withValues(alpha: 0.68), fontSize: 12.5),
           ),
           const SizedBox(height: 12),
-          Row(
-            children: HomeBottomCardMode.values.map((mode) {
-              final selected = mode == s.homeBottomCardMode;
-              final isLast = mode == HomeBottomCardMode.values.last;
-              return Expanded(
-                child: Padding(
-                  padding: EdgeInsets.only(right: isLast ? 0 : 10),
-                  child: InkWell(
-                    key: ValueKey('home-card-mode-${mode.key}'),
-                    onTap: () => s.setHomeBottomCardMode(mode),
-                    borderRadius: BorderRadius.circular(s.cornerRadius),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-                      decoration: BoxDecoration(
-                        color: selected
-                            ? accent.withValues(alpha: 0.18)
-                            : Colors.white.withValues(alpha: 0.05),
-                        borderRadius: BorderRadius.circular(s.cornerRadius),
-                        border: Border.all(
-                          color: selected ? accent : Colors.white.withValues(alpha: 0.12),
-                          width: selected ? 1.5 : 1,
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: HomeBottomCardMode.values.map((mode) {
+                final selected = mode == s.homeBottomCardMode;
+                final isLast = mode == HomeBottomCardMode.values.last;
+                return Expanded(
+                  child: Padding(
+                    padding: EdgeInsets.only(right: isLast ? 0 : 10),
+                    child: InkWell(
+                      key: ValueKey('home-card-mode-${mode.key}'),
+                      onTap: () => s.setHomeBottomCardMode(mode),
+                      borderRadius: BorderRadius.circular(s.cornerRadius),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+                        decoration: BoxDecoration(
+                          color: selected
+                              ? accent.withValues(alpha: 0.18)
+                              : Colors.white.withValues(alpha: 0.05),
+                          borderRadius: BorderRadius.circular(s.cornerRadius),
+                          border: Border.all(
+                            color: selected ? accent : Colors.white.withValues(alpha: 0.12),
+                            width: selected ? 1.5 : 1,
+                          ),
                         ),
-                      ),
-                      child: Column(
-                        children: [
-                          Icon(
-                            switch (mode) {
-                              HomeBottomCardMode.quickApps => Icons.apps_rounded,
-                              HomeBottomCardMode.musicCard => Icons.album_rounded,
-                            },
-                            color: selected ? accent : Colors.white60,
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            mode.label,
-                            style: TextStyle(
-                              color: Colors.white,
-                              fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
-                              fontSize: 14,
+                        child: Column(
+                          children: [
+                            Icon(
+                              switch (mode) {
+                                HomeBottomCardMode.quickApps => Icons.apps_rounded,
+                                HomeBottomCardMode.musicCard => Icons.album_rounded,
+                                HomeBottomCardMode.vehicleCard => Icons.directions_car_filled_rounded,
+                              },
+                              color: selected ? accent : Colors.white60,
                             ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            mode.description,
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              color: Colors.white.withValues(alpha: 0.62),
-                              fontSize: 11.5,
+                            const SizedBox(height: 8),
+                            Text(
+                              mode.label,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                                fontSize: 13.5,
+                              ),
                             ),
-                          ),
-                        ],
+                            const SizedBox(height: 4),
+                            Text(
+                              mode.description,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: Colors.white.withValues(alpha: 0.62),
+                                fontSize: 11.5,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
+                );
+              }).toList(),
+            ),
+          ),
+          const SizedBox(height: 14),
+          _buildVehicleCardItemToggles(s, accent),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildVehicleCardItemToggles(LauncherSettingsController s, Color accent) {
+    final innerRadius = (s.cornerRadius - 4).clamp(6.0, 20.0);
+    final hasAnyDisabled = VehicleCardItem.values.any(
+      (item) => !s.isVehicleCardItemVisible(item),
+    );
+
+    return Container(
+      key: const ValueKey('vehicle-card-items-panel'),
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.04),
+        borderRadius: BorderRadius.circular(innerRadius),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.tune_rounded, size: 17, color: accent),
+              const SizedBox(width: 6),
+              const Expanded(
+                child: Text(
+                  '车辆信息卡片显示项',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
+              ),
+              if (hasAnyDisabled)
+                TextButton(
+                  key: const ValueKey('vehicle-items-reset'),
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  ),
+                  onPressed: s.resetVehicleCardItemsVisible,
+                  child: const Text('全部开启', style: TextStyle(fontSize: 12)),
+                ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            s.homeBottomCardMode == HomeBottomCardMode.vehicleCard
+                ? '可自由开启或关闭主页「车辆信息卡片」中展示的各项数据'
+                : '可提前配置主页「车辆信息卡片」要展示的数据项（切换为车辆信息卡片后生效）',
+            style: TextStyle(
+              color: Colors.white.withValues(alpha: 0.6),
+              fontSize: 11.5,
+            ),
+          ),
+          const SizedBox(height: 10),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final twoCols = constraints.maxWidth >= 500;
+              final tileWidth = twoCols
+                  ? (constraints.maxWidth - 10) / 2
+                  : constraints.maxWidth;
+              return Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                children: VehicleCardItem.values.map((item) {
+                  final enabled = s.isVehicleCardItemVisible(item);
+                  final icon = switch (item) {
+                    VehicleCardItem.speed => Icons.speed_rounded,
+                    VehicleCardItem.gear => Icons.settings_input_component_rounded,
+                    VehicleCardItem.doors => Icons.sensor_door_outlined,
+                    VehicleCardItem.voltage => Icons.battery_charging_full_rounded,
+                    VehicleCardItem.rpm => Icons.av_timer_rounded,
+                    VehicleCardItem.outdoorTemp => Icons.thermostat_rounded,
+                    VehicleCardItem.fuelConsumption => Icons.local_gas_station_rounded,
+                    VehicleCardItem.mileage => Icons.route_rounded,
+                  };
+                  return SizedBox(
+                    width: tileWidth,
+                    child: InkWell(
+                      key: ValueKey('vehicle-item-tile-${item.key}'),
+                      onTap: () => s.setVehicleCardItemVisible(item, !enabled),
+                      borderRadius: BorderRadius.circular(
+                        (innerRadius - 2).clamp(6.0, 14.0),
+                      ),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: enabled
+                              ? accent.withValues(alpha: 0.1)
+                              : Colors.white.withValues(alpha: 0.03),
+                          borderRadius: BorderRadius.circular(
+                            (innerRadius - 2).clamp(6.0, 14.0),
+                          ),
+                          border: Border.all(
+                            color: enabled
+                                ? accent.withValues(alpha: 0.36)
+                                : Colors.white.withValues(alpha: 0.08),
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              icon,
+                              size: 18,
+                              color: enabled ? accent : Colors.white38,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    item.label,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: enabled ? Colors.white : Colors.white60,
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  Text(
+                                    item.description,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: Colors.white.withValues(alpha: 0.5),
+                                      fontSize: 11,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Switch.adaptive(
+                              key: ValueKey('vehicle-item-switch-${item.key}'),
+                              value: enabled,
+                              activeTrackColor: accent,
+                              onChanged: (v) => s.setVehicleCardItemVisible(item, v),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                }).toList(),
               );
-            }).toList(),
+            },
           ),
         ],
       ),
@@ -1916,6 +2163,186 @@ class _SettingsPageState extends State<SettingsPage> {
               icon: const Icon(Icons.bug_report_outlined, size: 17),
               label: const Text('打开媒体诊断详情'),
             ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildVehicleDiagnosticsCard(LauncherSettingsController s, Color accent) {
+    final diag = _vehicleDiagnostics;
+    final innerRadius = (s.cornerRadius - 4).clamp(6.0, 20.0);
+    final snap = diag?.snapshot ?? VehicleSnapshot.empty();
+    final speedDisplay = snap.speedKmh != null
+        ? '${snap.speedKmh!.round()} km/h (${snap.speedSource.toUpperCase()})'
+        : '-- km/h';
+
+    return CarSurfaceCard(
+      settings: s,
+      enableBlur: false,
+      clipBehavior: Clip.none,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              _SectionTitle(
+                icon: Icons.directions_car_filled_rounded,
+                title: '车辆 CAN 探测与诊断（K2001N / 睿志诚）',
+                accent: accent,
+              ),
+              const Spacer(),
+              IconButton(
+                tooltip: '刷新车辆 CAN 诊断',
+                onPressed: _loadVehicleDiagnostics,
+                icon: Icon(Icons.refresh_rounded, size: 18, color: accent),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            '只读监听 K2001N 系统 CAN 广播、SystemProperties 与睿志诚 0x2E 帧，绝不占用 MCU 串口；无 CAN 车速时支持 GPS 车速兜底。',
+            style: TextStyle(color: Colors.white.withValues(alpha: 0.68), fontSize: 12.5),
+          ),
+          const SizedBox(height: 6),
+          SwitchListTile.adaptive(
+            key: const ValueKey('gps-speed-fallback-switch'),
+            contentPadding: EdgeInsets.zero,
+            title: const Text('GPS 车速兜底', style: TextStyle(color: Colors.white)),
+            subtitle: Text(
+              _hasLocationPermission
+                  ? '已授予定位权限：CAN 未上报车速时自动用 GPS 补齐'
+                  : '开启后若 CAN 盒无车速报文，可通过车机 GPS 获取实时车速',
+              style: TextStyle(color: Colors.white.withValues(alpha: 0.62), fontSize: 12),
+            ),
+            value: s.gpsSpeedFallbackEnabled,
+            activeTrackColor: accent,
+            onChanged: _toggleGpsSpeedFallback,
+          ),
+          Row(
+            children: [
+              Text(
+                _hasLocationPermission ? '定位权限：已授权' : '定位权限：未授权',
+                style: TextStyle(
+                  color: _hasLocationPermission ? const Color(0xFF34D399) : Colors.white70,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const Spacer(),
+              FilledButton.tonalIcon(
+                key: const ValueKey('request-location-permission'),
+                onPressed: _requestLocationPermission,
+                icon: const Icon(Icons.gps_fixed_rounded, size: 16),
+                label: Text(_hasLocationPermission ? '重新检测定位' : '授权定位权限'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.05),
+              borderRadius: BorderRadius.circular(innerRadius),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  diag == null
+                      ? '当前环境暂无原生车辆数据（请在 K2001N Android 车机上查看实时抓包）'
+                      : '广播接收：${diag.receiverRegistered ? "已注册(${diag.listeningActionCount}路)" : "未启动"} · '
+                          '收包计数：${diag.receivedBroadcastCount} · '
+                          '系统 CAN 包：${diag.detectedCanPackages.length}',
+                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                ),
+                if (diag != null) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    '当前解析：车速 $speedDisplay · 挡位 ${snap.effectiveGearLabel} · '
+                    '电压 ${snap.batteryVoltage != null ? "${snap.batteryVoltage!.toStringAsFixed(1)}V" : "--"} · '
+                    '转速 ${snap.rpm ?? "--"}',
+                    style: TextStyle(color: accent, fontSize: 12.5, fontWeight: FontWeight.w600),
+                  ),
+                  if (diag.lastBroadcastAction.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      '最近广播：${diag.lastBroadcastAction}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: Colors.white.withValues(alpha: 0.72), fontSize: 12),
+                    ),
+                  ],
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          const Text(
+            '自定义追加监听的 CAN 广播 Action（逗号或换行分隔）',
+            style: TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  key: const ValueKey('custom-can-actions-input'),
+                  controller: _customCanActionsController,
+                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    hintText: '例如：com.nwd.canbus.DATA, com.xyauto.CAR_INFO',
+                    hintStyle: TextStyle(color: Colors.white.withValues(alpha: 0.4), fontSize: 12.5),
+                    filled: true,
+                    fillColor: Colors.white.withValues(alpha: 0.06),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(innerRadius),
+                      borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.14)),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(innerRadius),
+                      borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.14)),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(innerRadius),
+                      borderSide: BorderSide(color: accent),
+                    ),
+                  ),
+                  onSubmitted: (_) => _saveCustomCanActions(),
+                ),
+              ),
+              const SizedBox(width: 8),
+              FilledButton.tonal(
+                key: const ValueKey('save-custom-can-actions'),
+                onPressed: _saveCustomCanActions,
+                child: const Text('保存 Action'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              TextButton.icon(
+                key: const ValueKey('clear-vehicle-logs'),
+                onPressed: () async {
+                  await _vehicleBridge.clearLogs();
+                  await _loadVehicleDiagnostics();
+                },
+                icon: const Icon(Icons.delete_outline_rounded, size: 17),
+                label: const Text('清空日志'),
+              ),
+              const SizedBox(width: 8),
+              FilledButton.tonalIcon(
+                key: const ValueKey('open-vehicle-diagnostics'),
+                onPressed: _showVehicleDiagnosticsDialog,
+                icon: const Icon(Icons.developer_board_rounded, size: 17),
+                label: const Text('打开 CAN 诊断详情'),
+              ),
+            ],
           ),
         ],
       ),
@@ -3006,4 +3433,211 @@ class _DiagLine extends StatelessWidget {
 
 extension _DiagStringExt on String {
   String ifEmpty(String fallback) => isEmpty ? fallback : this;
+}
+
+class _VehicleDiagnosticsDialog extends StatefulWidget {
+  const _VehicleDiagnosticsDialog({
+    required this.vehicleBridge,
+    required this.initialDiagnostics,
+    required this.accent,
+    required this.surfaceColor,
+    required this.cornerRadius,
+  });
+
+  final VehicleBridge vehicleBridge;
+  final VehicleDiagnostics? initialDiagnostics;
+  final Color accent;
+  final Color surfaceColor;
+  final double cornerRadius;
+
+  @override
+  State<_VehicleDiagnosticsDialog> createState() => _VehicleDiagnosticsDialogState();
+}
+
+class _VehicleDiagnosticsDialogState extends State<_VehicleDiagnosticsDialog> {
+  VehicleDiagnostics? _diag;
+  bool _loading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _diag = widget.initialDiagnostics;
+    _refresh();
+  }
+
+  Future<void> _refresh() async {
+    if (mounted) setState(() => _loading = true);
+    final latest = await widget.vehicleBridge.getDiagnostics();
+    if (!mounted) return;
+    setState(() {
+      _diag = latest ?? _diag;
+      _loading = false;
+    });
+  }
+
+  Future<void> _clearLogs() async {
+    await widget.vehicleBridge.clearLogs();
+    await _refresh();
+  }
+
+  Future<void> _copyReport() async {
+    final report = _diag?.reportText ?? '';
+    if (report.isEmpty) return;
+    await Clipboard.setData(ClipboardData(text: report));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('已复制 K2001N CAN 诊断报告')),
+    );
+  }
+
+  String _formatTs(int ms) {
+    if (ms <= 0) return '--:--:--';
+    final dt = DateTime.fromMillisecondsSinceEpoch(ms);
+    return '${dt.hour.toString().padLeft(2, '0')}:'
+        '${dt.minute.toString().padLeft(2, '0')}:'
+        '${dt.second.toString().padLeft(2, '0')}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final diag = _diag;
+    final screen = MediaQuery.of(context).size;
+    final maxWidth = (screen.width - 48).clamp(320.0, 740.0);
+    final maxHeight = (screen.height - 140).clamp(220.0, 520.0);
+
+    return AlertDialog(
+      backgroundColor: widget.surfaceColor,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(widget.cornerRadius),
+      ),
+      title: Row(
+        children: [
+          Icon(Icons.developer_board_rounded, color: widget.accent, size: 22),
+          const SizedBox(width: 8),
+          const Expanded(
+            child: Text(
+              'K2001N / 睿志诚 CAN 诊断详情',
+              style: TextStyle(color: Colors.white, fontSize: 18),
+            ),
+          ),
+          if (_loading)
+            SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(strokeWidth: 2, color: widget.accent),
+            )
+          else
+            IconButton(
+              tooltip: '刷新',
+              onPressed: _refresh,
+              icon: Icon(Icons.refresh_rounded, color: widget.accent, size: 20),
+            ),
+        ],
+      ),
+      content: SizedBox(
+        width: maxWidth,
+        height: maxHeight,
+        child: diag == null
+            ? const Center(
+                child: Text(
+                  '未获取到车辆诊断数据，请点击右上角刷新重试',
+                  style: TextStyle(color: Colors.white70),
+                ),
+              )
+            : SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _DiagBlock(
+                      title: '1. 当前解析状态快照',
+                      accent: widget.accent,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _DiagLine('广播接收器', diag.receiverRegistered ? '已注册 (${diag.listeningActionCount} 路)' : '未注册'),
+                          _DiagLine('CAN 活跃来源', diag.activeSource.ifEmpty('暂无命中')),
+                          _DiagLine('车速', diag.snapshot.speedKmh != null ? '${diag.snapshot.speedKmh} km/h (${diag.snapshot.speedSource})' : '--'),
+                          _DiagLine('挡位 / 倒车', '${diag.snapshot.effectiveGearLabel} / 倒车=${diag.snapshot.isReverse}'),
+                          _DiagLine(
+                            '车门状态',
+                            diag.snapshot.hasAnyOpenDoor
+                                ? '未关：${diag.snapshot.openDoorsList.join(' · ')}'
+                                : (diag.snapshot.hasDoorData ? '全部已关' : '暂无车门报文'),
+                          ),
+                          _DiagLine('电瓶电压 / 转速', '${diag.snapshot.batteryVoltage ?? "--"} V / ${diag.snapshot.rpm ?? "--"} rpm'),
+                          _DiagLine('室外温度 / 油耗', '${diag.snapshot.outdoorTempC ?? "--"} °C / ${diag.snapshot.fuelConsumption ?? "--"} L/100km'),
+                          _DiagLine('GPS 兜底状态', '开关=${diag.gpsFallbackEnabled}, 权限=${diag.hasLocationPermission}, 运行=${diag.gpsActive}'),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    _DiagBlock(
+                      title: '2. 系统 CAN/MCU 包名 (${diag.detectedCanPackages.length})',
+                      accent: widget.accent,
+                      child: diag.detectedCanPackages.isEmpty
+                          ? const Text('未扫描到已知 CAN/MCU 系统包名', style: TextStyle(color: Colors.white60, fontSize: 12))
+                          : Text(
+                              diag.detectedCanPackages.join('\n'),
+                              style: const TextStyle(color: Colors.white70, fontSize: 12),
+                            ),
+                    ),
+                    const SizedBox(height: 10),
+                    _DiagBlock(
+                      title: '3. 只读 SystemProperties (${diag.systemProperties.length})',
+                      accent: widget.accent,
+                      child: diag.systemProperties.isEmpty
+                          ? const Text('未读取到匹配属性', style: TextStyle(color: Colors.white60, fontSize: 12))
+                          : Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: diag.systemProperties.entries
+                                  .map((e) => _DiagLine(e.key, e.value))
+                                  .toList(),
+                            ),
+                    ),
+                    const SizedBox(height: 10),
+                    _DiagBlock(
+                      title: '4. 最近捕获广播与睿志诚 0x2E 报文 (${diag.logs.length})',
+                      accent: widget.accent,
+                      child: diag.logs.isEmpty
+                          ? const Text(
+                              '暂无捕获记录。可在车机上尝试开关车门、挂倒挡或打开原车车辆信息App 后刷新查看。',
+                              style: TextStyle(color: Colors.white60, fontSize: 12),
+                            )
+                          : Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: diag.logs.take(30).map((entry) {
+                                return Padding(
+                                  padding: const EdgeInsets.only(bottom: 6),
+                                  child: Text(
+                                    '[${_formatTs(entry.timestampMs)}][${entry.source}] ${entry.action}\n'
+                                    '${entry.summary}${entry.hex.isNotEmpty ? "\nHEX: ${entry.hex}" : ""}',
+                                    style: const TextStyle(color: Colors.white70, fontSize: 11.5),
+                                  ),
+                                );
+                              }).toList(),
+                            ),
+                    ),
+                  ],
+                ),
+              ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _clearLogs,
+          child: const Text('清空日志'),
+        ),
+        if (diag != null && diag.reportText.isNotEmpty)
+          TextButton.icon(
+            key: const ValueKey('copy-vehicle-diag-report'),
+            onPressed: _copyReport,
+            icon: const Icon(Icons.copy_rounded, size: 16),
+            label: const Text('复制诊断'),
+          ),
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('关闭'),
+        ),
+      ],
+    );
+  }
 }

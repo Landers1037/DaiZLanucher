@@ -834,3 +834,305 @@ class SystemBridge {
     }
   }
 }
+
+class VehicleSnapshot {
+  const VehicleSnapshot({
+    required this.canConnected,
+    required this.activeSource,
+    required this.speedKmh,
+    required this.speedSource,
+    required this.gear,
+    required this.isReverse,
+    required this.frontLeftDoor,
+    required this.frontRightDoor,
+    required this.rearLeftDoor,
+    required this.rearRightDoor,
+    required this.trunkOpen,
+    required this.hoodOpen,
+    required this.rpm,
+    required this.batteryVoltage,
+    required this.fuelConsumption,
+    required this.fuelLevelPercent,
+    required this.mileageKm,
+    required this.outdoorTempC,
+    required this.updatedAtMs,
+  });
+
+  factory VehicleSnapshot.empty() => const VehicleSnapshot(
+        canConnected: false,
+        activeSource: '',
+        speedKmh: null,
+        speedSource: 'none',
+        gear: null,
+        isReverse: false,
+        frontLeftDoor: null,
+        frontRightDoor: null,
+        rearLeftDoor: null,
+        rearRightDoor: null,
+        trunkOpen: null,
+        hoodOpen: null,
+        rpm: null,
+        batteryVoltage: null,
+        fuelConsumption: null,
+        fuelLevelPercent: null,
+        mileageKm: null,
+        outdoorTempC: null,
+        updatedAtMs: 0,
+      );
+
+  factory VehicleSnapshot.fromMap(Map<dynamic, dynamic> map) {
+    bool? optBool(String key) {
+      final v = map[key];
+      return v is bool ? v : null;
+    }
+
+    return VehicleSnapshot(
+      canConnected: map['canConnected'] as bool? ?? false,
+      activeSource: map['activeSource'] as String? ?? '',
+      speedKmh: (map['speedKmh'] as num?)?.toDouble(),
+      speedSource: map['speedSource'] as String? ?? 'none',
+      gear: map['gear'] as String?,
+      isReverse: map['isReverse'] as bool? ?? false,
+      frontLeftDoor: optBool('frontLeftDoor'),
+      frontRightDoor: optBool('frontRightDoor'),
+      rearLeftDoor: optBool('rearLeftDoor'),
+      rearRightDoor: optBool('rearRightDoor'),
+      trunkOpen: optBool('trunkOpen'),
+      hoodOpen: optBool('hoodOpen'),
+      rpm: (map['rpm'] as num?)?.toInt(),
+      batteryVoltage: (map['batteryVoltage'] as num?)?.toDouble(),
+      fuelConsumption: (map['fuelConsumption'] as num?)?.toDouble(),
+      fuelLevelPercent: (map['fuelLevelPercent'] as num?)?.toInt(),
+      mileageKm: (map['mileageKm'] as num?)?.toDouble(),
+      outdoorTempC: (map['outdoorTempC'] as num?)?.toDouble(),
+      updatedAtMs: (map['updatedAtMs'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  final bool canConnected;
+  final String activeSource;
+  final double? speedKmh;
+  final String speedSource; // 'can' | 'gps' | 'none'
+  final String? gear;
+  final bool isReverse;
+  final bool? frontLeftDoor;
+  final bool? frontRightDoor;
+  final bool? rearLeftDoor;
+  final bool? rearRightDoor;
+  final bool? trunkOpen;
+  final bool? hoodOpen;
+  final int? rpm;
+  final double? batteryVoltage;
+  final double? fuelConsumption;
+  final int? fuelLevelPercent;
+  final double? mileageKm;
+  final double? outdoorTempC;
+  final int updatedAtMs;
+
+  bool get hasDoorData =>
+      frontLeftDoor != null ||
+      frontRightDoor != null ||
+      rearLeftDoor != null ||
+      rearRightDoor != null ||
+      trunkOpen != null ||
+      hoodOpen != null;
+
+  List<String> get openDoorsList {
+    final open = <String>[];
+    if (frontLeftDoor == true) open.add('主驾门');
+    if (frontRightDoor == true) open.add('副驾门');
+    if (rearLeftDoor == true) open.add('左后门');
+    if (rearRightDoor == true) open.add('右后门');
+    if (trunkOpen == true) open.add('后备箱');
+    if (hoodOpen == true) open.add('前机盖');
+    return open;
+  }
+
+  bool get hasAnyOpenDoor => openDoorsList.isNotEmpty;
+
+  String get effectiveGearLabel {
+    final g = gear?.trim() ?? '';
+    if (g.isNotEmpty) return g;
+    if (isReverse) return 'R';
+    return '--';
+  }
+}
+
+class CanLogEntry {
+  const CanLogEntry({
+    required this.timestampMs,
+    required this.source,
+    required this.action,
+    required this.summary,
+    required this.hex,
+  });
+
+  factory CanLogEntry.fromMap(Map<dynamic, dynamic> map) {
+    return CanLogEntry(
+      timestampMs: (map['timestampMs'] as num?)?.toInt() ?? 0,
+      source: map['source'] as String? ?? '',
+      action: map['action'] as String? ?? '',
+      summary: map['summary'] as String? ?? '',
+      hex: map['hex'] as String? ?? '',
+    );
+  }
+
+  final int timestampMs;
+  final String source;
+  final String action;
+  final String summary;
+  final String hex;
+}
+
+class VehicleDiagnostics {
+  const VehicleDiagnostics({
+    required this.receiverRegistered,
+    required this.listeningActionCount,
+    required this.customActions,
+    required this.gpsFallbackEnabled,
+    required this.hasLocationPermission,
+    required this.gpsActive,
+    required this.canConnected,
+    required this.activeSource,
+    required this.lastBroadcastAction,
+    required this.lastFrameHex,
+    required this.receivedBroadcastCount,
+    required this.detectedCanPackages,
+    required this.systemProperties,
+    required this.snapshot,
+    required this.logs,
+    required this.reportText,
+  });
+
+  factory VehicleDiagnostics.fromMap(Map<dynamic, dynamic> map) {
+    final rawProps = map['systemProperties'] as Map<dynamic, dynamic>? ?? const {};
+    final props = <String, String>{};
+    for (final entry in rawProps.entries) {
+      props[entry.key.toString()] = entry.value?.toString() ?? '';
+    }
+    final rawSnap = map['snapshot'] as Map<dynamic, dynamic>?;
+    return VehicleDiagnostics(
+      receiverRegistered: map['receiverRegistered'] as bool? ?? false,
+      listeningActionCount: (map['listeningActionCount'] as num?)?.toInt() ?? 0,
+      customActions: (map['customActions'] as List<dynamic>? ?? const [])
+          .map((e) => e.toString())
+          .toList(growable: false),
+      gpsFallbackEnabled: map['gpsFallbackEnabled'] as bool? ?? true,
+      hasLocationPermission: map['hasLocationPermission'] as bool? ?? false,
+      gpsActive: map['gpsActive'] as bool? ?? false,
+      canConnected: map['canConnected'] as bool? ?? false,
+      activeSource: map['activeSource'] as String? ?? '',
+      lastBroadcastAction: map['lastBroadcastAction'] as String? ?? '',
+      lastFrameHex: map['lastFrameHex'] as String? ?? '',
+      receivedBroadcastCount: (map['receivedBroadcastCount'] as num?)?.toInt() ?? 0,
+      detectedCanPackages: (map['detectedCanPackages'] as List<dynamic>? ?? const [])
+          .map((e) => e.toString())
+          .toList(growable: false),
+      systemProperties: props,
+      snapshot: rawSnap != null ? VehicleSnapshot.fromMap(rawSnap) : VehicleSnapshot.empty(),
+      logs: (map['logs'] as List<dynamic>? ?? const [])
+          .whereType<Map>()
+          .map(CanLogEntry.fromMap)
+          .toList(growable: false),
+      reportText: map['reportText'] as String? ?? '',
+    );
+  }
+
+  final bool receiverRegistered;
+  final int listeningActionCount;
+  final List<String> customActions;
+  final bool gpsFallbackEnabled;
+  final bool hasLocationPermission;
+  final bool gpsActive;
+  final bool canConnected;
+  final String activeSource;
+  final String lastBroadcastAction;
+  final String lastFrameHex;
+  final int receivedBroadcastCount;
+  final List<String> detectedCanPackages;
+  final Map<String, String> systemProperties;
+  final VehicleSnapshot snapshot;
+  final List<CanLogEntry> logs;
+  final String reportText;
+}
+
+class VehicleBridge {
+  static const _method = MethodChannel('daiz_launcher/vehicle');
+  static const _events = EventChannel('daiz_launcher/vehicle_stream');
+
+  static StreamController<VehicleSnapshot>? _controller;
+  static StreamSubscription<dynamic>? _nativeSub;
+
+  Stream<VehicleSnapshot> get snapshotStream => _ensureStream();
+
+  static Stream<VehicleSnapshot> _ensureStream() {
+    _controller ??= StreamController<VehicleSnapshot>.broadcast(
+      onListen: _listenNative,
+      onCancel: _cancelNative,
+    );
+    return _controller!.stream;
+  }
+
+  static void _listenNative() {
+    _nativeSub ??= _events.receiveBroadcastStream().listen(
+      (event) {
+        if (event is Map) {
+          _controller?.add(VehicleSnapshot.fromMap(event));
+        }
+      },
+      onError: (_) {},
+    );
+  }
+
+  static void _cancelNative() {
+    _nativeSub?.cancel();
+    _nativeSub = null;
+  }
+
+  Future<VehicleSnapshot> getSnapshot() async {
+    try {
+      final res = await _method.invokeMapMethod<dynamic, dynamic>('getSnapshot');
+      if (res == null) return VehicleSnapshot.empty();
+      return VehicleSnapshot.fromMap(res);
+    } on MissingPluginException {
+      return VehicleSnapshot.empty();
+    } on PlatformException {
+      return VehicleSnapshot.empty();
+    }
+  }
+
+  Future<VehicleDiagnostics?> getDiagnostics() async {
+    try {
+      final res = await _method.invokeMapMethod<dynamic, dynamic>('getDiagnostics');
+      if (res == null) return null;
+      return VehicleDiagnostics.fromMap(res);
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  Future<bool> clearLogs() async =>
+      (await _invokeSafely<bool>(_method, 'clearLogs')) ?? false;
+
+  Future<bool> setCustomActions(List<String> actions) async =>
+      (await _invokeSafely<bool>(_method, 'setCustomActions', {
+            'actions': actions,
+          })) ??
+      false;
+
+  Future<bool> setGpsFallbackEnabled(bool enabled) async =>
+      (await _invokeSafely<bool>(_method, 'setGpsFallbackEnabled', {
+            'enabled': enabled,
+          })) ??
+      false;
+
+  Future<bool> hasLocationPermission() async =>
+      (await _invokeSafely<bool>(_method, 'hasLocationPermission')) ?? false;
+
+  Future<bool> requestLocationPermission() async {
+    SystemBridge.markInternalActivity();
+    return (await _invokeSafely<bool>(_method, 'requestLocationPermission')) ?? false;
+  }
+}

@@ -11,6 +11,7 @@ import com.daiz.daiz_launcher.filament.Car3dRenderer
 import com.daiz.daiz_launcher.media.AudioSpectrumMonitor
 import com.daiz.daiz_launcher.media.CarMediaNotificationService
 import com.daiz.daiz_launcher.network.WifiStatusMonitor
+import com.daiz.daiz_launcher.vehicle.CanBusMonitor
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -23,18 +24,21 @@ class MainActivity : FlutterActivity() {
         private const val REQ_PICK_WALLPAPER = 4101
         private const val REQ_PICK_GLB = 4102
         private const val REQ_RECORD_AUDIO = 4103
+        private const val REQ_LOCATION_PERMISSION = 4104
     }
 
     private var car3dRenderer: Car3dRenderer? = null
     private lateinit var appLibraryManager: AppLibraryManager
     private lateinit var wifiStatusMonitor: WifiStatusMonitor
     private lateinit var audioSpectrumMonitor: AudioSpectrumMonitor
+    private lateinit var canBusMonitor: CanBusMonitor
     private val ioExecutor = Executors.newSingleThreadExecutor()
 
     private var pendingWallpaperResult: MethodChannel.Result? = null
     private var pendingWallpaperTargetKey: String = "home"
     private var pendingGlbResult: MethodChannel.Result? = null
     private var pendingAudioPermissionResult: MethodChannel.Result? = null
+    private var pendingLocationPermissionResult: MethodChannel.Result? = null
     private var systemChannel: MethodChannel? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -42,6 +46,7 @@ class MainActivity : FlutterActivity() {
         appLibraryManager = AppLibraryManager(applicationContext)
         wifiStatusMonitor = WifiStatusMonitor(applicationContext)
         audioSpectrumMonitor = AudioSpectrumMonitor(applicationContext)
+        canBusMonitor = CanBusMonitor(applicationContext)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -54,6 +59,9 @@ class MainActivity : FlutterActivity() {
         }
         if (!::audioSpectrumMonitor.isInitialized) {
             audioSpectrumMonitor = AudioSpectrumMonitor(applicationContext)
+        }
+        if (!::canBusMonitor.isInitialized) {
+            canBusMonitor = CanBusMonitor(applicationContext)
         }
 
         val messenger = flutterEngine.dartExecutor.binaryMessenger
@@ -331,6 +339,69 @@ class MainActivity : FlutterActivity() {
                 }
             }
         )
+
+        // 4. K2001N / 睿志诚 CAN 车辆信息通道
+        MethodChannel(messenger, "daiz_launcher/vehicle").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "getSnapshot" -> {
+                    result.success(canBusMonitor.getSnapshot())
+                }
+                "getDiagnostics" -> {
+                    ioExecutor.execute {
+                        val diag = canBusMonitor.getDiagnostics()
+                        runOnUiThread { result.success(diag) }
+                    }
+                }
+                "clearLogs" -> {
+                    result.success(canBusMonitor.clearLogs())
+                }
+                "setCustomActions" -> {
+                    val raw = call.argument<List<*>>("actions").orEmpty().mapNotNull { it?.toString() }
+                    result.success(canBusMonitor.setCustomActions(raw))
+                }
+                "setGpsFallbackEnabled" -> {
+                    val enabled = call.argument<Boolean>("enabled") ?: true
+                    result.success(canBusMonitor.setGpsFallbackEnabled(enabled))
+                }
+                "hasLocationPermission" -> {
+                    result.success(canBusMonitor.hasLocationPermission())
+                }
+                "requestLocationPermission" -> {
+                    if (canBusMonitor.hasLocationPermission()) {
+                        canBusMonitor.onLocationPermissionUpdated()
+                        result.success(true)
+                        return@setMethodCallHandler
+                    }
+                    if (pendingLocationPermissionResult != null) {
+                        result.error("BUSY", "Location permission request already active", null)
+                        return@setMethodCallHandler
+                    }
+                    pendingLocationPermissionResult = result
+                    requestPermissions(
+                        arrayOf(
+                            Manifest.permission.ACCESS_FINE_LOCATION,
+                            Manifest.permission.ACCESS_COARSE_LOCATION,
+                        ),
+                        REQ_LOCATION_PERMISSION
+                    )
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        EventChannel(messenger, "daiz_launcher/vehicle_stream").setStreamHandler(
+            object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    canBusMonitor.setListener { snapshot ->
+                        events?.success(snapshot)
+                    }
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    canBusMonitor.setListener(null)
+                }
+            }
+        )
     }
 
     @Suppress("DEPRECATION")
@@ -393,12 +464,21 @@ class MainActivity : FlutterActivity() {
         grantResults: IntArray,
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode != REQ_RECORD_AUDIO) return
-        val pending = pendingAudioPermissionResult
-        pendingAudioPermissionResult = null
-        val granted = grantResults.isNotEmpty() &&
-            grantResults[0] == PackageManager.PERMISSION_GRANTED
-        pending?.success(granted)
+        if (requestCode == REQ_RECORD_AUDIO) {
+            val pending = pendingAudioPermissionResult
+            pendingAudioPermissionResult = null
+            val granted = grantResults.isNotEmpty() &&
+                grantResults[0] == PackageManager.PERMISSION_GRANTED
+            pending?.success(granted)
+        } else if (requestCode == REQ_LOCATION_PERMISSION) {
+            val pending = pendingLocationPermissionResult
+            pendingLocationPermissionResult = null
+            val granted = grantResults.any { it == PackageManager.PERMISSION_GRANTED }
+            if (::canBusMonitor.isInitialized) {
+                canBusMonitor.onLocationPermissionUpdated()
+            }
+            pending?.success(granted)
+        }
     }
 
     override fun onStop() {
@@ -432,6 +512,12 @@ class MainActivity : FlutterActivity() {
         }
         pendingAudioPermissionResult?.success(false)
         pendingAudioPermissionResult = null
+        pendingLocationPermissionResult?.success(false)
+        pendingLocationPermissionResult = null
+        if (::canBusMonitor.isInitialized) {
+            canBusMonitor.setListener(null)
+            canBusMonitor.stop()
+        }
         if (::wifiStatusMonitor.isInitialized) {
             wifiStatusMonitor.setListener(null)
             wifiStatusMonitor.stop()

@@ -198,7 +198,8 @@ enum AppLibraryLayoutMode {
 
 enum HomeBottomCardMode {
   quickApps('quick_apps', '快捷APP', '主页右下角展示高德地图、酷我音乐与分屏桌面快捷入口'),
-  musicCard('music_card', '音乐卡片', '主页右下角展示横条形播放器，可直接控制当前音乐');
+  musicCard('music_card', '音乐卡片', '主页右下角展示横条形播放器，可直接控制当前音乐'),
+  vehicleCard('vehicle_card', '车辆信息卡片', '主页右下角展示实时车速、挡位、车门状态与车辆基础信息');
 
   const HomeBottomCardMode(this.key, this.label, this.description);
 
@@ -212,6 +213,25 @@ enum HomeBottomCardMode {
       orElse: () => HomeBottomCardMode.quickApps,
     );
   }
+}
+
+enum VehicleCardItem {
+  speed('speed', '实时车速', '显示车速数字与 CAN/GPS 来源'),
+  gear('gear', '当前挡位', '显示挡位与倒车高亮'),
+  doors('doors', '车门状态', '显示车门与后备箱开关状态'),
+  voltage('voltage', '电瓶电压', '显示电瓶电压 (V)'),
+  rpm('rpm', '发动机转速', '显示发动机转速 (rpm)'),
+  outdoorTemp('outdoor_temp', '室外温度', '显示车外环境温度 (°C)'),
+  fuelConsumption('fuel_consumption', '百公里油耗', '显示实时/平均油耗 (L/100)'),
+  mileage('mileage', '行驶里程', '显示总里程或续航 (km)');
+
+  const VehicleCardItem(this.key, this.label, this.description);
+
+  final String key;
+  final String label;
+  final String description;
+
+  String get storageKey => 'vehicle_card_item_$key';
 }
 
 enum HomeCarModel {
@@ -482,6 +502,8 @@ class LauncherSettingsController extends ChangeNotifier {
   static const _kUseCustomSpectrumColor = 'use_custom_spectrum_color';
   static const _kCustomSpectrumPrimaryColor = 'custom_spectrum_primary_color';
   static const _kCustomSpectrumSecondaryColor = 'custom_spectrum_secondary_color';
+  static const _kGpsSpeedFallbackEnabled = 'gps_speed_fallback_enabled';
+  static const _kCustomCanActions = 'custom_can_actions';
   static const defaultClockWallpaperAsset = 'assets/wallpaper/wallpaper.jpg';
   static const defaultClockFontSize = 64.0;
   static const defaultClockFontWeight = 300;
@@ -542,6 +564,11 @@ class LauncherSettingsController extends ChangeNotifier {
   bool _useCustomSpectrumColor = false;
   Color _customSpectrumPrimaryColor = SpectrumColorPreset.followTheme.primaryColor;
   Color _customSpectrumSecondaryColor = SpectrumColorPreset.followTheme.secondaryColor;
+  bool _gpsSpeedFallbackEnabled = true;
+  List<String> _customCanActions = const [];
+  final Map<VehicleCardItem, bool> _vehicleCardItemVisibility = {
+    for (final item in VehicleCardItem.values) item: true,
+  };
 
   LauncherThemePreset get themePreset => _themePreset;
   bool get useCustomTheme => _useCustomTheme;
@@ -638,6 +665,21 @@ class LauncherSettingsController extends ChangeNotifier {
     return _spectrumColorPreset.secondaryColor;
   }
 
+  bool get gpsSpeedFallbackEnabled => _gpsSpeedFallbackEnabled;
+  List<String> get customCanActions => List.unmodifiable(_customCanActions);
+  String get customCanActionsText => _customCanActions.join(', ');
+  bool isVehicleCardItemVisible(VehicleCardItem item) =>
+      _vehicleCardItemVisibility[item] ?? true;
+  bool get vehicleShowSpeed => isVehicleCardItemVisible(VehicleCardItem.speed);
+  bool get vehicleShowGear => isVehicleCardItemVisible(VehicleCardItem.gear);
+  bool get vehicleShowDoors => isVehicleCardItemVisible(VehicleCardItem.doors);
+  bool get vehicleShowVoltage => isVehicleCardItemVisible(VehicleCardItem.voltage);
+  bool get vehicleShowRpm => isVehicleCardItemVisible(VehicleCardItem.rpm);
+  bool get vehicleShowTemp => isVehicleCardItemVisible(VehicleCardItem.outdoorTemp);
+  bool get vehicleShowFuelConsumption =>
+      isVehicleCardItemVisible(VehicleCardItem.fuelConsumption);
+  bool get vehicleShowMileage => isVehicleCardItemVisible(VehicleCardItem.mileage);
+
   bool get enableBlurEffects => _performanceTier == PerformanceTier.high;
 
   Future<void> load([SharedPreferences? injectedPrefs]) async {
@@ -713,6 +755,13 @@ class LauncherSettingsController extends ChangeNotifier {
       p.getString(_kCustomSpectrumSecondaryColor),
       _spectrumColorPreset.secondaryColor,
     );
+    _gpsSpeedFallbackEnabled = p.getBool(_kGpsSpeedFallbackEnabled) ?? true;
+    _customCanActions = parseCustomCanActions(
+      p.getString(_kCustomCanActions) ?? '',
+    );
+    for (final item in VehicleCardItem.values) {
+      _vehicleCardItemVisibility[item] = p.getBool(item.storageKey) ?? true;
+    }
 
     _applyImageCachePolicy();
     notifyListeners();
@@ -1061,6 +1110,35 @@ class LauncherSettingsController extends ChangeNotifier {
     await _prefs?.setBool(_kUseCustomSpectrumColor, true);
     notifyListeners();
   }
+
+  Future<void> setGpsSpeedFallbackEnabled(bool enabled) async {
+    _gpsSpeedFallbackEnabled = enabled;
+    await _prefs?.setBool(_kGpsSpeedFallbackEnabled, enabled);
+    notifyListeners();
+  }
+
+  Future<void> setCustomCanActions(String rawText) async {
+    _customCanActions = parseCustomCanActions(rawText);
+    await _prefs?.setString(_kCustomCanActions, _customCanActions.join(','));
+    notifyListeners();
+  }
+
+  Future<void> setVehicleCardItemVisible(VehicleCardItem item, bool visible) async {
+    _vehicleCardItemVisibility[item] = visible;
+    await _prefs?.setBool(item.storageKey, visible);
+    notifyListeners();
+  }
+
+  Future<void> resetVehicleCardItemsVisible() async {
+    for (final item in VehicleCardItem.values) {
+      _vehicleCardItemVisibility[item] = true;
+      await _prefs?.setBool(item.storageKey, true);
+    }
+    notifyListeners();
+  }
+
+  static List<String> parseCustomCanActions(String rawText) =>
+      parseCustomArtworkExtraKeys(rawText);
 
   static List<String> parseCustomArtworkExtraKeys(String rawText) {
     final seen = <String>{};
