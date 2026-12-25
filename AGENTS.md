@@ -48,6 +48,15 @@ $env:PATH = "$env:ANDROID_HOME\platform-tools;$env:ANDROID_HOME\cmdline-tools\la
 - Android 7.0 对应 API 24（Flutter 3.47.5 默认 `minSdkVersion = 24`）；本机无需另装 `platforms\android-24`，使用现有 `compileSdk = 37` + `minSdk = 24` 即可向下兼容打包。
 - 保持 `minSdk = 24`，即可覆盖 Android 7.0/7.1、8.0+ 及更新系统；若需在本机模拟器验证低版本 Android，需另装对应 API 的 system image，或直接连接真机/车机调试。
 
+## APK 构建规范（仅 32 位）
+
+- 后续编译 Release APK **只生成 32 位 ARM（`armeabi-v7a`）安装包**，输出目标文件为 `build\app\outputs\flutter-apk\app-armeabi-v7a-release.apk`，不要构建 `arm64-v8a`、`x86_64` 或全架构通用包。
+- 标准构建命令：
+
+```powershell
+flutter build apk --release --target-platform android-arm --split-per-abi
+```
+
 ## 常用检查命令
 
 ```powershell
