@@ -61,6 +61,26 @@ object KuwoAutoBridge {
         "play_music_img"
     )
 
+    private val DURATION_EXTRA_KEYS = listOf(
+        "play_music_duration",
+        "music_duration",
+        "play_duration",
+        "total_duration",
+        "duration",
+        "duration_ms",
+        "durationMs"
+    )
+
+    private val POSITION_EXTRA_KEYS = listOf(
+        "play_music_position",
+        "music_position",
+        "play_position",
+        "current_position",
+        "position",
+        "position_ms",
+        "positionMs"
+    )
+
     data class ArtworkBroadcastCandidate(
         val matchedKey: String,
         val uriString: String? = null,
@@ -72,9 +92,13 @@ object KuwoAutoBridge {
         val title: String = "",
         val artist: String = "",
         val album: String = "",
+        val durationMs: Long = 0L,
+        val positionMs: Long = 0L,
         val lastAction: String = "",
         val receivedCount: Int = 0,
         val updatedAtMs: Long = 0L,
+        val statusUpdatedAtMs: Long = 0L,
+        val trackUpdatedAtMs: Long = 0L,
         val lastSentCommand: String = "",
         val lastSentTargets: String = "",
         val lastSentAtMs: Long = 0L,
@@ -274,6 +298,10 @@ object KuwoAutoBridge {
             "artist" to state.artist,
             "album" to state.album,
             "updatedAtMs" to state.updatedAtMs,
+            "statusUpdatedAtMs" to state.statusUpdatedAtMs,
+            "trackUpdatedAtMs" to state.trackUpdatedAtMs,
+            "durationMs" to state.durationMs,
+            "positionMs" to state.positionMs,
             "lastSentCommand" to state.lastSentCommand,
             "lastSentTargets" to state.lastSentTargets,
             "lastSentAtMs" to state.lastSentAtMs,
@@ -387,6 +415,7 @@ object KuwoAutoBridge {
         }
 
         val prev = cachedState
+        val nowMs = System.currentTimeMillis()
         val nextTitle: String
         val nextArtist: String
         val nextAlbum: String
@@ -405,14 +434,49 @@ object KuwoAutoBridge {
             nextAlbum = if (!rawAlbum.isNullOrEmpty()) rawAlbum else prev.album
         }
 
+        val trackCleared = status == STATUS_STOP && nextTitle.isEmpty() && nextArtist.isEmpty() && nextAlbum.isEmpty()
+        val trackChanged = nextTitle != prev.title || nextArtist != prev.artist || nextAlbum != prev.album
+        val nextTrackUpdatedAtMs = when {
+            trackCleared -> 0L
+            trackChanged -> nowMs
+            prev.trackUpdatedAtMs == 0L && (nextTitle.isNotEmpty() || nextArtist.isNotEmpty() || nextAlbum.isNotEmpty()) -> nowMs
+            else -> prev.trackUpdatedAtMs
+        }
+
+        val statusChanged = status != prev.statusCode
+        val nextStatusUpdatedAtMs = when {
+            statusChanged -> nowMs
+            prev.statusUpdatedAtMs == 0L && status != STATUS_NONE -> nowMs
+            else -> prev.statusUpdatedAtMs
+        }
+
+        val parsedDuration = extractLongFromBundle(extras, DURATION_EXTRA_KEYS)
+        val parsedPosition = extractLongFromBundle(extras, POSITION_EXTRA_KEYS)
+        val nextDurationMs = when {
+            trackCleared -> 0L
+            parsedDuration != null && parsedDuration >= 1000L -> parsedDuration
+            trackChanged -> 0L
+            else -> prev.durationMs
+        }
+        val nextPositionMs = when {
+            trackCleared -> 0L
+            parsedPosition != null && parsedPosition >= 0L -> parsedPosition
+            trackChanged -> 0L
+            else -> prev.positionMs
+        }
+
         cachedState = prev.copy(
             statusCode = status,
             title = nextTitle,
             artist = nextArtist,
             album = nextAlbum,
+            durationMs = nextDurationMs,
+            positionMs = nextPositionMs,
             lastAction = "PLAYER_STATUS",
             receivedCount = prev.receivedCount + 1,
-            updatedAtMs = System.currentTimeMillis(),
+            updatedAtMs = nowMs,
+            statusUpdatedAtMs = nextStatusUpdatedAtMs,
+            trackUpdatedAtMs = nextTrackUpdatedAtMs,
             extraKeys = capturedKeys,
             extraPreviews = capturedPreviews,
             extraStringValues = capturedStrings,
@@ -421,16 +485,43 @@ object KuwoAutoBridge {
         notifyChanged(isExit = false)
     }
 
+    private fun extractLongFromBundle(extras: android.os.Bundle?, candidateKeys: List<String>): Long? {
+        if (extras == null) return null
+        val allKeys = extras.keySet() ?: return null
+        for (candidate in candidateKeys) {
+            val matchedKey = if (extras.containsKey(candidate)) {
+                candidate
+            } else {
+                allKeys.firstOrNull { it.equals(candidate, ignoreCase = true) }
+            } ?: continue
+            @Suppress("DEPRECATION")
+            val raw = extras.get(matchedKey) ?: continue
+            val value = when (raw) {
+                is Number -> raw.toLong()
+                is String -> raw.trim().toLongOrNull()
+                is CharSequence -> raw.toString().trim().toLongOrNull()
+                else -> null
+            }
+            if (value != null) return value
+        }
+        return null
+    }
+
     private fun handleExit() {
         val prev = cachedState
+        val nowMs = System.currentTimeMillis()
         cachedState = prev.copy(
             statusCode = STATUS_STOP,
             title = "",
             artist = "",
             album = "",
+            durationMs = 0L,
+            positionMs = 0L,
             lastAction = "EXIT",
             receivedCount = prev.receivedCount + 1,
-            updatedAtMs = System.currentTimeMillis(),
+            updatedAtMs = nowMs,
+            statusUpdatedAtMs = nowMs,
+            trackUpdatedAtMs = 0L,
             extraKeys = emptyList(),
             extraPreviews = emptyMap(),
             extraStringValues = emptyMap(),

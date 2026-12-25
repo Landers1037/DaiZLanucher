@@ -38,10 +38,16 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
   Timer? _clockTimer;
   Timer? _permissionRefreshTimer;
   Timer? _deferredRefreshTimer;
+  Timer? _commandRefreshTimer1;
+  Timer? _commandRefreshTimer2;
   DateTime _now = DateTime.now();
   int _displayPositionMs = 0;
+  int _syncTickCounter = 0;
   bool _waitingPermissionReturn = false;
   String _lastSyncedArtworkConfig = '';
+  String _lastTrackKey = '';
+  bool? _optimisticIsPlaying;
+  DateTime? _optimisticUntil;
 
   @override
   void initState() {
@@ -52,21 +58,71 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
     _syncClockTimer();
   }
 
+  bool get _effectiveIsPlaying {
+    final until = _optimisticUntil;
+    if (_optimisticIsPlaying != null && until != null && DateTime.now().isBefore(until)) {
+      return _optimisticIsPlaying!;
+    }
+    return _media.isPlaying;
+  }
+
+  String _trackKeyOf(MediaPlaybackState state) =>
+      '${state.packageName}|${state.title}|${state.artist}';
+
+  int _sanitizedPositionForState(MediaPlaybackState state) {
+    final pos = state.positionMs;
+    if (pos < 0) return 0;
+    if (state.durationMs > 0) {
+      if (pos > state.durationMs + 5000) return 0;
+      return pos.clamp(0, state.durationMs);
+    }
+    if (pos > 60 * 60 * 1000) return 0;
+    return pos;
+  }
+
+  void _applyMediaState(MediaPlaybackState next) {
+    final nextTrackKey = _trackKeyOf(next);
+    final trackChanged = nextTrackKey != _lastTrackKey;
+    _lastTrackKey = nextTrackKey;
+    _displayPositionMs = _sanitizedPositionForState(next);
+
+    if (_optimisticIsPlaying != null) {
+      final until = _optimisticUntil;
+      final expired = until == null || !DateTime.now().isBefore(until);
+      if (next.isPlaying == _optimisticIsPlaying || expired || trackChanged) {
+        _optimisticIsPlaying = null;
+        _optimisticUntil = null;
+      }
+    }
+    _media = next;
+  }
+
   void _syncClockTimer() {
     if (widget.isVisible) {
       if (_clockTimer != null) return;
+      _syncTickCounter = 0;
       _clockTimer = Timer.periodic(const Duration(seconds: 1), (_) {
         if (!mounted || !widget.isVisible) return;
+        final isPlaying = _effectiveIsPlaying;
         setState(() {
           _now = DateTime.now();
-          if (_media.isPlaying && _media.durationMs > 0) {
-            _displayPositionMs = (_displayPositionMs + 1000).clamp(0, _media.durationMs);
+          if (isPlaying) {
+            if (_media.durationMs > 0) {
+              _displayPositionMs = (_displayPositionMs + 1000).clamp(0, _media.durationMs);
+            } else if (_displayPositionMs > 0) {
+              _displayPositionMs = (_displayPositionMs + 1000).clamp(0, 60 * 60 * 1000);
+            }
           }
         });
+        _syncTickCounter = (_syncTickCounter + 1) % 3;
+        if (_syncTickCounter == 0) {
+          _refreshMediaState();
+        }
       });
     } else {
       _clockTimer?.cancel();
       _clockTimer = null;
+      _syncTickCounter = 0;
     }
   }
 
@@ -94,13 +150,11 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
     _mediaSub = _mediaBridge.stream.listen((state) {
       if (!mounted) return;
       if (!widget.isVisible) {
-        _media = state;
-        _displayPositionMs = state.positionMs;
+        _applyMediaState(state);
         return;
       }
       setState(() {
-        _media = state;
-        _displayPositionMs = state.positionMs;
+        _applyMediaState(state);
       });
     });
   }
@@ -109,14 +163,62 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
     final latest = await _mediaBridge.getMediaState();
     if (!mounted) return;
     if (!widget.isVisible) {
-      _media = latest;
-      _displayPositionMs = latest.positionMs;
+      _applyMediaState(latest);
       return;
     }
     setState(() {
-      _media = latest;
-      _displayPositionMs = latest.positionMs;
+      _applyMediaState(latest);
     });
+  }
+
+  void _scheduleCommandFollowUpRefresh({
+    Duration firstDelay = const Duration(milliseconds: 450),
+    Duration secondDelay = const Duration(milliseconds: 1150),
+  }) {
+    _commandRefreshTimer1?.cancel();
+    _commandRefreshTimer2?.cancel();
+    _commandRefreshTimer1 = Timer(firstDelay, () {
+      if (mounted && widget.isVisible) {
+        _refreshMediaState();
+      }
+    });
+    _commandRefreshTimer2 = Timer(secondDelay, () {
+      if (mounted && widget.isVisible) {
+        _refreshMediaState();
+      }
+    });
+  }
+
+  Future<void> _handlePlayPauseTap() async {
+    final targetPlaying = !_effectiveIsPlaying;
+    setState(() {
+      _optimisticIsPlaying = targetPlaying;
+      _optimisticUntil = DateTime.now().add(const Duration(milliseconds: 1100));
+    });
+    _scheduleCommandFollowUpRefresh(
+      firstDelay: const Duration(milliseconds: 480),
+      secondDelay: const Duration(milliseconds: 1150),
+    );
+    final sent = await _mediaBridge.playPause();
+    if (!sent && mounted) {
+      setState(() {
+        _optimisticIsPlaying = null;
+        _optimisticUntil = null;
+      });
+      _refreshMediaState();
+    }
+  }
+
+  Future<void> _handleSkipTap({required bool next}) async {
+    _scheduleCommandFollowUpRefresh(
+      firstDelay: const Duration(milliseconds: 400),
+      secondDelay: const Duration(milliseconds: 1000),
+    );
+    if (next) {
+      await _mediaBridge.next();
+    } else {
+      await _mediaBridge.previous();
+    }
   }
 
   void _scheduleDeferredMediaRefresh() {
@@ -171,6 +273,8 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
     WidgetsBinding.instance.removeObserver(this);
     _permissionRefreshTimer?.cancel();
     _deferredRefreshTimer?.cancel();
+    _commandRefreshTimer1?.cancel();
+    _commandRefreshTimer2?.cancel();
     _clockTimer?.cancel();
     _mediaSub?.cancel();
     super.dispose();
@@ -483,10 +587,16 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
     final settings = widget.settings;
     final accent = settings.theme.accent;
     final radius = (settings.cornerRadius - 4).clamp(6.0, 24.0);
+    final isPlaying = _effectiveIsPlaying;
+    final hasDuration = _media.durationMs > 0;
 
-    final progress = _media.durationMs > 0
+    final progress = hasDuration
         ? (_displayPositionMs / _media.durationMs).clamp(0.0, 1.0)
         : 0.0;
+    final positionLabel = hasDuration
+        ? _formatDuration(_displayPositionMs.clamp(0, _media.durationMs))
+        : (_displayPositionMs > 0 ? _formatDuration(_displayPositionMs) : '--:--');
+    final durationLabel = hasDuration ? _formatDuration(_media.durationMs) : '--:--';
 
     return CarSurfaceCard(
       settings: settings,
@@ -595,11 +705,11 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                _formatDuration(_displayPositionMs),
+                positionLabel,
                 style: TextStyle(color: Colors.white.withValues(alpha: 0.55), fontSize: 12),
               ),
               Text(
-                _formatDuration(_media.durationMs),
+                durationLabel,
                 style: TextStyle(color: Colors.white.withValues(alpha: 0.55), fontSize: 12),
               ),
             ],
@@ -614,19 +724,20 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
                 icon: Icons.skip_previous_rounded,
                 size: 32,
                 radius: radius,
-                onTap: () => _mediaBridge.previous(),
+                onTap: () => _handleSkipTap(next: false),
               ),
               Material(
                 color: accent,
                 borderRadius: BorderRadius.circular(radius + 6),
                 child: InkWell(
-                  onTap: () => _mediaBridge.playPause(),
+                  key: const ValueKey('dashboard-play-pause-button'),
+                  onTap: _handlePlayPauseTap,
                   borderRadius: BorderRadius.circular(radius + 6),
                   child: SizedBox(
                     width: 64,
                     height: 48,
                     child: Icon(
-                      _media.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                      isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
                       size: 34,
                       color: Colors.black87,
                     ),
@@ -637,7 +748,7 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
                 icon: Icons.skip_next_rounded,
                 size: 32,
                 radius: radius,
-                onTap: () => _mediaBridge.next(),
+                onTap: () => _handleSkipTap(next: true),
               ),
             ],
           ),
@@ -738,7 +849,7 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
         Text(
           _media.title.isNotEmpty
               ? _media.title
-              : (_media.isPlaying ? '正在播放' : '等待音乐播放'),
+              : (_effectiveIsPlaying ? '正在播放' : '等待音乐播放'),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: const TextStyle(
@@ -795,7 +906,7 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
     if (settings.defaultArtworkStyle == DefaultArtworkStyle.vinylTurntable) {
       return VinylTurntableCover(
         accent: accent,
-        isPlaying: _media.isPlaying,
+        isPlaying: _effectiveIsPlaying,
         isVisible: widget.isVisible,
         cornerRadius: radius,
         discColor: settings.turntableDiscColor,

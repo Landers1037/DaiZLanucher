@@ -1690,6 +1690,110 @@ void main() {
       expect(homeClock.style?.fontWeight, FontWeight.w600);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets(
+        'dashboard player updates play/pause optimistically, sanitizes anomalous duration/position, and refreshes on skip/poll',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      const mediaMethodChannel = MethodChannel('daiz_launcher/media');
+      const mediaEventsChannel = MethodChannel('daiz_launcher/media_events');
+      var payload = <String, Object?>{
+        'hasPermission': true,
+        'connected': true,
+        'hasActiveMedia': true,
+        'isKuwo': true,
+        'packageName': 'cn.kuwo.kwmusiccas',
+        'appName': '酷我音乐',
+        'title': '美人鱼',
+        'artist': '林俊杰',
+        'album': '第二天堂',
+        'lyricHint': '',
+        'isPlaying': true,
+        'durationMs': 0,
+        'positionMs': 11436000, // 异常 190:36
+        'artworkBase64': null,
+      };
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(mediaMethodChannel, (call) async {
+        if (call.method == 'getMediaState') return payload;
+        if (call.method == 'setArtworkFetchConfig') return true;
+        if (call.method == 'playPause') {
+          return true;
+        }
+        if (call.method == 'next') {
+          payload = <String, Object?>{
+            ...payload,
+            'title': '曹操',
+            'durationMs': 242000,
+            'positionMs': 1000,
+          };
+          return true;
+        }
+        return null;
+      });
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(mediaEventsChannel, (call) async {
+        return null;
+      });
+      addTearDown(() {
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(mediaMethodChannel, null);
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(mediaEventsChannel, null);
+      });
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+      await controller.setShowWeather(false);
+      await controller.setDefaultEntryPage(DefaultEntryPage.dashboard);
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // 1. 异常 190:36 / 00:00 被拦截并显示为 --:--
+      expect(find.text('美人鱼'), findsOneWidget);
+      expect(find.text('190:36'), findsNothing);
+      expect(find.text('--:--'), findsNWidgets(2));
+
+      // 2. 点击暂停按钮后图标立即变为播放键（乐观状态），随后原生确认保持一致
+      expect(find.byIcon(Icons.pause_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.play_arrow_rounded), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('dashboard-play-pause-button')));
+      await tester.pump();
+      expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.pause_rounded), findsNothing);
+
+      // 模拟原生在延迟校验窗口内返回真实暂停状态
+      payload = <String, Object?>{...payload, 'isPlaying': false};
+      await tester.pump(const Duration(milliseconds: 520));
+      expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
+
+      // 再次点击播放键立即变为暂停键
+      await tester.tap(find.byKey(const ValueKey('dashboard-play-pause-button')));
+      await tester.pump();
+      expect(find.byIcon(Icons.pause_rounded), findsOneWidget);
+      payload = <String, Object?>{...payload, 'isPlaying': true};
+      await tester.pump(const Duration(milliseconds: 520));
+      expect(find.byIcon(Icons.pause_rounded), findsOneWidget);
+
+      // 3. 点击下一首后，跟进刷新自动同步新歌名与有效总时长
+      await tester.tap(find.byIcon(Icons.skip_next_rounded));
+      await tester.pump(const Duration(milliseconds: 450));
+      expect(find.text('曹操'), findsOneWidget);
+      expect(find.text('04:02'), findsOneWidget);
+
+      // 4. 后台自动切歌（无交互点击）在 3 秒兜底同步后实时更新歌名
+      payload = <String, Object?>{
+        ...payload,
+        'title': '江南',
+        'durationMs': 268000,
+        'positionMs': 2000,
+      };
+      await tester.pump(const Duration(seconds: 3));
+      expect(find.text('江南'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
   });
 }
 

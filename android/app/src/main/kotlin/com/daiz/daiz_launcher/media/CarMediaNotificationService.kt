@@ -121,8 +121,10 @@ class CarMediaNotificationService : NotificationListenerService() {
         private const val KEY_CUSTOM_ARTWORK_KEYS = "custom_artwork_extra_keys"
 
         private const val REBIND_THROTTLE_MS = 3000L
-        private const val COMMAND_VERIFY_DELAY_MS = 380L
+        private const val COMMAND_VERIFY_DELAY_MS = 420L
         private const val MAX_ARTWORK_DIM = 240
+        private const val MAX_VALID_DURATION_MS = 12L * 60 * 60_000L
+        private const val MAX_UNKNOWN_DURATION_POS_MS = 60L * 60_000L
 
         @Volatile
         private var instance: CarMediaNotificationService? = null
@@ -135,6 +137,15 @@ class CarMediaNotificationService : NotificationListenerService() {
         private var sessionManager: MediaSessionManager? = null
         private var sessionsListenerRegistered = false
         private var activeController: MediaController? = null
+
+        private var controllerTokenSignature: MediaSession.Token? = null
+        private var controllerStateUpdatedAtMs: Long = 0L
+        private var controllerLastPlaybackStateCode: Int = PlaybackState.STATE_NONE
+        private var controllerMetadataUpdatedAtMs: Long = 0L
+        private var controllerLastTrackKey: String = ""
+
+        private var inferredPlayingState: Boolean? = null
+        private var inferredStateUpdatedAtMs: Long = 0L
 
         private var lastRebindAttemptMs = 0L
         private var emptyRetryCount = 0
@@ -152,6 +163,7 @@ class CarMediaNotificationService : NotificationListenerService() {
         private var lastCommandSummary: String = ""
         private var commandAttemptSeq = 0
         private var pendingVerifyRunnable: Runnable? = null
+        private var pendingSecondaryVerifyRunnable: Runnable? = null
 
         private val notificationMediaByPkg = LinkedHashMap<String, CachedNotificationMedia>()
 
@@ -177,10 +189,12 @@ class CarMediaNotificationService : NotificationListenerService() {
 
         private val controllerCallback = object : MediaController.Callback() {
             override fun onPlaybackStateChanged(state: PlaybackState?) {
+                syncControllerFreshness(activeController, fromStateCallback = true)
                 emitCurrentState(appContext ?: instance)
             }
 
             override fun onMetadataChanged(metadata: MediaMetadata?) {
+                syncControllerFreshness(activeController, fromMetadataCallback = true)
                 emitCurrentState(appContext ?: instance)
             }
 
@@ -222,6 +236,8 @@ class CarMediaNotificationService : NotificationListenerService() {
             if (activeController?.packageName in KUWO_PACKAGES) {
                 detachController()
             }
+            inferredPlayingState = null
+            inferredStateUpdatedAtMs = 0L
             if (removedKuwoNotif || notificationMediaByPkg.isEmpty()) {
                 latestLyricHint = ""
                 lastArtworkSignature = ""
@@ -455,13 +471,18 @@ class CarMediaNotificationService : NotificationListenerService() {
 
             val isKuwoTarget = isKuwoControlTarget(appCtx, controller)
             if (!isKuwoTarget) {
-                if (controller != null) {
-                    val sent = executeTransportControls(controller, command)
+                val sent = if (controller != null) {
+                    val ok = executeTransportControls(controller, command)
                     lastCommandSummary = "$command -> transport_controls (${controller.packageName})"
-                    return sent
+                    ok
+                } else {
+                    val ok = executeMediaKeyCommand(appCtx, command)
+                    lastCommandSummary = "$command -> media_key (无会话兜底)"
+                    ok
                 }
-                val sent = executeMediaKeyCommand(appCtx, command)
-                lastCommandSummary = "$command -> media_key (无会话兜底)"
+                if (sent) {
+                    schedulePostCommandRefresh(appCtx)
+                }
                 return sent
             }
 
@@ -474,8 +495,20 @@ class CarMediaNotificationService : NotificationListenerService() {
 
             val preferred = getPreferredChannel(appCtx)
             if (preferred != CHANNEL_AUTO) {
+                val startedWallMs = System.currentTimeMillis()
                 val sent = executeKuwoChannel(appCtx, preferred, resolvedCommand, controller)
                 lastCommandSummary = "$resolvedCommand -> $preferred (手动指定, sent=$sent)"
+                if (resolvedCommand == "next" || resolvedCommand == "previous") {
+                    scheduleSkipPassiveVerification(appCtx, preferred, currentTrackSignature(controller))
+                } else {
+                    scheduleManualPlayPauseVerify(
+                        context = appCtx,
+                        channel = preferred,
+                        command = resolvedCommand,
+                        expectedPlaying = resolvedCommand == "play",
+                        startedWallMs = startedWallMs
+                    )
+                }
                 return sent
             }
 
@@ -567,6 +600,53 @@ class CarMediaNotificationService : NotificationListenerService() {
         private fun cancelPendingVerify() {
             pendingVerifyRunnable?.let { mainHandler.removeCallbacks(it) }
             pendingVerifyRunnable = null
+            pendingSecondaryVerifyRunnable?.let { mainHandler.removeCallbacks(it) }
+            pendingSecondaryVerifyRunnable = null
+        }
+
+        private fun schedulePostCommandRefresh(context: Context) {
+            cancelPendingVerify()
+            val seq = ++commandAttemptSeq
+            val first = Runnable {
+                if (seq != commandAttemptSeq) return@Runnable
+                instance?.let { syncActiveNotifications(it) }
+                refreshActiveSessionsInternal(context, scheduleRetryIfEmpty = false)
+            }
+            val second = Runnable {
+                if (seq != commandAttemptSeq) return@Runnable
+                instance?.let { syncActiveNotifications(it) }
+                refreshActiveSessionsInternal(context, scheduleRetryIfEmpty = false)
+            }
+            pendingVerifyRunnable = first
+            pendingSecondaryVerifyRunnable = second
+            mainHandler.postDelayed(first, 360L)
+            mainHandler.postDelayed(second, 950L)
+        }
+
+        private fun scheduleManualPlayPauseVerify(
+            context: Context,
+            channel: String,
+            command: String,
+            expectedPlaying: Boolean,
+            startedWallMs: Long
+        ) {
+            cancelPendingVerify()
+            val seq = ++commandAttemptSeq
+            val runnable = Runnable {
+                if (seq != commandAttemptSeq) return@Runnable
+                instance?.let { syncActiveNotifications(it) }
+                val currentCtrl = pickBestController(context)
+                syncControllerFreshness(currentCtrl)
+                val observed = observePlayingStateAfterAttempt(context, currentCtrl, startedWallMs)
+                if (observed == expectedPlaying) {
+                    inferredPlayingState = expectedPlaying
+                    inferredStateUpdatedAtMs = System.currentTimeMillis()
+                    lastCommandSummary = "$command -> $channel (手动指定已生效)"
+                }
+                refreshActiveSessionsInternal(context, scheduleRetryIfEmpty = false)
+            }
+            pendingVerifyRunnable = runnable
+            mainHandler.postDelayed(runnable, COMMAND_VERIFY_DELAY_MS)
         }
 
         private fun runPlayPauseAttempt(
@@ -586,10 +666,14 @@ class CarMediaNotificationService : NotificationListenerService() {
 
             val verifyRunnable = Runnable {
                 if (seq != commandAttemptSeq) return@Runnable
+                instance?.let { syncActiveNotifications(it) }
                 val currentCtrl = pickBestController(context)
+                syncControllerFreshness(currentCtrl)
                 val observedPlaying = observePlayingStateAfterAttempt(context, currentCtrl, startedWallMs)
                 if (observedPlaying == expectedPlaying) {
                     saveVerifiedKuwoChannel(context, channel)
+                    inferredPlayingState = expectedPlaying
+                    inferredStateUpdatedAtMs = System.currentTimeMillis()
                     lastCommandSummary = "$command -> $channel (已生效)"
                     emitCurrentState(context)
                 } else if (index + 1 < candidates.size) {
@@ -617,7 +701,7 @@ class CarMediaNotificationService : NotificationListenerService() {
             startedWallMs: Long
         ): Boolean {
             val kuwo = KuwoAutoBridge.currentState()
-            if (kuwo.updatedAtMs >= startedWallMs &&
+            if (kuwo.statusUpdatedAtMs >= startedWallMs &&
                 kuwo.statusCode in intArrayOf(
                     KuwoAutoBridge.STATUS_PLAYING,
                     KuwoAutoBridge.STATUS_BUFFERING,
@@ -627,7 +711,13 @@ class CarMediaNotificationService : NotificationListenerService() {
             ) {
                 return kuwo.isPlaying
             }
-            return isCurrentlyPlaying(context, controller)
+            if (controller != null && controllerStateUpdatedAtMs >= startedWallMs) {
+                val st = controller.playbackState?.state
+                if (st != null && st != PlaybackState.STATE_NONE) {
+                    return isControllerPlaying(controller)
+                }
+            }
+            return isSystemMusicActive(context)
         }
 
         private fun currentTrackSignature(controller: MediaController?): String {
@@ -637,7 +727,8 @@ class CarMediaNotificationService : NotificationListenerService() {
                 md?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
             )
             val kw = KuwoAutoBridge.currentState()
-            return "$mdTitle|${kw.title}|${kw.receivedCount}"
+            val notif = pickBestNotificationMedia(controller?.packageName)
+            return "$mdTitle|${kw.title}|${kw.receivedCount}|${notif?.title.orEmpty()}|${notif?.updatedAtMs ?: 0L}"
         }
 
         private fun scheduleSkipPassiveVerification(
@@ -647,16 +738,30 @@ class CarMediaNotificationService : NotificationListenerService() {
         ) {
             cancelPendingVerify()
             val seq = ++commandAttemptSeq
-            val runnable = Runnable {
+            val firstRefresh = Runnable {
                 if (seq != commandAttemptSeq) return@Runnable
+                instance?.let { syncActiveNotifications(it) }
+                refreshActiveSessionsInternal(context, scheduleRetryIfEmpty = false)
                 val after = currentTrackSignature(pickBestController(context))
                 if (after != beforeSignature) {
                     saveVerifiedKuwoChannel(context, channel)
                     lastCommandSummary = "切歌 -> $channel (曲目已变化)"
                 }
             }
-            pendingVerifyRunnable = runnable
-            mainHandler.postDelayed(runnable, 550L)
+            val secondRefresh = Runnable {
+                if (seq != commandAttemptSeq) return@Runnable
+                instance?.let { syncActiveNotifications(it) }
+                refreshActiveSessionsInternal(context, scheduleRetryIfEmpty = false)
+                val after = currentTrackSignature(pickBestController(context))
+                if (after != beforeSignature) {
+                    saveVerifiedKuwoChannel(context, channel)
+                    lastCommandSummary = "切歌 -> $channel (曲目已变化)"
+                }
+            }
+            pendingVerifyRunnable = firstRefresh
+            pendingSecondaryVerifyRunnable = secondRefresh
+            mainHandler.postDelayed(firstRefresh, 380L)
+            mainHandler.postDelayed(secondRefresh, 950L)
         }
 
         private fun executeTransportControls(controller: MediaController, command: String): Boolean {
@@ -862,26 +967,151 @@ class CarMediaNotificationService : NotificationListenerService() {
             return state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_BUFFERING
         }
 
-        private fun isCurrentlyPlaying(context: Context, controller: MediaController?): Boolean {
-            if (controller != null) {
-                val state = controller.playbackState
-                if (state != null && state.state != PlaybackState.STATE_NONE) {
-                    return state.state == PlaybackState.STATE_PLAYING ||
-                        state.state == PlaybackState.STATE_BUFFERING
-                }
-                if (controller.packageName in KUWO_PACKAGES) {
-                    val kuwo = KuwoAutoBridge.currentState()
-                    if (kuwo.statusCode != KuwoAutoBridge.STATUS_NONE) {
-                        return kuwo.isPlaying
-                    }
-                }
-                return isSystemMusicActive(context)
+        private fun extractControllerTrackKey(metadata: MediaMetadata?): String {
+            if (metadata == null) return ""
+            val title = firstNonBlank(
+                metadata.getString(MediaMetadata.METADATA_KEY_TITLE),
+                metadata.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
+            )
+            val artist = firstNonBlank(
+                metadata.getString(MediaMetadata.METADATA_KEY_ARTIST),
+                metadata.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST),
+                metadata.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)
+            )
+            if (title.isEmpty() && artist.isEmpty()) return ""
+            return "$title|$artist"
+        }
+
+        private fun syncControllerFreshness(
+            controller: MediaController?,
+            fromStateCallback: Boolean = false,
+            fromMetadataCallback: Boolean = false
+        ) {
+            if (controller == null) {
+                controllerTokenSignature = null
+                controllerLastPlaybackStateCode = PlaybackState.STATE_NONE
+                controllerStateUpdatedAtMs = 0L
+                controllerLastTrackKey = ""
+                controllerMetadataUpdatedAtMs = 0L
+                return
             }
+
+            val nowMs = System.currentTimeMillis()
             val kuwo = KuwoAutoBridge.currentState()
-            if (kuwo.statusCode != KuwoAutoBridge.STATUS_NONE) {
-                return kuwo.isPlaying
+            val isKuwo = controller.packageName in KUWO_PACKAGES
+            val stateCode = controller.playbackState?.state ?: PlaybackState.STATE_NONE
+            val trackKey = extractControllerTrackKey(controller.metadata)
+
+            if (controllerTokenSignature != controller.sessionToken) {
+                controllerTokenSignature = controller.sessionToken
+                controllerLastPlaybackStateCode = stateCode
+                controllerLastTrackKey = trackKey
+
+                controllerStateUpdatedAtMs = if (stateCode == PlaybackState.STATE_NONE) {
+                    0L
+                } else if (isKuwo && kuwo.statusUpdatedAtMs > 0L &&
+                    kuwo.isPlaying != (stateCode == PlaybackState.STATE_PLAYING || stateCode == PlaybackState.STATE_BUFFERING)
+                ) {
+                    (kuwo.statusUpdatedAtMs - 1L).coerceAtLeast(1L)
+                } else {
+                    nowMs
+                }
+
+                controllerMetadataUpdatedAtMs = if (trackKey.isEmpty()) {
+                    0L
+                } else if (isKuwo && kuwo.trackUpdatedAtMs > 0L &&
+                    !kuwo.title.equals(
+                        firstNonBlank(
+                            controller.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE),
+                            controller.metadata?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
+                        ),
+                        ignoreCase = true
+                    )
+                ) {
+                    (kuwo.trackUpdatedAtMs - 1L).coerceAtLeast(1L)
+                } else {
+                    nowMs
+                }
+                return
             }
-            return isSystemMusicActive(context)
+
+            if (stateCode != controllerLastPlaybackStateCode ||
+                (fromStateCallback && stateCode != PlaybackState.STATE_NONE)
+            ) {
+                controllerLastPlaybackStateCode = stateCode
+                if (stateCode != PlaybackState.STATE_NONE) {
+                    controllerStateUpdatedAtMs = nowMs
+                }
+            }
+
+            if (trackKey != controllerLastTrackKey ||
+                (fromMetadataCallback && trackKey.isNotEmpty())
+            ) {
+                controllerLastTrackKey = trackKey
+                if (trackKey.isNotEmpty()) {
+                    controllerMetadataUpdatedAtMs = nowMs
+                }
+            }
+        }
+
+        private fun resolveIsPlaying(
+            context: Context?,
+            controller: MediaController?,
+            isKuwo: Boolean,
+            kuwo: KuwoAutoBridge.KuwoBroadcastState,
+            hasTrackInfo: Boolean
+        ): Boolean {
+            val state = controller?.playbackState
+            val hasCtrlState = state != null && state.state != PlaybackState.STATE_NONE
+            val ctrlPlaying = state != null &&
+                (state.state == PlaybackState.STATE_PLAYING || state.state == PlaybackState.STATE_BUFFERING)
+
+            val hasKuwoStatus = isKuwo && kuwo.statusCode in intArrayOf(
+                KuwoAutoBridge.STATUS_PLAYING,
+                KuwoAutoBridge.STATUS_BUFFERING,
+                KuwoAutoBridge.STATUS_PAUSE,
+                KuwoAutoBridge.STATUS_STOP
+            )
+
+            val latestRealTs = maxOf(
+                if (hasCtrlState) controllerStateUpdatedAtMs else 0L,
+                if (hasKuwoStatus) kuwo.statusUpdatedAtMs else 0L
+            )
+            if (latestRealTs > inferredStateUpdatedAtMs) {
+                inferredPlayingState = null
+            }
+
+            var bestTs = -1L
+            var bestPlaying: Boolean? = null
+
+            if (hasCtrlState) {
+                bestTs = controllerStateUpdatedAtMs
+                bestPlaying = ctrlPlaying
+            }
+            if (hasKuwoStatus && kuwo.statusUpdatedAtMs >= bestTs) {
+                if (kuwo.statusUpdatedAtMs > bestTs || !hasCtrlState) {
+                    bestTs = kuwo.statusUpdatedAtMs
+                    bestPlaying = kuwo.isPlaying
+                }
+            }
+            val inferred = inferredPlayingState
+            if (inferred != null && inferredStateUpdatedAtMs >= bestTs) {
+                bestTs = inferredStateUpdatedAtMs
+                bestPlaying = inferred
+            }
+
+            if (bestPlaying != null) {
+                return bestPlaying
+            }
+            return isSystemMusicActive(context) && hasTrackInfo
+        }
+
+        private fun isCurrentlyPlaying(context: Context, controller: MediaController?): Boolean {
+            syncControllerFreshness(controller)
+            val kuwo = KuwoAutoBridge.currentState()
+            val isKuwo = controller?.packageName in KUWO_PACKAGES ||
+                (controller == null && kuwo.hasActivePlayback)
+            return resolveIsPlaying(context, controller, isKuwo, kuwo, hasTrackInfo = true)
         }
 
         private fun hasControllerMetadata(controller: MediaController): Boolean {
@@ -925,9 +1155,13 @@ class CarMediaNotificationService : NotificationListenerService() {
         }
 
         private fun attachController(next: MediaController?) {
-            if (activeController?.sessionToken == next?.sessionToken) return
+            if (activeController?.sessionToken == next?.sessionToken) {
+                syncControllerFreshness(activeController)
+                return
+            }
             detachController()
             activeController = next
+            syncControllerFreshness(next)
             if (next != null) {
                 try {
                     next.registerCallback(controllerCallback, mainHandler)
@@ -944,6 +1178,7 @@ class CarMediaNotificationService : NotificationListenerService() {
                 }
             }
             activeController = null
+            syncControllerFreshness(null)
         }
 
         private fun emitCurrentState(context: Context?) {
@@ -987,11 +1222,226 @@ class CarMediaNotificationService : NotificationListenerService() {
             }
         }
 
+        private data class TrackSourceCandidate(
+            val sourceTag: String,
+            val title: String,
+            val artist: String,
+            val album: String,
+            val updatedAtMs: Long,
+            val tiePriority: Int
+        )
+
+        private data class FusedTrackInfo(
+            val title: String,
+            val artist: String,
+            val album: String,
+            val primarySourceTag: String,
+            val controllerTitle: String
+        )
+
+        private fun fuseTrackInfo(
+            ctrlTitle: String,
+            ctrlArtist: String,
+            ctrlAlbum: String,
+            ctrlUpdatedAtMs: Long,
+            kuwo: KuwoAutoBridge.KuwoBroadcastState?,
+            notif: CachedNotificationMedia?,
+            isKuwo: Boolean
+        ): FusedTrackInfo {
+            val candidates = ArrayList<TrackSourceCandidate>(3)
+            if (ctrlTitle.isNotEmpty() || ctrlArtist.isNotEmpty()) {
+                candidates.add(
+                    TrackSourceCandidate(
+                        sourceTag = "controller",
+                        title = ctrlTitle,
+                        artist = ctrlArtist,
+                        album = ctrlAlbum,
+                        updatedAtMs = ctrlUpdatedAtMs,
+                        tiePriority = if (isKuwo) 2 else 3
+                    )
+                )
+            }
+            if (kuwo != null && (kuwo.title.isNotEmpty() || kuwo.artist.isNotEmpty())) {
+                candidates.add(
+                    TrackSourceCandidate(
+                        sourceTag = "kuwo",
+                        title = kuwo.title,
+                        artist = kuwo.artist,
+                        album = kuwo.album,
+                        updatedAtMs = kuwo.trackUpdatedAtMs,
+                        tiePriority = 3
+                    )
+                )
+            }
+            if (notif != null && (notif.title.isNotEmpty() || notif.artist.isNotEmpty())) {
+                candidates.add(
+                    TrackSourceCandidate(
+                        sourceTag = "notification",
+                        title = notif.title,
+                        artist = notif.artist,
+                        album = notif.album,
+                        updatedAtMs = notif.updatedAtMs,
+                        tiePriority = 1
+                    )
+                )
+            }
+
+            if (candidates.isEmpty()) {
+                return FusedTrackInfo(
+                    title = "",
+                    artist = "",
+                    album = "",
+                    primarySourceTag = "none",
+                    controllerTitle = ctrlTitle
+                )
+            }
+
+            val sorted = candidates.sortedWith(
+                compareByDescending<TrackSourceCandidate> { it.updatedAtMs }
+                    .thenByDescending { it.tiePriority }
+            )
+            val primary = sorted.first()
+            var resolvedTitle = primary.title
+            var resolvedArtist = primary.artist
+            var resolvedAlbum = primary.album
+
+            // 仅在同一首歌曲（title 一致或主源缺少 title）时用其他源补全空字段，防止旧歌艺术家/专辑串歌
+            for (other in sorted.drop(1)) {
+                val sameTrack = resolvedTitle.isEmpty() ||
+                    other.title.isEmpty() ||
+                    resolvedTitle.equals(other.title, ignoreCase = true)
+                if (!sameTrack) continue
+                if (resolvedTitle.isEmpty() && other.title.isNotEmpty()) resolvedTitle = other.title
+                if (resolvedArtist.isEmpty() && other.artist.isNotEmpty()) resolvedArtist = other.artist
+                if (resolvedAlbum.isEmpty() && other.album.isNotEmpty()) resolvedAlbum = other.album
+            }
+
+            return FusedTrackInfo(
+                title = resolvedTitle,
+                artist = resolvedArtist,
+                album = resolvedAlbum,
+                primarySourceTag = primary.sourceTag,
+                controllerTitle = ctrlTitle
+            )
+        }
+
+        private fun sanitizePlaybackPosition(
+            rawPos: Long,
+            lastUpdateElapsedMs: Long,
+            playbackSpeed: Float,
+            isPlaying: Boolean,
+            durationMs: Long
+        ): Long {
+            if (rawPos < 0L || rawPos == PlaybackState.PLAYBACK_POSITION_UNKNOWN) {
+                return 0L
+            }
+            val uptimeMs = SystemClock.elapsedRealtime()
+            if (durationMs > 0L) {
+                if (rawPos > durationMs + 5_000L) {
+                    return 0L
+                }
+                val estimated = if (isPlaying && lastUpdateElapsedMs > 0L) {
+                    val elapsed = (uptimeMs - lastUpdateElapsedMs).coerceIn(0L, 10L * 60_000L)
+                    val speed = if (playbackSpeed in 0.25f..4.0f) playbackSpeed else 1.0f
+                    rawPos + (elapsed * speed).toLong()
+                } else {
+                    rawPos
+                }
+                return estimated.coerceIn(0L, durationMs)
+            }
+
+            // 无总时长时拦截系统开机时长误传（elapsedRealtime）及超过 60 分钟的异常进度值
+            if (uptimeMs > 60_000L && kotlin.math.abs(rawPos - uptimeMs) <= 120_000L) {
+                return 0L
+            }
+            if (rawPos > MAX_UNKNOWN_DURATION_POS_MS) {
+                return 0L
+            }
+            val estimated = if (isPlaying && lastUpdateElapsedMs > 0L) {
+                val elapsed = (uptimeMs - lastUpdateElapsedMs).coerceIn(0L, 10L * 60_000L)
+                val speed = if (playbackSpeed in 0.25f..4.0f) playbackSpeed else 1.0f
+                rawPos + (elapsed * speed).toLong()
+            } else {
+                rawPos
+            }
+            return if (estimated in 0L..MAX_UNKNOWN_DURATION_POS_MS) estimated else 0L
+        }
+
+        private fun resolveProgress(
+            controller: MediaController?,
+            isPlaying: Boolean,
+            fusedTrack: FusedTrackInfo,
+            isKuwo: Boolean,
+            kuwo: KuwoAutoBridge.KuwoBroadcastState
+        ): Pair<Long, Long> {
+            val ctrlMatchesPrimary = controller != null && (
+                fusedTrack.controllerTitle.isEmpty() ||
+                    fusedTrack.title.isEmpty() ||
+                    fusedTrack.controllerTitle.equals(fusedTrack.title, ignoreCase = true)
+                )
+
+            val kuwoMatchesPrimary = isKuwo && (
+                kuwo.title.isEmpty() ||
+                    fusedTrack.title.isEmpty() ||
+                    kuwo.title.equals(fusedTrack.title, ignoreCase = true)
+                )
+
+            val kuwoDuration = if (kuwoMatchesPrimary && kuwo.durationMs in 1L..MAX_VALID_DURATION_MS) {
+                kuwo.durationMs
+            } else {
+                0L
+            }
+
+            if (ctrlMatchesPrimary && controller != null) {
+                val rawMetaDuration = controller.metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L
+                val metaDuration = if (rawMetaDuration in 1L..MAX_VALID_DURATION_MS) rawMetaDuration else 0L
+                val durationMs = if (metaDuration > 0L) metaDuration else kuwoDuration
+
+                val pbState = controller.playbackState
+                val rawPos = pbState?.position ?: PlaybackState.PLAYBACK_POSITION_UNKNOWN
+                val ctrlPos = sanitizePlaybackPosition(
+                    rawPos = rawPos,
+                    lastUpdateElapsedMs = pbState?.lastPositionUpdateTime ?: 0L,
+                    playbackSpeed = pbState?.playbackSpeed ?: 1.0f,
+                    isPlaying = isPlaying,
+                    durationMs = durationMs
+                )
+                if (ctrlPos > 0L || (rawPos == 0L && pbState != null)) {
+                    return durationMs to ctrlPos
+                }
+                if (kuwoMatchesPrimary && kuwo.positionMs > 0L) {
+                    val kuwoPos = sanitizePlaybackPosition(
+                        rawPos = kuwo.positionMs,
+                        lastUpdateElapsedMs = 0L,
+                        playbackSpeed = 1.0f,
+                        isPlaying = false,
+                        durationMs = durationMs
+                    )
+                    return durationMs to kuwoPos
+                }
+                return durationMs to 0L
+            }
+
+            if (kuwoMatchesPrimary) {
+                val kuwoPos = sanitizePlaybackPosition(
+                    rawPos = kuwo.positionMs,
+                    lastUpdateElapsedMs = 0L,
+                    playbackSpeed = 1.0f,
+                    isPlaying = false,
+                    durationMs = kuwoDuration
+                )
+                return kuwoDuration to kuwoPos
+            }
+
+            return 0L to 0L
+        }
+
         private fun buildStateMap(context: Context?): Map<String, Any?> {
             val ctx = context ?: appContext ?: instance
             val permitted = ctx?.let { hasNotificationPermission(it) } ?: false
             val serviceConnected = instance != null
             val controller = activeController ?: pickBestController(ctx)
+            syncControllerFreshness(controller)
             val kuwoBroadcast = KuwoAutoBridge.currentState()
 
             if (controller == null) {
@@ -1001,14 +1451,29 @@ class CarMediaNotificationService : NotificationListenerService() {
                         KuwoAutoBridge.resolvePreferredKuwoPackage(it)
                     }.orEmpty().ifEmpty { KUWO_PACKAGES.first() }
                     val kuwoNotif = notificationMediaByPkg[kuwoPkg] ?: pickBestNotificationMedia(kuwoPkg)
-                    val title = firstNonBlank(kuwoBroadcast.title, kuwoNotif?.title)
-                    val artist = firstNonBlank(kuwoBroadcast.artist, kuwoNotif?.artist)
-                    val album = firstNonBlank(kuwoBroadcast.album, kuwoNotif?.album)
-                    val isPlaying = when (kuwoBroadcast.statusCode) {
-                        KuwoAutoBridge.STATUS_PLAYING, KuwoAutoBridge.STATUS_BUFFERING -> true
-                        KuwoAutoBridge.STATUS_PAUSE, KuwoAutoBridge.STATUS_STOP -> false
-                        else -> isSystemMusicActive(ctx)
-                    }
+                    val fusedTrack = fuseTrackInfo(
+                        ctrlTitle = "",
+                        ctrlArtist = "",
+                        ctrlAlbum = "",
+                        ctrlUpdatedAtMs = 0L,
+                        kuwo = kuwoBroadcast,
+                        notif = kuwoNotif,
+                        isKuwo = true
+                    )
+                    val isPlaying = resolveIsPlaying(
+                        context = ctx,
+                        controller = null,
+                        isKuwo = true,
+                        kuwo = kuwoBroadcast,
+                        hasTrackInfo = fusedTrack.title.isNotEmpty() || fusedTrack.artist.isNotEmpty()
+                    )
+                    val (durationMs, positionMs) = resolveProgress(
+                        controller = null,
+                        isPlaying = isPlaying,
+                        fusedTrack = fusedTrack,
+                        isKuwo = true,
+                        kuwo = kuwoBroadcast
+                    )
                     val appName = resolveAppName(ctx, kuwoPkg).let {
                         if (it == kuwoPkg) "酷我音乐" else it
                     }
@@ -1016,9 +1481,9 @@ class CarMediaNotificationService : NotificationListenerService() {
                     val artwork = resolveArtworkForState(
                         ctx = ctx,
                         pkg = kuwoPkg,
-                        title = title,
-                        artist = artist,
-                        album = album,
+                        title = fusedTrack.title,
+                        artist = fusedTrack.artist,
+                        album = fusedTrack.album,
                         metadata = null,
                         notif = kuwoNotif,
                         isKuwo = true
@@ -1026,17 +1491,17 @@ class CarMediaNotificationService : NotificationListenerService() {
                     return mapOf(
                         "hasPermission" to permitted,
                         "connected" to (serviceConnected || permitted || KuwoAutoBridge.isRegistered()),
-                        "hasActiveMedia" to (title.isNotEmpty() || artist.isNotEmpty() || isPlaying),
+                        "hasActiveMedia" to (fusedTrack.title.isNotEmpty() || fusedTrack.artist.isNotEmpty() || isPlaying),
                         "isKuwo" to true,
                         "packageName" to kuwoPkg,
                         "appName" to appName,
-                        "title" to title,
-                        "artist" to artist,
-                        "album" to album,
+                        "title" to fusedTrack.title,
+                        "artist" to fusedTrack.artist,
+                        "album" to fusedTrack.album,
                         "lyricHint" to lyric,
                         "isPlaying" to isPlaying,
-                        "durationMs" to 0L,
-                        "positionMs" to 0L,
+                        "durationMs" to durationMs,
+                        "positionMs" to positionMs,
                         "artworkBase64" to artwork
                     )
                 }
@@ -1046,7 +1511,13 @@ class CarMediaNotificationService : NotificationListenerService() {
                     val pkg = notif.packageName
                     val isKuwo = pkg in KUWO_PACKAGES
                     val appName = resolveAppName(ctx, pkg)
-                    val audioActive = isSystemMusicActive(ctx)
+                    val isPlaying = resolveIsPlaying(
+                        context = ctx,
+                        controller = null,
+                        isKuwo = isKuwo,
+                        kuwo = kuwoBroadcast,
+                        hasTrackInfo = true
+                    )
                     val art = resolveArtworkForState(
                         ctx = ctx,
                         pkg = pkg,
@@ -1069,7 +1540,7 @@ class CarMediaNotificationService : NotificationListenerService() {
                         "artist" to notif.artist,
                         "album" to notif.album,
                         "lyricHint" to lyric,
-                        "isPlaying" to audioActive,
+                        "isPlaying" to isPlaying,
                         "durationMs" to 0L,
                         "positionMs" to 0L,
                         "artworkBase64" to art
@@ -1101,60 +1572,87 @@ class CarMediaNotificationService : NotificationListenerService() {
             val kuwoFallback = if (isKuwo) kuwoBroadcast else null
 
             val metadata = controller.metadata
-            val state = controller.playbackState
-            val title = firstNonBlank(
+            val ctrlTitle = firstNonBlank(
                 metadata?.getString(MediaMetadata.METADATA_KEY_TITLE),
-                metadata?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE),
-                kuwoFallback?.title,
-                notifFallback?.title
+                metadata?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
             )
-            val artist = firstNonBlank(
+            val ctrlArtist = firstNonBlank(
                 metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST),
                 metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST),
-                metadata?.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE),
-                kuwoFallback?.artist,
-                notifFallback?.artist
+                metadata?.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)
             )
-            val album = firstNonBlank(
+            val ctrlAlbum = firstNonBlank(
                 metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM),
-                metadata?.getString(MediaMetadata.METADATA_KEY_DISPLAY_DESCRIPTION),
-                kuwoFallback?.album,
-                notifFallback?.album
+                metadata?.getString(MediaMetadata.METADATA_KEY_DISPLAY_DESCRIPTION)
             )
-            val durationMs = (metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L)
-                .coerceAtLeast(0L)
-            val positionMs = (state?.position ?: 0L).coerceAtLeast(0L)
-            val isPlaying = if (state != null && state.state != PlaybackState.STATE_NONE) {
-                state.state == PlaybackState.STATE_PLAYING ||
-                    state.state == PlaybackState.STATE_BUFFERING
-            } else if (kuwoFallback != null && kuwoFallback.statusCode != KuwoAutoBridge.STATUS_NONE) {
-                kuwoFallback.isPlaying
+
+            val fusedTrack = fuseTrackInfo(
+                ctrlTitle = ctrlTitle,
+                ctrlArtist = ctrlArtist,
+                ctrlAlbum = ctrlAlbum,
+                ctrlUpdatedAtMs = controllerMetadataUpdatedAtMs,
+                kuwo = kuwoFallback,
+                notif = notifFallback,
+                isKuwo = isKuwo
+            )
+
+            val isPlaying = resolveIsPlaying(
+                context = ctx,
+                controller = controller,
+                isKuwo = isKuwo,
+                kuwo = kuwoBroadcast,
+                hasTrackInfo = fusedTrack.title.isNotEmpty() || fusedTrack.artist.isNotEmpty()
+            )
+            val (durationMs, positionMs) = resolveProgress(
+                controller = controller,
+                isPlaying = isPlaying,
+                fusedTrack = fusedTrack,
+                isKuwo = isKuwo,
+                kuwo = kuwoBroadcast
+            )
+
+            val artworkMetadata = if (
+                fusedTrack.controllerTitle.isEmpty() ||
+                fusedTrack.title.isEmpty() ||
+                fusedTrack.controllerTitle.equals(fusedTrack.title, ignoreCase = true)
+            ) {
+                metadata
             } else {
-                isSystemMusicActive(ctx) && (title.isNotEmpty() || artist.isNotEmpty())
+                null
+            }
+            val artworkNotif = if (
+                notifFallback == null ||
+                notifFallback.title.isEmpty() ||
+                fusedTrack.title.isEmpty() ||
+                notifFallback.title.equals(fusedTrack.title, ignoreCase = true)
+            ) {
+                notifFallback
+            } else {
+                null
             }
 
             val artwork = resolveArtworkForState(
                 ctx = ctx,
                 pkg = pkg,
-                title = title,
-                artist = artist,
-                album = album,
-                metadata = metadata,
-                notif = notifFallback,
+                title = fusedTrack.title,
+                artist = fusedTrack.artist,
+                album = fusedTrack.album,
+                metadata = artworkMetadata,
+                notif = artworkNotif,
                 isKuwo = isKuwo
             )
 
-            val lyric = firstNonBlank(notifFallback?.lyricHint, latestLyricHint)
+            val lyric = firstNonBlank(artworkNotif?.lyricHint, notifFallback?.lyricHint, latestLyricHint)
             return mapOf(
                 "hasPermission" to permitted,
                 "connected" to (serviceConnected || permitted),
-                "hasActiveMedia" to (title.isNotEmpty() || artist.isNotEmpty() || isPlaying),
+                "hasActiveMedia" to (fusedTrack.title.isNotEmpty() || fusedTrack.artist.isNotEmpty() || isPlaying),
                 "isKuwo" to isKuwo,
                 "packageName" to pkg,
                 "appName" to appName,
-                "title" to title,
-                "artist" to artist,
-                "album" to album,
+                "title" to fusedTrack.title,
+                "artist" to fusedTrack.artist,
+                "album" to fusedTrack.album,
                 "lyricHint" to lyric,
                 "isPlaying" to isPlaying,
                 "durationMs" to durationMs,
@@ -1649,11 +2147,12 @@ class CarMediaNotificationService : NotificationListenerService() {
                         hasContentView = hasContentView || existing.hasContentView,
                         hasBigContentView = hasBigContentView || existing.hasBigContentView,
                         extraKeys = if (extraKeys.isNotEmpty()) extraKeys else existing.extraKeys,
-                        updatedAtMs = sbn.postTime
+                        updatedAtMs = existing.updatedAtMs
                     )
                     return changed
                 }
                 if (iconArt != null || remoteArt != null || hasLargeIcon || hasContentView || hasBigContentView) {
+                    val initialTs = if (sbn.postTime > 0L) sbn.postTime else System.currentTimeMillis()
                     notificationMediaByPkg[pkg] = CachedNotificationMedia(
                         key = sbn.key,
                         packageName = pkg,
@@ -1669,7 +2168,7 @@ class CarMediaNotificationService : NotificationListenerService() {
                         hasContentView = hasContentView,
                         hasBigContentView = hasBigContentView,
                         extraKeys = extraKeys,
-                        updatedAtMs = sbn.postTime
+                        updatedAtMs = initialTs
                     )
                     return true
                 }
@@ -1693,6 +2192,11 @@ class CarMediaNotificationService : NotificationListenerService() {
 
             val iconArtworkBase64 = freshIconArt ?: if (sameTrackAsExisting) existing?.iconArtworkBase64 else null
             val remoteViewsArtworkBase64 = freshRemoteArt ?: if (sameTrackAsExisting) existing?.remoteViewsArtworkBase64 else null
+            val resolvedUpdatedAtMs = when {
+                existing == null -> if (sbn.postTime > 0L) sbn.postTime else System.currentTimeMillis()
+                !sameTrackAsExisting || resolvedAlbum != existing.album -> System.currentTimeMillis()
+                else -> existing.updatedAtMs
+            }
 
             notificationMediaByPkg[pkg] = CachedNotificationMedia(
                 key = sbn.key,
@@ -1709,7 +2213,7 @@ class CarMediaNotificationService : NotificationListenerService() {
                 hasContentView = hasContentView,
                 hasBigContentView = hasBigContentView,
                 extraKeys = extraKeys,
-                updatedAtMs = sbn.postTime
+                updatedAtMs = resolvedUpdatedAtMs
             )
             return true
         }
