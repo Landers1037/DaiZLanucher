@@ -6,6 +6,7 @@ import 'package:daiz_launcher/services/weather_service.dart';
 import 'package:daiz_launcher/state/launcher_settings.dart';
 import 'package:daiz_launcher/ui/widgets/car_surface_card.dart';
 import 'package:daiz_launcher/ui/widgets/clock_wallpaper.dart';
+import 'package:daiz_launcher/ui/widgets/music_spectrum_bar.dart';
 import 'package:daiz_launcher/ui/widgets/theme_color_picker.dart';
 import 'package:daiz_launcher/ui/widgets/vinyl_turntable_cover.dart';
 
@@ -35,6 +36,7 @@ class _SettingsPageState extends State<SettingsPage> {
   DateTime? _lastDiagnosticsLoadedAt;
   SystemMemoryInfo? _memoryInfo;
   MediaDiagnostics? _mediaDiagnostics;
+  bool _hasAudioPermission = false;
 
   @override
   void initState() {
@@ -73,6 +75,7 @@ class _SettingsPageState extends State<SettingsPage> {
       _deferredInfoTimer = Timer(const Duration(milliseconds: 280), () {
         if (!mounted || !widget.isVisible) return;
         _loadMemory();
+        _loadAudioPermission();
         final last = _lastDiagnosticsLoadedAt;
         if (last == null ||
             DateTime.now().difference(last) >= const Duration(seconds: 10)) {
@@ -91,6 +94,24 @@ class _SettingsPageState extends State<SettingsPage> {
     final diag = await _mediaBridge.getMediaDiagnostics();
     _lastDiagnosticsLoadedAt = DateTime.now();
     if (mounted) setState(() => _mediaDiagnostics = diag);
+  }
+
+  Future<void> _loadAudioPermission() async {
+    final granted = await _mediaBridge.hasAudioPermission();
+    if (mounted) setState(() => _hasAudioPermission = granted);
+  }
+
+  Future<void> _requestAudioPermission() async {
+    final granted = await _mediaBridge.requestAudioPermission();
+    if (!mounted) return;
+    setState(() => _hasAudioPermission = granted);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          granted ? '已授权音频频谱采集' : '未授权时将使用模拟律动频谱',
+        ),
+      ),
+    );
   }
 
   Future<void> _selectMediaChannel(MediaControlChannel channel) async {
@@ -217,6 +238,23 @@ class _SettingsPageState extends State<SettingsPage> {
     await widget.settings.setCustomTurntableColors(
       discColor: selected.discColor,
       baseColor: selected.baseColor,
+    );
+  }
+
+  Future<void> _showSpectrumColorPicker() async {
+    final selected = await showSpectrumColorPickerDialog(
+      context: context,
+      initialMode: widget.settings.spectrumColorMode,
+      initialPrimaryColor: widget.settings.spectrumPrimaryColor,
+      initialSecondaryColor: widget.settings.spectrumSecondaryColor,
+      surfaceColor: widget.settings.theme.surfaceCard,
+      cornerRadius: widget.settings.cornerRadius,
+    );
+    if (selected == null || !mounted) return;
+    await widget.settings.setCustomSpectrumColors(
+      mode: selected.mode,
+      primaryColor: selected.primaryColor,
+      secondaryColor: selected.secondaryColor,
     );
   }
 
@@ -1011,15 +1049,296 @@ class _SettingsPageState extends State<SettingsPage> {
         children: [
           _SectionTitle(
             icon: Icons.album_rounded,
-            title: '音乐封面抓取与默认样式',
+            title: '音乐播放器与封面设置',
             accent: accent,
           ),
           const SizedBox(height: 8),
           Text(
-            '可切换不同封面抓取通道或填写广播/通知扩展字段测试抓取效果；未抓到封面时自动展示所选默认封面。',
+            '可切换播放器样式、封面抓取通道或填写广播/通知扩展字段测试抓取效果；未抓到封面时自动展示所选默认封面。',
             style: TextStyle(color: Colors.white.withValues(alpha: 0.68), fontSize: 12.5),
           ),
           const SizedBox(height: 12),
+          const Text(
+            '播放器样式',
+            style: TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: MusicPlayerStyle.values.map((style) {
+              final selected = style == s.musicPlayerStyle;
+              final isLast = style == MusicPlayerStyle.values.last;
+              return Expanded(
+                child: Padding(
+                  padding: EdgeInsets.only(right: isLast ? 0 : 10),
+                  child: InkWell(
+                    key: ValueKey('player-style-${style.key}'),
+                    onTap: () => s.setMusicPlayerStyle(style),
+                    borderRadius: BorderRadius.circular(innerRadius),
+                    child: Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: selected
+                            ? accent.withValues(alpha: 0.18)
+                            : Colors.white.withValues(alpha: 0.05),
+                        borderRadius: BorderRadius.circular(innerRadius),
+                        border: Border.all(
+                          color: selected ? accent : Colors.white.withValues(alpha: 0.12),
+                          width: selected ? 1.5 : 1,
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          SizedBox(
+                            width: 52,
+                            height: 52,
+                            child: style == MusicPlayerStyle.vinyl
+                                ? VinylTurntableCover(
+                                    accent: accent,
+                                    isPlaying: false,
+                                    isVisible: false,
+                                    cornerRadius: 10,
+                                    discColor: s.turntableDiscColor,
+                                    baseColor: s.turntableBaseColor,
+                                  )
+                                : Container(
+                                    padding: const EdgeInsets.fromLTRB(5, 10, 5, 8),
+                                    clipBehavior: Clip.antiAlias,
+                                    decoration: BoxDecoration(
+                                      color: Colors.white.withValues(alpha: 0.08),
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(
+                                        color: Colors.white.withValues(alpha: 0.12),
+                                      ),
+                                    ),
+                                    child: MusicSpectrumBar(
+                                      isPlaying: false,
+                                      isVisible: false,
+                                      colorMode: s.spectrumColorMode,
+                                      primaryColor: s.spectrumPrimaryColor,
+                                      secondaryColor: s.spectrumSecondaryColor,
+                                      performanceTier: PerformanceTier.low,
+                                      height: 32,
+                                    ),
+                                  ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  style.label,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  style.description,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: Colors.white.withValues(alpha: 0.62),
+                                    fontSize: 11.5,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+          if (s.musicPlayerStyle == MusicPlayerStyle.spectrum) ...[
+            const SizedBox(height: 12),
+            const Text(
+              '频谱条颜色',
+              style: TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '选择预设配色，或打开色盘自定义纯色 / 渐变色',
+              style: TextStyle(color: Colors.white.withValues(alpha: 0.58), fontSize: 12),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 10,
+              runSpacing: 10,
+              children: [
+                ...SpectrumColorPreset.values.map((item) {
+                  final selected = !s.useCustomSpectrumColor && item == s.spectrumColorPreset;
+                  return InkWell(
+                    key: ValueKey('spectrum-color-${item.key}'),
+                    onTap: () => s.setSpectrumColorPreset(item),
+                    borderRadius: BorderRadius.circular(s.cornerRadius),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: selected
+                            ? accent.withValues(alpha: 0.22)
+                            : Colors.white.withValues(alpha: 0.06),
+                        borderRadius: BorderRadius.circular(s.cornerRadius),
+                        border: Border.all(
+                          color: selected ? accent : Colors.white.withValues(alpha: 0.12),
+                          width: selected ? 1.5 : 1,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 16,
+                            height: 16,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              gradient: item.mode == SpectrumColorMode.gradient
+                                  ? LinearGradient(
+                                      colors: item == SpectrumColorPreset.followTheme
+                                          ? [s.theme.accentDeep, s.theme.accent]
+                                          : [item.primaryColor, item.secondaryColor],
+                                    )
+                                  : null,
+                              color: item.mode == SpectrumColorMode.solid
+                                  ? item.primaryColor
+                                  : null,
+                              border: Border.all(color: Colors.white.withValues(alpha: 0.4)),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            item.label,
+                            style: const TextStyle(color: Colors.white, fontSize: 13.5),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                }),
+                InkWell(
+                  key: const ValueKey('spectrum-custom-color'),
+                  onTap: _showSpectrumColorPicker,
+                  borderRadius: BorderRadius.circular(s.cornerRadius),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: s.useCustomSpectrumColor
+                          ? accent.withValues(alpha: 0.22)
+                          : Colors.white.withValues(alpha: 0.06),
+                      borderRadius: BorderRadius.circular(s.cornerRadius),
+                      border: Border.all(
+                        color: s.useCustomSpectrumColor
+                            ? accent
+                            : Colors.white.withValues(alpha: 0.12),
+                        width: s.useCustomSpectrumColor ? 1.5 : 1,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 16,
+                          height: 16,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            gradient: s.useCustomSpectrumColor &&
+                                    s.spectrumColorMode == SpectrumColorMode.gradient
+                                ? LinearGradient(
+                                    colors: [
+                                      s.spectrumPrimaryColor,
+                                      s.spectrumSecondaryColor,
+                                    ],
+                                  )
+                                : (s.useCustomSpectrumColor
+                                    ? null
+                                    : const SweepGradient(
+                                        colors: [
+                                          Color(0xFFEF4444),
+                                          Color(0xFFF59E0B),
+                                          Color(0xFF10B981),
+                                          Color(0xFF38BDF8),
+                                          Color(0xFFA855F7),
+                                          Color(0xFFEF4444),
+                                        ],
+                                      )),
+                            color: s.useCustomSpectrumColor &&
+                                    s.spectrumColorMode == SpectrumColorMode.solid
+                                ? s.spectrumPrimaryColor
+                                : null,
+                            border: Border.all(color: Colors.white.withValues(alpha: 0.4)),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          s.useCustomSpectrumColor
+                              ? (s.spectrumColorMode == SpectrumColorMode.solid
+                                  ? '自定义 ${colorToHex(s.spectrumPrimaryColor)}'
+                                  : '自定义渐变 ${colorToHex(s.spectrumPrimaryColor)}')
+                              : '色盘自定义',
+                          style: const TextStyle(color: Colors.white, fontSize: 13.5),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.05),
+                borderRadius: BorderRadius.circular(innerRadius),
+                border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  MusicSpectrumBar(
+                    isPlaying: true,
+                    isVisible: widget.isVisible,
+                    colorMode: s.spectrumColorMode,
+                    primaryColor: s.spectrumPrimaryColor,
+                    secondaryColor: s.spectrumSecondaryColor,
+                    performanceTier: s.performanceTier,
+                    height: 36,
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          _hasAudioPermission
+                              ? '已授权音频频谱采集，播放时将跟随真实音乐律动'
+                              : '未授权音频采集时将使用模拟律动；授权后可显示真实频谱',
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.72),
+                            fontSize: 12,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      if (!_hasAudioPermission)
+                        FilledButton.tonal(
+                          key: const ValueKey('request-audio-permission'),
+                          onPressed: _requestAudioPermission,
+                          child: const Text('授权频谱'),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+          const SizedBox(height: 12),
+          const Divider(color: Colors.white12),
+          const SizedBox(height: 10),
           const Text(
             '封面抓取策略',
             style: TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w600),
@@ -1230,7 +1549,8 @@ class _SettingsPageState extends State<SettingsPage> {
             children: TurntableCoverSize.values.map((sizeOption) {
               final selected = sizeOption == s.turntableCoverSize;
               final isLast = sizeOption == TurntableCoverSize.values.last;
-              final enabled = s.defaultArtworkStyle == DefaultArtworkStyle.vinylTurntable;
+              final enabled = s.musicPlayerStyle == MusicPlayerStyle.vinyl &&
+                  s.defaultArtworkStyle == DefaultArtworkStyle.vinylTurntable;
               final opacityFactor = enabled ? 1.0 : 0.45;
               return Expanded(
                 child: Padding(
@@ -1299,7 +1619,8 @@ class _SettingsPageState extends State<SettingsPage> {
             children: [
               ...VinylTurntablePreset.values.map((item) {
                 final selected = !s.useCustomTurntableColor && item == s.turntableColorPreset;
-                final enabled = s.defaultArtworkStyle == DefaultArtworkStyle.vinylTurntable;
+                final enabled = s.musicPlayerStyle == MusicPlayerStyle.vinyl &&
+                    s.defaultArtworkStyle == DefaultArtworkStyle.vinylTurntable;
                 final opacityFactor = enabled ? 1.0 : 0.45;
                 return InkWell(
                   key: ValueKey('turntable-color-${item.key}'),
@@ -1348,7 +1669,8 @@ class _SettingsPageState extends State<SettingsPage> {
               }),
               Builder(
                 builder: (context) {
-                  final enabled = s.defaultArtworkStyle == DefaultArtworkStyle.vinylTurntable;
+                  final enabled = s.musicPlayerStyle == MusicPlayerStyle.vinyl &&
+                      s.defaultArtworkStyle == DefaultArtworkStyle.vinylTurntable;
                   final opacityFactor = enabled ? 1.0 : 0.45;
                   return InkWell(
                     key: const ValueKey('turntable-custom-color'),

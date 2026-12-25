@@ -538,11 +538,22 @@ class MediaDiagnostics {
 class MediaBridge {
   static const _method = MethodChannel('daiz_launcher/media');
   static const _events = EventChannel('daiz_launcher/media_events');
+  static const _spectrumEvents = EventChannel('daiz_launcher/spectrum_events');
 
   Stream<MediaPlaybackState> get stream => _events
       .receiveBroadcastStream()
       .where((event) => event is Map)
       .map((event) => MediaPlaybackState.fromMap(event as Map));
+
+  Stream<List<double>> get spectrumStream => _spectrumEvents
+      .receiveBroadcastStream()
+      .map((event) {
+        if (event is! List) return const <double>[];
+        return event
+            .map((value) => (value as num?)?.toDouble() ?? 0.0)
+            .toList(growable: false);
+      })
+      .handleError((_) {});
 
   Future<MediaPlaybackState> getMediaState() async {
     try {
@@ -603,6 +614,20 @@ class MediaBridge {
             'command': command,
           })) ??
       false;
+
+  Future<bool> hasAudioPermission() async =>
+      (await _invokeSafely<bool>(_method, 'hasAudioPermission')) ?? false;
+
+  Future<bool> requestAudioPermission() async {
+    SystemBridge.markInternalActivity();
+    return (await _invokeSafely<bool>(_method, 'requestAudioPermission')) ?? false;
+  }
+
+  Future<bool> startSpectrumCapture() async =>
+      (await _invokeSafely<bool>(_method, 'startSpectrumCapture')) ?? false;
+
+  Future<bool> stopSpectrumCapture() async =>
+      (await _invokeSafely<bool>(_method, 'stopSpectrumCapture')) ?? false;
 }
 
 class InstalledAppItem {

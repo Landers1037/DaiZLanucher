@@ -7,6 +7,7 @@ import 'package:daiz_launcher/services/native_bridge.dart';
 import 'package:daiz_launcher/services/weather_service.dart';
 import 'package:daiz_launcher/state/launcher_settings.dart';
 import 'package:daiz_launcher/ui/widgets/car_2d_silhouette.dart';
+import 'package:daiz_launcher/ui/widgets/music_spectrum_bar.dart';
 import 'package:daiz_launcher/ui/widgets/vinyl_turntable_cover.dart';
 
 void main() {
@@ -42,6 +43,10 @@ void main() {
       expect(controller.turntableColorPreset, VinylTurntablePreset.pearlWhite);
       expect(controller.useCustomTurntableColor, isFalse);
       expect(controller.turntableDiscColor, VinylTurntablePreset.pearlWhite.discColor);
+      expect(controller.musicPlayerStyle, MusicPlayerStyle.vinyl);
+      expect(controller.spectrumColorPreset, SpectrumColorPreset.followTheme);
+      expect(controller.useCustomSpectrumColor, isFalse);
+      expect(controller.spectrumColorMode, SpectrumColorMode.gradient);
 
       await controller.setThemePreset(LauncherThemePreset.amberGold);
       await controller.setCornerRadius(24.0);
@@ -66,6 +71,8 @@ void main() {
       await controller.setDefaultArtworkStyle(DefaultArtworkStyle.classicIcon);
       await controller.setTurntableCoverSize(TurntableCoverSize.large);
       await controller.setTurntableColorPreset(VinylTurntablePreset.obsidianBlack);
+      await controller.setMusicPlayerStyle(MusicPlayerStyle.spectrum);
+      await controller.setSpectrumColorPreset(SpectrumColorPreset.neonCyanPurple);
 
       final reloaded = LauncherSettingsController();
       await reloaded.load();
@@ -97,6 +104,12 @@ void main() {
       expect(reloaded.turntableCoverSize, TurntableCoverSize.large);
       expect(reloaded.turntableColorPreset, VinylTurntablePreset.obsidianBlack);
       expect(reloaded.useCustomTurntableColor, isFalse);
+      expect(reloaded.musicPlayerStyle, MusicPlayerStyle.spectrum);
+      expect(reloaded.spectrumColorPreset, SpectrumColorPreset.neonCyanPurple);
+      expect(reloaded.useCustomSpectrumColor, isFalse);
+      expect(reloaded.spectrumColorMode, SpectrumColorMode.gradient);
+      expect(reloaded.spectrumPrimaryColor, SpectrumColorPreset.neonCyanPurple.primaryColor);
+      expect(reloaded.spectrumSecondaryColor, SpectrumColorPreset.neonCyanPurple.secondaryColor);
 
       await reloaded.setCustomTurntableColors(
         discColor: const Color(0xFFFF6B6B),
@@ -107,6 +120,28 @@ void main() {
       expect(customTurntableReloaded.useCustomTurntableColor, isTrue);
       expect(customTurntableReloaded.turntableDiscColor, const Color(0xFFFF6B6B));
       expect(customTurntableReloaded.turntableBaseColor, const Color(0xFF3B1D24));
+
+      await reloaded.setCustomSpectrumColors(
+        mode: SpectrumColorMode.solid,
+        primaryColor: const Color(0xFF22D3EE),
+      );
+      final customSpectrumReloaded = LauncherSettingsController();
+      await customSpectrumReloaded.load();
+      expect(customSpectrumReloaded.useCustomSpectrumColor, isTrue);
+      expect(customSpectrumReloaded.spectrumColorMode, SpectrumColorMode.solid);
+      expect(customSpectrumReloaded.spectrumPrimaryColor, const Color(0xFF22D3EE));
+      expect(customSpectrumReloaded.spectrumSecondaryColor, const Color(0xFF22D3EE));
+
+      await customSpectrumReloaded.setCustomSpectrumColors(
+        mode: SpectrumColorMode.gradient,
+        primaryColor: const Color(0xFFF59E0B),
+        secondaryColor: const Color(0xFFFB7185),
+      );
+      final gradientSpectrumReloaded = LauncherSettingsController();
+      await gradientSpectrumReloaded.load();
+      expect(gradientSpectrumReloaded.spectrumColorMode, SpectrumColorMode.gradient);
+      expect(gradientSpectrumReloaded.spectrumPrimaryColor, const Color(0xFFF59E0B));
+      expect(gradientSpectrumReloaded.spectrumSecondaryColor, const Color(0xFFFB7185));
 
       await reloaded.setClockBuiltinWallpaper(ClockBuiltinWallpaper.fromKey('pool'));
       final builtinReloaded = LauncherSettingsController();
@@ -179,6 +214,18 @@ void main() {
       await controller.setPerformanceTier(PerformanceTier.medium);
       expect(controller.autoRotate3d, isFalse);
     });
+  });
+
+  test('spectrum bar layout always fits the available width', () {
+    for (final width in [36.0, 42.0, 52.0, 80.0, 280.0, 640.0]) {
+      final layout = MusicSpectrumBarLayout.compute(width, kMusicSpectrumBandCount);
+      expect(layout.barWidth, greaterThan(0));
+      expect(layout.startX, greaterThanOrEqualTo(0));
+      expect(
+        layout.startX + layout.totalWidth(kMusicSpectrumBandCount),
+        lessThanOrEqualTo(width + 0.01),
+      );
+    }
   });
 
   group('WeatherService tests', () {
@@ -1269,14 +1316,15 @@ void main() {
       await tester.tap(find.text('设置'));
       await tester.pump(const Duration(milliseconds: 100));
       await tester.scrollUntilVisible(
-        find.text('音乐封面抓取与默认样式'),
+        find.text('音乐播放器与封面设置'),
         350,
         scrollable: find.byType(Scrollable).first,
       );
       await tester.ensureVisible(find.byKey(const ValueKey('turntable-size-large')));
       await tester.pump(const Duration(milliseconds: 100));
 
-      expect(find.text('音乐封面抓取与默认样式'), findsOneWidget);
+      expect(find.text('音乐播放器与封面设置'), findsOneWidget);
+      expect(find.text('播放器样式'), findsOneWidget);
       expect(find.text('唱片机大小'), findsOneWidget);
 
       await tester.tap(find.byKey(const ValueKey('turntable-size-large')));
@@ -1792,6 +1840,254 @@ void main() {
       };
       await tester.pump(const Duration(seconds: 3));
       expect(find.text('江南'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('settings switches player style to spectrum and customizes solid or gradient colors',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await tester.tap(find.text('设置'));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('player-style-spectrum')),
+        350,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(find.byKey(const ValueKey('player-style-spectrum')));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('播放器样式'), findsOneWidget);
+      expect(find.text('唱片'), findsWidgets);
+      expect(find.text('音乐频谱'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('player-style-spectrum')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.musicPlayerStyle, MusicPlayerStyle.spectrum);
+      expect(find.text('频谱条颜色'), findsOneWidget);
+      expect(find.byKey(const ValueKey('music-spectrum-bar')), findsWidgets);
+
+      await tester.ensureVisible(find.byKey(const ValueKey('spectrum-color-neon_cyan_purple')));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.byKey(const ValueKey('spectrum-color-neon_cyan_purple')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.useCustomSpectrumColor, isFalse);
+      expect(controller.spectrumColorPreset, SpectrumColorPreset.neonCyanPurple);
+
+      await tester.ensureVisible(find.byKey(const ValueKey('spectrum-custom-color')));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.byKey(const ValueKey('spectrum-custom-color')));
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+
+      expect(find.text('色盘自定义频谱颜色'), findsOneWidget);
+      expect(find.byKey(const ValueKey('spectrum-mode-solid')), findsOneWidget);
+      expect(find.byKey(const ValueKey('spectrum-mode-gradient')), findsOneWidget);
+      expect(find.byKey(const ValueKey('spectrum-color-sv-panel')), findsOneWidget);
+      expect(find.byKey(const ValueKey('spectrum-color-hue-slider')), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('spectrum-mode-solid')));
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.enterText(find.byKey(const ValueKey('spectrum-color-hex')), '#22D3EE');
+      await tester.pump();
+      await tester.tap(find.text('应用配色'));
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+
+      expect(controller.useCustomSpectrumColor, isTrue);
+      expect(controller.spectrumColorMode, SpectrumColorMode.solid);
+      expect(controller.spectrumPrimaryColor, const Color(0xFF22D3EE));
+      expect(find.text('自定义 #22D3EE'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('spectrum-custom-color')));
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      await tester.tap(find.byKey(const ValueKey('spectrum-mode-gradient')));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.byKey(const ValueKey('spectrum-role-primary')), findsOneWidget);
+      expect(find.byKey(const ValueKey('spectrum-role-secondary')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('spectrum-role-secondary')));
+      await tester.pump();
+      await tester.enterText(find.byKey(const ValueKey('spectrum-color-hex')), '#A855F7');
+      await tester.pump();
+      await tester.tap(find.text('应用配色'));
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+
+      expect(controller.spectrumColorMode, SpectrumColorMode.gradient);
+      expect(controller.spectrumSecondaryColor, const Color(0xFFA855F7));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('dashboard shows music spectrum bar above progress when spectrum style is selected',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      const mediaChannel = MethodChannel('daiz_launcher/media');
+      var payload = <String, Object?>{
+        'hasPermission': true,
+        'connected': true,
+        'hasActiveMedia': true,
+        'isKuwo': true,
+        'packageName': 'cn.kuwo.kwmusiccar',
+        'appName': '酷我音乐',
+        'title': '晴天',
+        'artist': '周杰伦',
+        'album': '叶惠美',
+        'lyricHint': '',
+        'isPlaying': true,
+        'durationMs': 269000,
+        'positionMs': 32000,
+        'artworkBase64': null,
+      };
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(mediaChannel, (call) async {
+        if (call.method == 'getMediaState') return payload;
+        if (call.method == 'setArtworkFetchConfig') return true;
+        if (call.method == 'startSpectrumCapture') return false;
+        if (call.method == 'stopSpectrumCapture') return true;
+        if (call.method == 'hasAudioPermission') return false;
+        return null;
+      });
+      addTearDown(() {
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(mediaChannel, null);
+      });
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+      await controller.setShowWeather(false);
+      await controller.setDefaultEntryPage(DefaultEntryPage.dashboard);
+      await controller.setMusicPlayerStyle(MusicPlayerStyle.spectrum);
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.byKey(const ValueKey('music-spectrum-bar')), findsOneWidget);
+      expect(find.byKey(const ValueKey('vinyl-turntable-cover')), findsNothing);
+      expect(find.text('晴天'), findsOneWidget);
+      expect(tester.hasRunningAnimations, isTrue);
+
+      final spectrumRect = tester.getRect(find.byKey(const ValueKey('music-spectrum-bar')));
+      final progressRect = tester.getRect(find.byType(LinearProgressIndicator));
+      expect(spectrumRect.bottom, lessThanOrEqualTo(progressRect.top + 1));
+
+      payload = <String, Object?>{...payload, 'isPlaying': false};
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('spectrum player style stays overflow-free on compact 800x400 car screen',
+        (tester) async {
+      tester.view.physicalSize = const Size(800, 400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+      await controller.setDefaultEntryPage(DefaultEntryPage.dashboard);
+      await controller.setMusicPlayerStyle(MusicPlayerStyle.spectrum);
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const ValueKey('music-spectrum-bar')), findsOneWidget);
+      expect(find.text('媒体播放 · 待机'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('settings spectrum style preview stays inside the thumbnail box',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.text('设置'));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('player-style-spectrum')),
+        350,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(find.byKey(const ValueKey('player-style-spectrum')));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final previewBox = tester.getRect(find.byKey(const ValueKey('player-style-spectrum')));
+      final spectrumRect = tester.getRect(
+        find.descendant(
+          of: find.byKey(const ValueKey('player-style-spectrum')),
+          matching: find.byKey(const ValueKey('music-spectrum-bar')),
+        ),
+      );
+      expect(spectrumRect.left, greaterThanOrEqualTo(previewBox.left));
+      expect(spectrumRect.right, lessThanOrEqualTo(previewBox.right));
+      expect(spectrumRect.width, lessThanOrEqualTo(52));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('music spectrum bar animates only when playing and visible', (tester) async {
+      Widget buildBar({required bool isPlaying, required bool isVisible}) {
+        return MaterialApp(
+          home: Scaffold(
+            backgroundColor: Colors.black,
+            body: Center(
+              child: SizedBox(
+                width: 280,
+                child: MusicSpectrumBar(
+                  isPlaying: isPlaying,
+                  isVisible: isVisible,
+                  primaryColor: const Color(0xFF0EA5E9),
+                  secondaryColor: const Color(0xFF38BDF8),
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+
+      await tester.pumpWidget(buildBar(isPlaying: true, isVisible: true));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('music-spectrum-bar')), findsOneWidget);
+      expect(tester.hasRunningAnimations, isTrue);
+
+      await tester.pumpWidget(buildBar(isPlaying: false, isVisible: true));
+      await tester.pump();
+      expect(tester.hasRunningAnimations, isFalse);
+
+      await tester.pumpWidget(buildBar(isPlaying: true, isVisible: false));
+      await tester.pump();
+      expect(tester.hasRunningAnimations, isFalse);
+
+      await tester.pumpWidget(buildBar(isPlaying: true, isVisible: true));
+      await tester.pump();
+      expect(tester.hasRunningAnimations, isTrue);
       expect(tester.takeException(), isNull);
     });
   });

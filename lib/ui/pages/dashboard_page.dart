@@ -5,6 +5,7 @@ import 'package:daiz_launcher/services/weather_service.dart';
 import 'package:daiz_launcher/state/launcher_settings.dart';
 import 'package:daiz_launcher/ui/widgets/car_surface_card.dart';
 import 'package:daiz_launcher/ui/widgets/clock_wallpaper.dart';
+import 'package:daiz_launcher/ui/widgets/music_spectrum_bar.dart';
 import 'package:daiz_launcher/ui/widgets/vinyl_turntable_cover.dart';
 
 class DashboardPage extends StatefulWidget {
@@ -32,6 +33,7 @@ class DashboardPage extends StatefulWidget {
 class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserver {
   final MediaBridge _mediaBridge = MediaBridge();
   final SystemBridge _systemBridge = SystemBridge();
+  late final Stream<List<double>> _spectrumStream = _mediaBridge.spectrumStream;
   StreamSubscription<MediaPlaybackState>? _mediaSub;
   MediaPlaybackState _media = MediaPlaybackState.empty();
 
@@ -48,6 +50,8 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
   String _lastTrackKey = '';
   bool? _optimisticIsPlaying;
   DateTime? _optimisticUntil;
+  bool _spectrumCaptureActive = false;
+  int _spectrumCaptureEpoch = 0;
 
   @override
   void initState() {
@@ -56,6 +60,7 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
     widget.settings.addListener(_onSettingsChanged);
     _initMedia();
     _syncClockTimer();
+    _syncSpectrumCapture();
   }
 
   bool get _effectiveIsPlaying {
@@ -95,6 +100,7 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
       }
     }
     _media = next;
+    _syncSpectrumCapture();
   }
 
   void _syncClockTimer() {
@@ -128,6 +134,28 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
 
   void _onSettingsChanged() {
     _syncArtworkConfigIfNeeded();
+    _syncSpectrumCapture();
+  }
+
+  bool get _shouldCaptureSpectrum =>
+      widget.isVisible &&
+      widget.settings.musicPlayerStyle == MusicPlayerStyle.spectrum &&
+      _effectiveIsPlaying;
+
+  Future<void> _syncSpectrumCapture() async {
+    final epoch = ++_spectrumCaptureEpoch;
+    final shouldCapture = _shouldCaptureSpectrum;
+    if (shouldCapture) {
+      final started = await _mediaBridge.startSpectrumCapture();
+      if (!mounted || epoch != _spectrumCaptureEpoch) return;
+      _spectrumCaptureActive = started;
+      if (!started) {
+        await _mediaBridge.stopSpectrumCapture();
+      }
+    } else {
+      _spectrumCaptureActive = false;
+      await _mediaBridge.stopSpectrumCapture();
+    }
   }
 
   Future<void> _syncArtworkConfigIfNeeded() async {
@@ -195,6 +223,7 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
       _optimisticIsPlaying = targetPlaying;
       _optimisticUntil = DateTime.now().add(const Duration(milliseconds: 1100));
     });
+    _syncSpectrumCapture();
     _scheduleCommandFollowUpRefresh(
       firstDelay: const Duration(milliseconds: 480),
       secondDelay: const Duration(milliseconds: 1150),
@@ -243,18 +272,26 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
           _now = DateTime.now();
         });
         _scheduleDeferredMediaRefresh();
+        _syncSpectrumCapture();
       } else {
         _deferredRefreshTimer?.cancel();
         _deferredRefreshTimer = null;
+        _syncSpectrumCapture();
       }
     }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && widget.isVisible) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      _mediaBridge.stopSpectrumCapture();
+      _spectrumCaptureActive = false;
+    } else if (state == AppLifecycleState.resumed && widget.isVisible) {
       _now = DateTime.now();
       _refreshMediaState();
+      _syncSpectrumCapture();
       if (_waitingPermissionReturn) {
         _waitingPermissionReturn = false;
         _permissionRefreshTimer?.cancel();
@@ -277,6 +314,9 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
     _commandRefreshTimer2?.cancel();
     _clockTimer?.cancel();
     _mediaSub?.cancel();
+    if (_spectrumCaptureActive) {
+      _mediaBridge.stopSpectrumCapture();
+    }
     super.dispose();
   }
 
@@ -689,8 +729,26 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
 
           // 封面 + 曲目信息
           Expanded(
-            child: _buildMediaCenterSection(settings, accent, radius),
+            child: settings.musicPlayerStyle == MusicPlayerStyle.spectrum
+                ? _buildSpectrumCenterSection(settings, accent, radius)
+                : _buildMediaCenterSection(settings, accent, radius),
           ),
+
+          if (settings.musicPlayerStyle == MusicPlayerStyle.spectrum) ...[
+            MusicSpectrumBar(
+              isPlaying: isPlaying,
+              isVisible: widget.isVisible,
+              colorMode: settings.spectrumColorMode,
+              primaryColor: settings.spectrumPrimaryColor,
+              secondaryColor: settings.spectrumSecondaryColor,
+              performanceTier: settings.performanceTier,
+              spectrumStream: _spectrumStream,
+              height: MediaQuery.sizeOf(context).height < 480
+                  ? 28
+                  : (_media.hasPermission ? 42 : 32),
+            ),
+            const SizedBox(height: 8),
+          ],
 
           // 进度条与时间
           LinearProgressIndicator(
@@ -754,6 +812,53 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildSpectrumCenterSection(
+    LauncherSettingsController settings,
+    Color accent,
+    double radius,
+  ) {
+    final forceDefault = settings.artworkFetchSource == MediaArtworkSource.defaultOnly;
+    final hasArtwork = !forceDefault && _media.artworkBytes != null;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final showThumb = hasArtwork && constraints.maxHeight >= 72 && constraints.maxWidth >= 220;
+        final thumbSize = showThumb
+            ? (constraints.maxHeight - 8).clamp(48.0, 88.0).clamp(48.0, constraints.maxWidth * 0.28)
+            : 0.0;
+
+        return Center(
+          child: Row(
+            children: [
+              if (showThumb) ...[
+                Container(
+                  key: const ValueKey('spectrum-artwork-thumb'),
+                  width: thumbSize,
+                  height: thumbSize,
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(radius),
+                    border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: Image.memory(
+                    _media.artworkBytes!,
+                    fit: BoxFit.cover,
+                    gaplessPlayback: true,
+                  ),
+                ),
+                const SizedBox(width: 14),
+              ],
+              Expanded(
+                child: _buildTrackInfoColumn(accent),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 

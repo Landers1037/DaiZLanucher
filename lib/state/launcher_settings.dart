@@ -282,6 +282,71 @@ enum BackgroundPreset {
   }
 }
 
+enum MusicPlayerStyle {
+  vinyl('vinyl', '唱片', '保留唱片机与专辑封面的经典播放器样式'),
+  spectrum('spectrum', '音乐频谱', '在播放进度上方展示随音乐律动的频谱条');
+
+  const MusicPlayerStyle(this.key, this.label, this.description);
+
+  final String key;
+  final String label;
+  final String description;
+
+  static MusicPlayerStyle fromKey(String? key) {
+    return MusicPlayerStyle.values.firstWhere(
+      (e) => e.key == key,
+      orElse: () => MusicPlayerStyle.vinyl,
+    );
+  }
+}
+
+enum SpectrumColorMode {
+  solid('solid', '纯色'),
+  gradient('gradient', '渐变色');
+
+  const SpectrumColorMode(this.key, this.label);
+
+  final String key;
+  final String label;
+
+  static SpectrumColorMode fromKey(String? key) {
+    return SpectrumColorMode.values.firstWhere(
+      (e) => e.key == key,
+      orElse: () => SpectrumColorMode.gradient,
+    );
+  }
+}
+
+enum SpectrumColorPreset {
+  followTheme('follow_theme', '跟随主题', Color(0xFF0EA5E9), Color(0xFF38BDF8), SpectrumColorMode.gradient),
+  neonCyanPurple('neon_cyan_purple', '霓虹青紫', Color(0xFF22D3EE), Color(0xFFA855F7), SpectrumColorMode.gradient),
+  sunsetGold('sunset_gold', '落日熔金', Color(0xFFF59E0B), Color(0xFFFB7185), SpectrumColorMode.gradient),
+  auroraGreenBlue('aurora_green_blue', '极光绿蓝', Color(0xFF34D399), Color(0xFF38BDF8), SpectrumColorMode.gradient),
+  sakuraPurple('sakura_purple', '樱粉紫韵', Color(0xFFF9A8D4), Color(0xFFC084FC), SpectrumColorMode.gradient),
+  pearlWhite('pearl_white', '极简莹白', Color(0xFFF8FAFC), Color(0xFFE2E8F0), SpectrumColorMode.solid);
+
+  const SpectrumColorPreset(
+    this.key,
+    this.label,
+    this.primaryColor,
+    this.secondaryColor,
+    this.mode,
+  );
+
+  final String key;
+  final String label;
+  final Color primaryColor;
+  final Color secondaryColor;
+  final SpectrumColorMode mode;
+
+  static SpectrumColorPreset fromKey(String? key) {
+    return SpectrumColorPreset.values.firstWhere(
+      (e) => e.key == key,
+      orElse: () => SpectrumColorPreset.followTheme,
+    );
+  }
+}
+
 enum DefaultArtworkStyle {
   vinylTurntable('vinyl_turntable', '唱片机', '缓慢转动的复古黑胶/白胶唱片机样式'),
   classicIcon('classic_icon', '经典图标', '简洁唱片图标占位样式');
@@ -392,6 +457,12 @@ class LauncherSettingsController extends ChangeNotifier {
   static const _kUseCustomTurntableColor = 'use_custom_turntable_color';
   static const _kCustomTurntableDiscColor = 'custom_turntable_disc_color';
   static const _kCustomTurntableBaseColor = 'custom_turntable_base_color';
+  static const _kMusicPlayerStyle = 'music_player_style';
+  static const _kSpectrumColorMode = 'spectrum_color_mode';
+  static const _kSpectrumColorPreset = 'spectrum_color_preset';
+  static const _kUseCustomSpectrumColor = 'use_custom_spectrum_color';
+  static const _kCustomSpectrumPrimaryColor = 'custom_spectrum_primary_color';
+  static const _kCustomSpectrumSecondaryColor = 'custom_spectrum_secondary_color';
   static const defaultClockWallpaperAsset = 'assets/wallpaper/wallpaper.jpg';
   static const defaultClockFontSize = 64.0;
   static const defaultClockFontWeight = 300;
@@ -445,6 +516,12 @@ class LauncherSettingsController extends ChangeNotifier {
   bool _useCustomTurntableColor = false;
   Color _customTurntableDiscColor = VinylTurntablePreset.pearlWhite.discColor;
   Color? _customTurntableBaseColor;
+  MusicPlayerStyle _musicPlayerStyle = MusicPlayerStyle.vinyl;
+  SpectrumColorMode _spectrumColorMode = SpectrumColorMode.gradient;
+  SpectrumColorPreset _spectrumColorPreset = SpectrumColorPreset.followTheme;
+  bool _useCustomSpectrumColor = false;
+  Color _customSpectrumPrimaryColor = SpectrumColorPreset.followTheme.primaryColor;
+  Color _customSpectrumSecondaryColor = SpectrumColorPreset.followTheme.secondaryColor;
 
   LauncherThemePreset get themePreset => _themePreset;
   bool get useCustomTheme => _useCustomTheme;
@@ -519,6 +596,26 @@ class LauncherSettingsController extends ChangeNotifier {
       ? (_customTurntableBaseColor ?? deriveTurntableBaseColor(_customTurntableDiscColor))
       : _turntableColorPreset.baseColor;
   Color? get customTurntableBaseColor => _customTurntableBaseColor;
+  MusicPlayerStyle get musicPlayerStyle => _musicPlayerStyle;
+  SpectrumColorMode get spectrumColorMode =>
+      _useCustomSpectrumColor ? _spectrumColorMode : _spectrumColorPreset.mode;
+  SpectrumColorPreset get spectrumColorPreset => _spectrumColorPreset;
+  bool get useCustomSpectrumColor => _useCustomSpectrumColor;
+  Color get spectrumPrimaryColor {
+    if (_useCustomSpectrumColor) return _customSpectrumPrimaryColor;
+    if (_spectrumColorPreset == SpectrumColorPreset.followTheme) {
+      return theme.accentDeep;
+    }
+    return _spectrumColorPreset.primaryColor;
+  }
+
+  Color get spectrumSecondaryColor {
+    if (_useCustomSpectrumColor) return _customSpectrumSecondaryColor;
+    if (_spectrumColorPreset == SpectrumColorPreset.followTheme) {
+      return theme.accent;
+    }
+    return _spectrumColorPreset.secondaryColor;
+  }
 
   bool get enableBlurEffects => _performanceTier == PerformanceTier.high;
 
@@ -581,6 +678,18 @@ class LauncherSettingsController extends ChangeNotifier {
     );
     _customTurntableBaseColor = _optionalColorFromStorage(
       p.getString(_kCustomTurntableBaseColor),
+    );
+    _musicPlayerStyle = MusicPlayerStyle.fromKey(p.getString(_kMusicPlayerStyle));
+    _spectrumColorMode = SpectrumColorMode.fromKey(p.getString(_kSpectrumColorMode));
+    _spectrumColorPreset = SpectrumColorPreset.fromKey(p.getString(_kSpectrumColorPreset));
+    _useCustomSpectrumColor = p.getBool(_kUseCustomSpectrumColor) ?? false;
+    _customSpectrumPrimaryColor = _colorFromStorage(
+      p.getString(_kCustomSpectrumPrimaryColor),
+      _spectrumColorPreset.primaryColor,
+    );
+    _customSpectrumSecondaryColor = _colorFromStorage(
+      p.getString(_kCustomSpectrumSecondaryColor),
+      _spectrumColorPreset.secondaryColor,
     );
 
     _applyImageCachePolicy();
@@ -883,6 +992,45 @@ class LauncherSettingsController extends ChangeNotifier {
     );
     await _writeOptionalColor(_kCustomTurntableBaseColor, _customTurntableBaseColor);
     await _prefs?.setBool(_kUseCustomTurntableColor, true);
+    notifyListeners();
+  }
+
+  Future<void> setMusicPlayerStyle(MusicPlayerStyle style) async {
+    _musicPlayerStyle = style;
+    await _prefs?.setString(_kMusicPlayerStyle, style.key);
+    notifyListeners();
+  }
+
+  Future<void> setSpectrumColorPreset(SpectrumColorPreset preset) async {
+    _spectrumColorPreset = preset;
+    _spectrumColorMode = preset.mode;
+    _useCustomSpectrumColor = false;
+    await _prefs?.setString(_kSpectrumColorPreset, preset.key);
+    await _prefs?.setString(_kSpectrumColorMode, preset.mode.key);
+    await _prefs?.setBool(_kUseCustomSpectrumColor, false);
+    notifyListeners();
+  }
+
+  Future<void> setCustomSpectrumColors({
+    required SpectrumColorMode mode,
+    required Color primaryColor,
+    Color? secondaryColor,
+  }) async {
+    _spectrumColorMode = mode;
+    _customSpectrumPrimaryColor = primaryColor.withValues(alpha: 1);
+    _customSpectrumSecondaryColor =
+        (secondaryColor ?? primaryColor).withValues(alpha: 1);
+    _useCustomSpectrumColor = true;
+    await _prefs?.setString(_kSpectrumColorMode, mode.key);
+    await _prefs?.setString(
+      _kCustomSpectrumPrimaryColor,
+      _colorToStorage(_customSpectrumPrimaryColor),
+    );
+    await _prefs?.setString(
+      _kCustomSpectrumSecondaryColor,
+      _colorToStorage(_customSpectrumSecondaryColor),
+    );
+    await _prefs?.setBool(_kUseCustomSpectrumColor, true);
     notifyListeners();
   }
 

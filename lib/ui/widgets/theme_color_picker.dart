@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:daiz_launcher/state/launcher_settings.dart';
+import 'package:daiz_launcher/ui/widgets/music_spectrum_bar.dart';
 import 'package:daiz_launcher/ui/widgets/vinyl_turntable_cover.dart';
 
 class ThemePaletteSelection {
@@ -883,6 +884,361 @@ class _TurntableColorPickerDialogState extends State<TurntableColorPickerDialog>
                       TurntableColorSelection(
                         discColor: _discColor,
                         baseColor: _baseColor,
+                      ),
+                    ),
+                    child: const Text('应用配色'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class SpectrumColorSelection {
+  const SpectrumColorSelection({
+    required this.mode,
+    required this.primaryColor,
+    required this.secondaryColor,
+  });
+
+  final SpectrumColorMode mode;
+  final Color primaryColor;
+  final Color secondaryColor;
+}
+
+Future<SpectrumColorSelection?> showSpectrumColorPickerDialog({
+  required BuildContext context,
+  required SpectrumColorMode initialMode,
+  required Color initialPrimaryColor,
+  required Color initialSecondaryColor,
+  required Color surfaceColor,
+  required double cornerRadius,
+}) {
+  return showDialog<SpectrumColorSelection>(
+    context: context,
+    builder: (_) => SpectrumColorPickerDialog(
+      initialMode: initialMode,
+      initialPrimaryColor: initialPrimaryColor,
+      initialSecondaryColor: initialSecondaryColor,
+      surfaceColor: surfaceColor,
+      cornerRadius: cornerRadius,
+    ),
+  );
+}
+
+enum _SpectrumColorRole { primary, secondary }
+
+class SpectrumColorPickerDialog extends StatefulWidget {
+  const SpectrumColorPickerDialog({
+    super.key,
+    required this.initialMode,
+    required this.initialPrimaryColor,
+    required this.initialSecondaryColor,
+    required this.surfaceColor,
+    required this.cornerRadius,
+  });
+
+  final SpectrumColorMode initialMode;
+  final Color initialPrimaryColor;
+  final Color initialSecondaryColor;
+  final Color surfaceColor;
+  final double cornerRadius;
+
+  @override
+  State<SpectrumColorPickerDialog> createState() => _SpectrumColorPickerDialogState();
+}
+
+class _SpectrumColorPickerDialogState extends State<SpectrumColorPickerDialog> {
+  late SpectrumColorMode _mode;
+  late Color _primaryColor;
+  late Color _secondaryColor;
+  late HSVColor _hsv;
+  late final TextEditingController _hexCtrl;
+  _SpectrumColorRole _role = _SpectrumColorRole.primary;
+
+  @override
+  void initState() {
+    super.initState();
+    _mode = widget.initialMode;
+    _primaryColor = widget.initialPrimaryColor.withValues(alpha: 1);
+    _secondaryColor = widget.initialSecondaryColor.withValues(alpha: 1);
+    _hsv = HSVColor.fromColor(_currentColor);
+    _hexCtrl = TextEditingController(text: colorToHex(_currentColor));
+  }
+
+  @override
+  void dispose() {
+    _hexCtrl.dispose();
+    super.dispose();
+  }
+
+  Color get _currentColor =>
+      _role == _SpectrumColorRole.primary ? _primaryColor : _secondaryColor;
+
+  void _syncHex() {
+    final hex = colorToHex(_currentColor);
+    if (_hexCtrl.text.toUpperCase() != hex) {
+      _hexCtrl.value = TextEditingValue(
+        text: hex,
+        selection: TextSelection.collapsed(offset: hex.length),
+      );
+    }
+  }
+
+  void _selectMode(SpectrumColorMode mode) {
+    setState(() {
+      _mode = mode;
+      if (_mode == SpectrumColorMode.solid) {
+        _role = _SpectrumColorRole.primary;
+        _hsv = HSVColor.fromColor(_primaryColor);
+      }
+    });
+    _syncHex();
+  }
+
+  void _selectRole(_SpectrumColorRole role) {
+    setState(() {
+      _role = role;
+      _hsv = HSVColor.fromColor(_currentColor);
+    });
+    _syncHex();
+  }
+
+  void _applyRoleColor(Color color, {bool syncHex = true}) {
+    final opaque = color.withValues(alpha: 1);
+    setState(() {
+      if (_role == _SpectrumColorRole.primary) {
+        _primaryColor = opaque;
+        if (_mode == SpectrumColorMode.solid) {
+          _secondaryColor = opaque;
+        }
+      } else {
+        _secondaryColor = opaque;
+      }
+      _hsv = HSVColor.fromColor(_currentColor);
+    });
+    if (syncHex) _syncHex();
+  }
+
+  void _setHsv(HSVColor next) {
+    _applyRoleColor(next.withAlpha(1).toColor());
+  }
+
+  void _applyHex(String raw) {
+    final parsed = parseHexColor(raw);
+    if (parsed == null) return;
+    _applyRoleColor(parsed, syncHex: false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+    final maxWidth = (media.size.width - 32).clamp(320.0, 760.0);
+    final availableHeight = media.size.height - media.padding.vertical - 24;
+    final dialogHeight = availableHeight.clamp(280.0, 480.0);
+
+    return Dialog(
+      backgroundColor: widget.surfaceColor,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(widget.cornerRadius),
+      ),
+      child: SizedBox(
+        width: maxWidth,
+        height: dialogHeight,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 12, 18, 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                '色盘自定义频谱颜色',
+                style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                '可切换纯色或渐变色。渐变模式下可分别调整底部起始色与顶部结束色。',
+                style: TextStyle(color: Colors.white.withValues(alpha: 0.68), fontSize: 12.5),
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  _RoleChip(
+                    key: const ValueKey('spectrum-mode-solid'),
+                    label: '纯色',
+                    color: _primaryColor,
+                    selected: _mode == SpectrumColorMode.solid,
+                    onTap: () => _selectMode(SpectrumColorMode.solid),
+                  ),
+                  _RoleChip(
+                    key: const ValueKey('spectrum-mode-gradient'),
+                    label: '渐变色',
+                    color: _secondaryColor,
+                    selected: _mode == SpectrumColorMode.gradient,
+                    onTap: () => _selectMode(SpectrumColorMode.gradient),
+                  ),
+                  if (_mode == SpectrumColorMode.gradient) ...[
+                    _RoleChip(
+                      key: const ValueKey('spectrum-role-primary'),
+                      label: '起始色',
+                      color: _primaryColor,
+                      selected: _role == _SpectrumColorRole.primary,
+                      onTap: () => _selectRole(_SpectrumColorRole.primary),
+                    ),
+                    _RoleChip(
+                      key: const ValueKey('spectrum-role-secondary'),
+                      label: '结束色',
+                      color: _secondaryColor,
+                      selected: _role == _SpectrumColorRole.secondary,
+                      onTap: () => _selectRole(_SpectrumColorRole.secondary),
+                    ),
+                  ],
+                ],
+              ),
+              const SizedBox(height: 10),
+              Text(
+                '色相',
+                style: TextStyle(color: Colors.white.withValues(alpha: 0.72), fontSize: 12),
+              ),
+              const SizedBox(height: 6),
+              _HueSlider(
+                key: const ValueKey('spectrum-color-hue-slider'),
+                hue: _hsv.hue,
+                onChanged: (hue) => _setHsv(_hsv.withHue(hue)),
+              ),
+              const SizedBox(height: 10),
+              Expanded(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      child: _SatValPanel(
+                        key: const ValueKey('spectrum-color-sv-panel'),
+                        hsv: _hsv,
+                        onChanged: _setHsv,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    SizedBox(
+                      width: 196,
+                      child: SingleChildScrollView(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Row(
+                              children: [
+                                Container(
+                                  width: 36,
+                                  height: 36,
+                                  decoration: BoxDecoration(
+                                    color: _currentColor,
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: Colors.white.withValues(alpha: 0.28),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: TextField(
+                                    key: const ValueKey('spectrum-color-hex'),
+                                    controller: _hexCtrl,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 13,
+                                      letterSpacing: 0.4,
+                                    ),
+                                    textCapitalization: TextCapitalization.characters,
+                                    decoration: InputDecoration(
+                                      isDense: true,
+                                      labelText: '颜色值',
+                                      labelStyle: TextStyle(
+                                        color: Colors.white.withValues(alpha: 0.6),
+                                        fontSize: 12,
+                                      ),
+                                      hintText: '#38BDF8',
+                                      hintStyle: TextStyle(
+                                        color: Colors.white.withValues(alpha: 0.35),
+                                      ),
+                                      filled: true,
+                                      fillColor: Colors.white.withValues(alpha: 0.08),
+                                      border: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(12),
+                                        borderSide: BorderSide.none,
+                                      ),
+                                    ),
+                                    onChanged: _applyHex,
+                                    onSubmitted: (value) {
+                                      final parsed = parseHexColor(value);
+                                      if (parsed != null) {
+                                        _applyRoleColor(parsed);
+                                      } else {
+                                        _syncHex();
+                                      }
+                                    },
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            Container(
+                              height: 56,
+                              padding: const EdgeInsets.fromLTRB(8, 8, 8, 6),
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.28),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: MusicSpectrumBar(
+                                isPlaying: true,
+                                isVisible: true,
+                                colorMode: _mode,
+                                primaryColor: _primaryColor,
+                                secondaryColor: _mode == SpectrumColorMode.solid
+                                    ? _primaryColor
+                                    : _secondaryColor,
+                                performanceTier: PerformanceTier.medium,
+                                height: 42,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            _PreviewSwatch(label: '起始色 / 纯色', color: _primaryColor),
+                            const SizedBox(height: 4),
+                            _PreviewSwatch(
+                              label: '结束色',
+                              color: _mode == SpectrumColorMode.solid
+                                  ? _primaryColor
+                                  : _secondaryColor,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  TextButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    child: const Text('取消'),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: () => Navigator.of(context).pop(
+                      SpectrumColorSelection(
+                        mode: _mode,
+                        primaryColor: _primaryColor,
+                        secondaryColor: _mode == SpectrumColorMode.solid
+                            ? _primaryColor
+                            : _secondaryColor,
                       ),
                     ),
                     child: const Text('应用配色'),

@@ -1,11 +1,14 @@
 package com.daiz.daiz_launcher
 
+import android.Manifest
 import android.app.Activity
 import android.content.ComponentCallbacks2
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Bundle
 import com.daiz.daiz_launcher.apps.AppLibraryManager
 import com.daiz.daiz_launcher.filament.Car3dRenderer
+import com.daiz.daiz_launcher.media.AudioSpectrumMonitor
 import com.daiz.daiz_launcher.media.CarMediaNotificationService
 import com.daiz.daiz_launcher.network.WifiStatusMonitor
 import io.flutter.embedding.android.FlutterActivity
@@ -19,22 +22,26 @@ class MainActivity : FlutterActivity() {
     companion object {
         private const val REQ_PICK_WALLPAPER = 4101
         private const val REQ_PICK_GLB = 4102
+        private const val REQ_RECORD_AUDIO = 4103
     }
 
     private var car3dRenderer: Car3dRenderer? = null
     private lateinit var appLibraryManager: AppLibraryManager
     private lateinit var wifiStatusMonitor: WifiStatusMonitor
+    private lateinit var audioSpectrumMonitor: AudioSpectrumMonitor
     private val ioExecutor = Executors.newSingleThreadExecutor()
 
     private var pendingWallpaperResult: MethodChannel.Result? = null
     private var pendingWallpaperTargetKey: String = "home"
     private var pendingGlbResult: MethodChannel.Result? = null
+    private var pendingAudioPermissionResult: MethodChannel.Result? = null
     private var systemChannel: MethodChannel? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         appLibraryManager = AppLibraryManager(applicationContext)
         wifiStatusMonitor = WifiStatusMonitor(applicationContext)
+        audioSpectrumMonitor = AudioSpectrumMonitor(applicationContext)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -44,6 +51,9 @@ class MainActivity : FlutterActivity() {
         }
         if (!::wifiStatusMonitor.isInitialized) {
             wifiStatusMonitor = WifiStatusMonitor(applicationContext)
+        }
+        if (!::audioSpectrumMonitor.isInitialized) {
+            audioSpectrumMonitor = AudioSpectrumMonitor(applicationContext)
         }
 
         val messenger = flutterEngine.dartExecutor.binaryMessenger
@@ -195,6 +205,28 @@ class MainActivity : FlutterActivity() {
                         CarMediaNotificationService.testChannelCommand(applicationContext, channel, command)
                     )
                 }
+                "hasAudioPermission" -> {
+                    result.success(audioSpectrumMonitor.hasPermission())
+                }
+                "requestAudioPermission" -> {
+                    if (audioSpectrumMonitor.hasPermission()) {
+                        result.success(true)
+                        return@setMethodCallHandler
+                    }
+                    if (pendingAudioPermissionResult != null) {
+                        result.error("BUSY", "Audio permission request already active", null)
+                        return@setMethodCallHandler
+                    }
+                    pendingAudioPermissionResult = result
+                    requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_RECORD_AUDIO)
+                }
+                "startSpectrumCapture" -> {
+                    result.success(audioSpectrumMonitor.start())
+                }
+                "stopSpectrumCapture" -> {
+                    audioSpectrumMonitor.stop()
+                    result.success(true)
+                }
                 else -> result.notImplemented()
             }
         }
@@ -209,6 +241,20 @@ class MainActivity : FlutterActivity() {
 
                 override fun onCancel(arguments: Any?) {
                     CarMediaNotificationService.setStateListener(applicationContext, null)
+                }
+            }
+        )
+
+        EventChannel(messenger, "daiz_launcher/spectrum_events").setStreamHandler(
+            object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    audioSpectrumMonitor.setListener { bands ->
+                        events?.success(bands)
+                    }
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    audioSpectrumMonitor.setListener(null)
                 }
             }
         )
@@ -341,8 +387,25 @@ class MainActivity : FlutterActivity() {
             intent.hasCategory(Intent.CATEGORY_LAUNCHER)
     }
 
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQ_RECORD_AUDIO) return
+        val pending = pendingAudioPermissionResult
+        pendingAudioPermissionResult = null
+        val granted = grantResults.isNotEmpty() &&
+            grantResults[0] == PackageManager.PERMISSION_GRANTED
+        pending?.success(granted)
+    }
+
     override fun onStop() {
         super.onStop()
+        if (::audioSpectrumMonitor.isInitialized) {
+            audioSpectrumMonitor.stop()
+        }
         car3dRenderer?.onAppBackgrounded()
     }
 
@@ -364,6 +427,11 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         CarMediaNotificationService.setStateListener(applicationContext, null)
+        if (::audioSpectrumMonitor.isInitialized) {
+            audioSpectrumMonitor.release()
+        }
+        pendingAudioPermissionResult?.success(false)
+        pendingAudioPermissionResult = null
         if (::wifiStatusMonitor.isInitialized) {
             wifiStatusMonitor.setListener(null)
             wifiStatusMonitor.stop()
