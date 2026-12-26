@@ -336,7 +336,7 @@ class CanBusMonitor(context: Context) {
         }
     }
 
-    /** 诊断页打开期间启用：完整扫描接口，并记录系统设置表的变化。 */
+    /** 诊断页打开期间启用：完整扫描接口、测试连通性，并记录系统设置表的变化。 */
     fun setProbeMode(enabled: Boolean): Boolean {
         probeMode = enabled
         if (enabled) {
@@ -345,6 +345,17 @@ class CanBusMonitor(context: Context) {
                 settingsBaseline = null
                 try {
                     probe.scan()
+                    val latest = probe.cachedActions().orEmpty()
+                    if (latest.isNotEmpty() && latest != discoveredActions) {
+                        discoveredActions = latest
+                        mainHandler.post {
+                            if (receiverRegistered) {
+                                unregisterBroadcastReceiver()
+                                registerBroadcastReceiver()
+                            }
+                        }
+                    }
+                    probe.probeConnectivity(forceRefresh = true)
                 } catch (_: Throwable) {
                 }
             }
@@ -460,7 +471,12 @@ class CanBusMonitor(context: Context) {
 
     fun getDiagnostics(): Map<String, Any?> {
         val packages = scanCanPackages()
-        val props = probeSystemProperties(appendToLog = false)
+        val props = probeSystemProperties(appendToLog = false, includeFullGetprop = true)
+        try {
+            probe.scan()
+            probe.probeConnectivity(forceRefresh = false)
+        } catch (_: Throwable) {
+        }
         val snap = buildSnapshotMap()
         val probeText = buildProbeSummary()
         return synchronized(lock) {
@@ -1031,7 +1047,10 @@ class CanBusMonitor(context: Context) {
         return matched
     }
 
-    private fun probeSystemProperties(appendToLog: Boolean): Map<String, String> {
+    private fun probeSystemProperties(
+        appendToLog: Boolean,
+        includeFullGetprop: Boolean = false,
+    ): Map<String, String> {
         val result = LinkedHashMap<String, String>()
         for (prop in PROBE_SYS_PROPERTIES) {
             val valStr = readSystemProperty(prop)
@@ -1072,6 +1091,14 @@ class CanBusMonitor(context: Context) {
                             propMatched = true
                         }
                     }
+                }
+            }
+        }
+
+        if (includeFullGetprop) {
+            for ((k, v) in probe.readFilteredGetprop()) {
+                if (!result.containsKey(k)) {
+                    result[k] = v
                 }
             }
         }
@@ -1228,6 +1255,7 @@ class CanBusMonitor(context: Context) {
     private fun buildProbeSummary(): String {
         val settings = probe.readSettings().filterKeys { probe.isRelevantSetting(it) }
         val sb = StringBuilder()
+        sb.append(probe.buildRuntimeProbeSummary(discoveredActions.size)).append('\n')
         synchronized(lock) {
             sb.append("[已收到的广播 (${actionHits.size})]\n")
             if (actionHits.isEmpty()) sb.append("(暂无)\n")

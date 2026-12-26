@@ -2496,6 +2496,7 @@ void main() {
       const vehicleStreamChannel = MethodChannel('daiz_launcher/vehicle_stream');
       var syncedGps = true;
       var syncedActions = <String>[];
+      final probeModeCalls = <bool>[];
       var snapshot = <String, Object?>{
         'canConnected': true,
         'activeSource': 'broadcast:com.nwd.canbus.DATA',
@@ -2531,6 +2532,11 @@ void main() {
           return true;
         }
         if (call.method == 'hasLocationPermission') return true;
+        if (call.method == 'setProbeMode') {
+          final args = call.arguments as Map<dynamic, dynamic>;
+          probeModeCalls.add(args['enabled'] as bool);
+          return true;
+        }
         if (call.method == 'getDiagnostics') {
           return <String, Object?>{
             'receiverRegistered': true,
@@ -2545,7 +2551,10 @@ void main() {
             'lastFrameHex': '2E 41 02 01',
             'receivedBroadcastCount': 8,
             'detectedCanPackages': ['com.nwd.canbus (1.0)'],
-            'systemProperties': {'ro.board.platform': 't3'},
+            'systemProperties': {
+              'ro.board.platform': 't3',
+              'persist.nwd.can.type': 'rzc_vw',
+            },
             'snapshot': snapshot,
             'logs': [
               <String, Object?>{
@@ -2556,6 +2565,8 @@ void main() {
                 'hex': '2E 41 02 01',
               },
             ],
+            'probeText':
+                '[核心原厂包扫描健康度]\n- com.nwd.kernel: apk=可读, dex=1\n[Service / AIDL 只读绑定探测 (1)]\n- com.nwd.kernel/.KernelService: 可连接!',
             'reportText': '=== K2001N CAN REPORT ===',
           };
         }
@@ -2705,7 +2716,17 @@ void main() {
       }
       expect(find.text('K2001N / 睿志诚 CAN 诊断详情'), findsOneWidget);
       expect(find.text('com.nwd.canbus (1.0)'), findsOneWidget);
+      expect(find.text('persist.nwd.can.type：'), findsOneWidget);
+      expect(find.text('rzc_vw'), findsOneWidget);
+      expect(find.textContaining('[核心原厂包扫描健康度]'), findsOneWidget);
+      expect(find.textContaining('[Service / AIDL 只读绑定探测 (1)]'), findsOneWidget);
       expect(find.byKey(const ValueKey('copy-vehicle-diag-report')), findsOneWidget);
+      expect(probeModeCalls, [true]);
+
+      await tester.tap(find.text('关闭'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(probeModeCalls, [true, false]);
       expect(tester.takeException(), isNull);
     });
 
