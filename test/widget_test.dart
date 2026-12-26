@@ -2715,13 +2715,33 @@ void main() {
         await tester.pump(const Duration(milliseconds: 50));
       }
       expect(find.text('K2001N / 睿志诚 CAN 诊断详情'), findsOneWidget);
+      expect(find.text('点击刷新后开始诊断'), findsOneWidget);
+      expect(find.text('com.nwd.canbus (1.0)'), findsNothing);
+      expect(find.byKey(const ValueKey('copy-vehicle-diag-report')), findsNothing);
+      expect(probeModeCalls, isEmpty);
+
+      await tester.tap(find.byKey(const ValueKey('start-vehicle-diagnostics')));
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(find.byKey(const ValueKey('vehicle-diagnostics-list')), findsOneWidget);
       expect(find.text('com.nwd.canbus (1.0)'), findsOneWidget);
-      expect(find.text('persist.nwd.can.type：'), findsOneWidget);
-      expect(find.text('rzc_vw'), findsOneWidget);
-      expect(find.textContaining('[核心原厂包扫描健康度]'), findsOneWidget);
-      expect(find.textContaining('[Service / AIDL 只读绑定探测 (1)]'), findsOneWidget);
       expect(find.byKey(const ValueKey('copy-vehicle-diag-report')), findsOneWidget);
       expect(probeModeCalls, [true]);
+
+      final diagList = find.byKey(const ValueKey('vehicle-diagnostics-list'));
+      await tester.scrollUntilVisible(
+        find.text('persist.nwd.can.type：'),
+        80,
+        scrollable: find.descendant(of: diagList, matching: find.byType(Scrollable)),
+      );
+      expect(find.text('rzc_vw'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.textContaining('[核心原厂包扫描健康度]'),
+        80,
+        scrollable: find.descendant(of: diagList, matching: find.byType(Scrollable)),
+      );
+      expect(find.textContaining('[Service / AIDL 只读绑定探测 (1)]'), findsOneWidget);
 
       await tester.tap(find.text('关闭'));
       await tester.pump();

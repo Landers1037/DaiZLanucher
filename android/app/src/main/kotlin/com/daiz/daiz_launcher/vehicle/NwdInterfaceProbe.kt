@@ -759,7 +759,7 @@ internal class NwdInterfaceProbe(private val context: Context) {
         val connSummary = synchronized(connectivityLock) { cachedConnectivityReport }
         sb.append('\n')
         if (connSummary.isEmpty()) {
-            sb.append("[Service / ContentProvider 连通性]\n(后台检测尚未完成，请稍候自动刷新或点击右上角刷新)\n")
+            sb.append("[Service / ContentProvider 连通性]\n(后台检测尚未完成，请点击右上角刷新)\n")
         } else {
             sb.append(connSummary)
         }

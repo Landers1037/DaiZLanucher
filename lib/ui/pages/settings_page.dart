@@ -171,19 +171,16 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> _showVehicleDiagnosticsDialog() async {
-    await _loadVehicleDiagnostics();
     if (!mounted) return;
     await showDialog<void>(
       context: context,
       builder: (_) => _VehicleDiagnosticsDialog(
         vehicleBridge: _vehicleBridge,
-        initialDiagnostics: _vehicleDiagnostics,
         accent: widget.settings.theme.accent,
         surfaceColor: widget.settings.theme.surfaceCard,
         cornerRadius: widget.settings.cornerRadius,
       ),
     );
-    await _loadVehicleDiagnostics();
   }
 
   Future<void> _requestAudioPermission() async {
@@ -3752,14 +3749,12 @@ class _VehicleItemTogglesPanel extends StatelessWidget {
 class _VehicleDiagnosticsDialog extends StatefulWidget {
   const _VehicleDiagnosticsDialog({
     required this.vehicleBridge,
-    required this.initialDiagnostics,
     required this.accent,
     required this.surfaceColor,
     required this.cornerRadius,
   });
 
   final VehicleBridge vehicleBridge;
-  final VehicleDiagnostics? initialDiagnostics;
   final Color accent;
   final Color surfaceColor;
   final double cornerRadius;
@@ -3768,28 +3763,48 @@ class _VehicleDiagnosticsDialog extends StatefulWidget {
   State<_VehicleDiagnosticsDialog> createState() => _VehicleDiagnosticsDialogState();
 }
 
+class _VehicleDiagListItem {
+  const _VehicleDiagListItem.header(this.title)
+      : kind = _VehicleDiagListKind.header,
+        label = '',
+        value = '';
+
+  const _VehicleDiagListItem.line(this.label, this.value)
+      : kind = _VehicleDiagListKind.line,
+        title = '';
+
+  const _VehicleDiagListItem.text(this.value)
+      : kind = _VehicleDiagListKind.text,
+        title = '',
+        label = '';
+
+  const _VehicleDiagListItem.gap()
+      : kind = _VehicleDiagListKind.gap,
+        title = '',
+        label = '',
+        value = '';
+
+  final _VehicleDiagListKind kind;
+  final String title;
+  final String label;
+  final String value;
+}
+
+enum _VehicleDiagListKind { header, line, text, gap }
+
 class _VehicleDiagnosticsDialogState extends State<_VehicleDiagnosticsDialog> {
   VehicleDiagnostics? _diag;
+  List<_VehicleDiagListItem> _rows = const [];
   bool _loading = false;
   bool _exporting = false;
+  bool _probeModeEnabled = false;
   String? _exportMessage;
-  Timer? _refreshTimer;
-
-  @override
-  void initState() {
-    super.initState();
-    _diag = widget.initialDiagnostics;
-    widget.vehicleBridge.setProbeMode(true);
-    _refresh();
-    _refreshTimer = Timer.periodic(const Duration(seconds: 3), (_) {
-      if (!_loading && !_exporting) _refresh();
-    });
-  }
 
   @override
   void dispose() {
-    _refreshTimer?.cancel();
-    widget.vehicleBridge.setProbeMode(false);
+    if (_probeModeEnabled) {
+      widget.vehicleBridge.setProbeMode(false);
+    }
     super.dispose();
   }
 
@@ -3797,6 +3812,7 @@ class _VehicleDiagnosticsDialogState extends State<_VehicleDiagnosticsDialog> {
     setState(() {
       _exporting = true;
       _exportMessage = '正在扫描并打包原厂应用，请稍候…';
+      _rebuildRows();
     });
     String message;
     try {
@@ -3809,22 +3825,172 @@ class _VehicleDiagnosticsDialogState extends State<_VehicleDiagnosticsDialog> {
     setState(() {
       _exporting = false;
       _exportMessage = message;
+      _rebuildRows();
     });
   }
 
+  Future<void> _ensureProbeMode() async {
+    if (_probeModeEnabled) return;
+    await widget.vehicleBridge.setProbeMode(true);
+    _probeModeEnabled = true;
+  }
+
   Future<void> _refresh() async {
-    if (mounted) setState(() => _loading = true);
+    if (_loading || _exporting) return;
+    setState(() => _loading = true);
+    await _ensureProbeMode();
     final latest = await widget.vehicleBridge.getDiagnostics();
     if (!mounted) return;
     setState(() {
       _diag = latest ?? _diag;
       _loading = false;
+      _rebuildRows();
     });
   }
 
   Future<void> _clearLogs() async {
     await widget.vehicleBridge.clearLogs();
+    if (_diag == null) return;
     await _refresh();
+  }
+
+  void _rebuildRows() {
+    final rows = <_VehicleDiagListItem>[];
+    final exportMessage = _exportMessage;
+    if (exportMessage != null && exportMessage.isNotEmpty) {
+      rows.add(_VehicleDiagListItem.text(exportMessage));
+      rows.add(const _VehicleDiagListItem.gap());
+    }
+
+    final diag = _diag;
+    if (diag == null) {
+      _rows = rows;
+      return;
+    }
+
+    final snap = diag.snapshot;
+    rows.add(const _VehicleDiagListItem.header('1. 当前解析状态快照'));
+    rows.add(_VehicleDiagListItem.line(
+      '广播接收器',
+      diag.receiverRegistered ? '已注册 (${diag.listeningActionCount} 路)' : '未注册',
+    ));
+    rows.add(_VehicleDiagListItem.line(
+      'CanService AIDL',
+      '连接=${diag.aidlBound}, 鉴权=${diag.aidlAuthOk}'
+      '${diag.aidlAuthLabel.isNotEmpty ? "(${diag.aidlAuthLabel})" : ""}, '
+      '收包=${diag.aidlPacketCount}'
+      '${diag.aidlLastPacketType.isNotEmpty ? ", 最近=${diag.aidlLastPacketType}" : ""}'
+      '${diag.aidlLastError.isNotEmpty ? ", 状态=${diag.aidlLastError}" : ""}',
+    ));
+    rows.add(_VehicleDiagListItem.line('CAN 活跃来源', diag.activeSource.ifEmpty('暂无命中')));
+    rows.add(_VehicleDiagListItem.line(
+      '车速',
+      snap.speedKmh != null ? '${snap.speedKmh} km/h (${snap.speedSource})' : '--',
+    ));
+    rows.add(_VehicleDiagListItem.line(
+      '挡位 / 倒车',
+      '${snap.effectiveGearLabel} / 倒车=${snap.isReverse}',
+    ));
+    rows.add(_VehicleDiagListItem.line(
+      '手刹',
+      snap.handbrakeEngaged == null
+          ? '暂无手刹状态'
+          : (snap.handbrakeEngaged! ? '已拉起' : '已放下'),
+    ));
+    rows.add(_VehicleDiagListItem.line(
+      '车门状态',
+      snap.hasAnyOpenDoor
+          ? '未关：${snap.openDoorsList.join(' · ')}'
+          : (snap.hasDoorData ? '全部已关' : '暂无车门报文'),
+    ));
+    rows.add(_VehicleDiagListItem.line(
+      '电瓶电压 / 转速',
+      '${snap.batteryVoltage ?? "--"} V / ${snap.rpm ?? "--"} rpm',
+    ));
+    rows.add(_VehicleDiagListItem.line(
+      '室外温度 / 油耗',
+      '${snap.outdoorTempC ?? "--"} °C / ${snap.fuelConsumption ?? "--"} L/100km',
+    ));
+    rows.add(_VehicleDiagListItem.line(
+      'GPS 兜底状态',
+      '开关=${diag.gpsFallbackEnabled}, 权限=${diag.hasLocationPermission}, 运行=${diag.gpsActive}',
+    ));
+    rows.add(const _VehicleDiagListItem.gap());
+
+    rows.add(_VehicleDiagListItem.header('2. 系统 CAN/MCU 包名 (${diag.detectedCanPackages.length})'));
+    if (diag.detectedCanPackages.isEmpty) {
+      rows.add(const _VehicleDiagListItem.text('未扫描到已知 CAN/MCU 系统包名'));
+    } else {
+      for (final pkg in diag.detectedCanPackages) {
+        rows.add(_VehicleDiagListItem.text(pkg));
+      }
+    }
+    rows.add(const _VehicleDiagListItem.gap());
+
+    rows.add(_VehicleDiagListItem.header('3. 只读 SystemProperties (${diag.systemProperties.length})'));
+    if (diag.systemProperties.isEmpty) {
+      rows.add(const _VehicleDiagListItem.text('未读取到匹配属性'));
+    } else {
+      for (final entry in diag.systemProperties.entries) {
+        rows.add(_VehicleDiagListItem.line(entry.key, entry.value));
+      }
+    }
+    rows.add(const _VehicleDiagListItem.gap());
+
+    rows.add(_VehicleDiagListItem.header('4. 最近捕获广播与睿志诚 0x2E 报文 (${diag.logs.length})'));
+    if (diag.logs.isEmpty) {
+      rows.add(const _VehicleDiagListItem.text(
+        '暂无捕获记录。可在车机上尝试开关车门、挂倒挡或打开原车车辆信息App 后刷新查看。',
+      ));
+    } else {
+      for (final entry in diag.logs.take(30)) {
+        rows.add(_VehicleDiagListItem.text(
+          '[${_formatTs(entry.timestampMs)}][${entry.source}] ${entry.action}\n'
+          '${entry.summary}${entry.hex.isNotEmpty ? "\nHEX: ${entry.hex}" : ""}',
+        ));
+      }
+    }
+    rows.add(const _VehicleDiagListItem.gap());
+
+    rows.add(const _VehicleDiagListItem.header('5. NWD 原厂接口探测'));
+    final probeText = diag.probeText.ifEmpty('暂无探测结果');
+    for (final line in probeText.split('\n')) {
+      rows.add(_VehicleDiagListItem.text(line.isEmpty ? ' ' : line));
+    }
+
+    _rows = rows;
+  }
+
+  Widget _buildDiagRow(_VehicleDiagListItem item) {
+    switch (item.kind) {
+      case _VehicleDiagListKind.header:
+        return Padding(
+          padding: const EdgeInsets.only(top: 4, bottom: 6),
+          child: Text(
+            item.title,
+            style: TextStyle(
+              color: widget.accent,
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        );
+      case _VehicleDiagListKind.line:
+        return _DiagLine(item.label, item.value);
+      case _VehicleDiagListKind.text:
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 4),
+          child: Text(
+            item.value,
+            style: TextStyle(
+              color: item.value == _exportMessage ? widget.accent : Colors.white70,
+              fontSize: 12,
+            ),
+          ),
+        );
+      case _VehicleDiagListKind.gap:
+        return const SizedBox(height: 10);
+    }
   }
 
   Future<void> _copyReport() async {
@@ -3875,6 +4041,7 @@ class _VehicleDiagnosticsDialogState extends State<_VehicleDiagnosticsDialog> {
             )
           else
             IconButton(
+              key: const ValueKey('refresh-vehicle-diagnostics'),
               tooltip: '刷新',
               onPressed: _refresh,
               icon: Icon(Icons.refresh_rounded, color: widget.accent, size: 20),
@@ -3885,117 +4052,32 @@ class _VehicleDiagnosticsDialogState extends State<_VehicleDiagnosticsDialog> {
         width: maxWidth,
         height: maxHeight,
         child: diag == null
-            ? const Center(
-                child: Text(
-                  '未获取到车辆诊断数据，请点击右上角刷新重试',
-                  style: TextStyle(color: Colors.white70),
-                ),
-              )
-            : SingleChildScrollView(
+            ? Center(
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    if (_exportMessage != null) ...[
-                      SelectableText(
-                        _exportMessage!,
-                        style: TextStyle(color: widget.accent, fontSize: 13),
+                    Text(
+                      _loading ? '正在诊断，请稍候…' : '点击刷新后开始诊断',
+                      style: const TextStyle(color: Colors.white70),
+                    ),
+                    if (!_loading) ...[
+                      const SizedBox(height: 12),
+                      FilledButton.tonalIcon(
+                        key: const ValueKey('start-vehicle-diagnostics'),
+                        onPressed: _refresh,
+                        icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                        label: const Text('开始诊断'),
                       ),
-                      const SizedBox(height: 10),
                     ],
-                    _DiagBlock(
-                      title: '1. 当前解析状态快照',
-                      accent: widget.accent,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          _DiagLine('广播接收器', diag.receiverRegistered ? '已注册 (${diag.listeningActionCount} 路)' : '未注册'),
-                          _DiagLine(
-                            'CanService AIDL',
-                            '连接=${diag.aidlBound}, 鉴权=${diag.aidlAuthOk}'
-                            '${diag.aidlAuthLabel.isNotEmpty ? "(${diag.aidlAuthLabel})" : ""}, '
-                            '收包=${diag.aidlPacketCount}'
-                            '${diag.aidlLastPacketType.isNotEmpty ? ", 最近=${diag.aidlLastPacketType}" : ""}'
-                            '${diag.aidlLastError.isNotEmpty ? ", 状态=${diag.aidlLastError}" : ""}',
-                          ),
-                          _DiagLine('CAN 活跃来源', diag.activeSource.ifEmpty('暂无命中')),
-                          _DiagLine('车速', diag.snapshot.speedKmh != null ? '${diag.snapshot.speedKmh} km/h (${diag.snapshot.speedSource})' : '--'),
-                          _DiagLine('挡位 / 倒车', '${diag.snapshot.effectiveGearLabel} / 倒车=${diag.snapshot.isReverse}'),
-                          _DiagLine(
-                            '手刹',
-                            diag.snapshot.handbrakeEngaged == null
-                                ? '暂无手刹状态'
-                                : (diag.snapshot.handbrakeEngaged! ? '已拉起' : '已放下'),
-                          ),
-                          _DiagLine(
-                            '车门状态',
-                            diag.snapshot.hasAnyOpenDoor
-                                ? '未关：${diag.snapshot.openDoorsList.join(' · ')}'
-                                : (diag.snapshot.hasDoorData ? '全部已关' : '暂无车门报文'),
-                          ),
-                          _DiagLine('电瓶电压 / 转速', '${diag.snapshot.batteryVoltage ?? "--"} V / ${diag.snapshot.rpm ?? "--"} rpm'),
-                          _DiagLine('室外温度 / 油耗', '${diag.snapshot.outdoorTempC ?? "--"} °C / ${diag.snapshot.fuelConsumption ?? "--"} L/100km'),
-                          _DiagLine('GPS 兜底状态', '开关=${diag.gpsFallbackEnabled}, 权限=${diag.hasLocationPermission}, 运行=${diag.gpsActive}'),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    _DiagBlock(
-                      title: '2. 系统 CAN/MCU 包名 (${diag.detectedCanPackages.length})',
-                      accent: widget.accent,
-                      child: diag.detectedCanPackages.isEmpty
-                          ? const Text('未扫描到已知 CAN/MCU 系统包名', style: TextStyle(color: Colors.white60, fontSize: 12))
-                          : Text(
-                              diag.detectedCanPackages.join('\n'),
-                              style: const TextStyle(color: Colors.white70, fontSize: 12),
-                            ),
-                    ),
-                    const SizedBox(height: 10),
-                    _DiagBlock(
-                      title: '3. 只读 SystemProperties (${diag.systemProperties.length})',
-                      accent: widget.accent,
-                      child: diag.systemProperties.isEmpty
-                          ? const Text('未读取到匹配属性', style: TextStyle(color: Colors.white60, fontSize: 12))
-                          : Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: diag.systemProperties.entries
-                                  .map((e) => _DiagLine(e.key, e.value))
-                                  .toList(),
-                            ),
-                    ),
-                    const SizedBox(height: 10),
-                    _DiagBlock(
-                      title: '4. 最近捕获广播与睿志诚 0x2E 报文 (${diag.logs.length})',
-                      accent: widget.accent,
-                      child: diag.logs.isEmpty
-                          ? const Text(
-                              '暂无捕获记录。可在车机上尝试开关车门、挂倒挡或打开原车车辆信息App 后刷新查看。',
-                              style: TextStyle(color: Colors.white60, fontSize: 12),
-                            )
-                          : Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: diag.logs.take(30).map((entry) {
-                                return Padding(
-                                  padding: const EdgeInsets.only(bottom: 6),
-                                  child: Text(
-                                    '[${_formatTs(entry.timestampMs)}][${entry.source}] ${entry.action}\n'
-                                    '${entry.summary}${entry.hex.isNotEmpty ? "\nHEX: ${entry.hex}" : ""}',
-                                    style: const TextStyle(color: Colors.white70, fontSize: 11.5),
-                                  ),
-                                );
-                              }).toList(),
-                            ),
-                    ),
-                    const SizedBox(height: 10),
-                    _DiagBlock(
-                      title: '5. NWD 原厂接口探测',
-                      accent: widget.accent,
-                      child: Text(
-                        diag.probeText.ifEmpty('暂无探测结果'),
-                        style: const TextStyle(color: Colors.white70, fontSize: 11.5),
-                      ),
-                    ),
                   ],
                 ),
+              )
+            : ListView.builder(
+                key: const ValueKey('vehicle-diagnostics-list'),
+                itemCount: _rows.length,
+                addAutomaticKeepAlives: false,
+                addRepaintBoundaries: true,
+                itemBuilder: (context, index) => _buildDiagRow(_rows[index]),
               ),
       ),
       actions: [
