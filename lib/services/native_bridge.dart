@@ -1002,6 +1002,7 @@ class VehicleDiagnostics {
     required this.snapshot,
     required this.logs,
     required this.reportText,
+    this.probeText = '',
   });
 
   factory VehicleDiagnostics.fromMap(Map<dynamic, dynamic> map) {
@@ -1035,6 +1036,7 @@ class VehicleDiagnostics {
           .map(CanLogEntry.fromMap)
           .toList(growable: false),
       reportText: map['reportText'] as String? ?? '',
+      probeText: map['probeText'] as String? ?? '',
     );
   }
 
@@ -1054,6 +1056,7 @@ class VehicleDiagnostics {
   final VehicleSnapshot snapshot;
   final List<CanLogEntry> logs;
   final String reportText;
+  final String probeText;
 }
 
 class VehicleBridge {
@@ -1115,6 +1118,21 @@ class VehicleBridge {
 
   Future<bool> clearLogs() async =>
       (await _invokeSafely<bool>(_method, 'clearLogs')) ?? false;
+
+  Future<bool> setProbeMode(bool enabled) async =>
+      (await _invokeSafely<bool>(_method, 'setProbeMode', {
+            'enabled': enabled,
+          })) ??
+      false;
+
+  /// 导出接口报告与关键原厂 APK，返回 ZIP 路径；失败时抛出 [PlatformException]。
+  Future<String?> exportAnalysis() async {
+    try {
+      return await _method.invokeMethod<String>('exportAnalysis');
+    } on MissingPluginException {
+      return null;
+    }
+  }
 
   Future<bool> setCustomActions(List<String> actions) async =>
       (await _invokeSafely<bool>(_method, 'setCustomActions', {

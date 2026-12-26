@@ -13,7 +13,9 @@ import android.location.LocationManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
+import android.provider.Settings
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -38,7 +40,15 @@ class CanBusMonitor(context: Context) {
         private const val GPS_SPEED_STALE_MS = 8000L
         private const val SYS_PROP_POLL_MS = 1200L
 
+        // 已在同类 NWD 车机的开源桌面中使用的接口（K2001N / K2501），非按命名推测
+        private const val ACTION_BACKCAR_STATE = "com.android.action.ACTION_BACKCAR_STATE_CHANGE"
+        private const val SETTING_BACKCAR = "mcu_backcar_state"
+        private const val PROBE_POLL_MS = 1500L
+
         private val BUILTIN_CAN_ACTIONS = listOf(
+            ACTION_BACKCAR_STATE,
+            "com.nwd.action.ACTION_MCU_STATE_CHANGE",
+            "com.nwd.ACTION_ILL_STATE_CHANGE",
             // 诺威达 NWD / K2001N 常见广播
             "com.nwd.action.ACTION_MCU_TO_ARM",
             "com.nwd.action.ACTION_CAN_INFO",
@@ -158,7 +168,21 @@ class CanBusMonitor(context: Context) {
         )
     }
 
+    private class ActionHit(var count: Int, var lastSummary: String, var lastAtMs: Long)
+
     private val appContext = context.applicationContext
+    private val probe = NwdInterfaceProbe(appContext)
+    private val probeThread = HandlerThread("vehicle-probe").apply { start() }
+    private val probeHandler = Handler(probeThread.looper)
+    private val actionHits = LinkedHashMap<String, ActionHit>()
+
+    @Volatile private var discoveredActions: Set<String> = emptySet()
+    @Volatile private var running = false
+    @Volatile private var probeMode = false
+    private var discoveryRequested = false
+    private var settingsBaseline: Map<String, String>? = null
+    private var lastBackcarSetting: Int? = null
+
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val locationManager =
@@ -246,13 +270,118 @@ class CanBusMonitor(context: Context) {
         }
     }
 
+    /** 在后台线程轮询：NWD 内核写入设置时不一定通知 ContentObserver。 */
+    private val settingsPollRunnable = object : Runnable {
+        override fun run() {
+            if (!running) return
+            pollBackcarSetting()
+            if (probeMode) captureSettingChanges()
+            probeHandler.postDelayed(this, if (probeMode) PROBE_POLL_MS else SYS_PROP_POLL_MS)
+        }
+    }
+
+    private fun pollBackcarSetting() {
+        val value = try {
+            Settings.System.getInt(appContext.contentResolver, SETTING_BACKCAR)
+        } catch (_: Throwable) {
+            return
+        }
+        if (value == lastBackcarSetting) return
+        lastBackcarSetting = value
+        val now = System.currentTimeMillis()
+        synchronized(lock) {
+            isReverse = value != 0
+            if (isReverse) gear = "R" else if (gear == "R") gear = null
+            activeSource = "settings:$SETTING_BACKCAR"
+            updatedAtMs = now
+            appendLogLocked(LogEntry(now, "setting", SETTING_BACKCAR, "value=$value"))
+        }
+        mainHandler.post { scheduleEmit() }
+    }
+
+    private fun captureSettingChanges() {
+        val current = probe.readSettings()
+        val previous = settingsBaseline
+        settingsBaseline = current
+        if (previous == null) return
+        val now = System.currentTimeMillis()
+        synchronized(lock) {
+            for ((key, value) in current) {
+                val old = previous[key]
+                if (old == value || key == "system/$SETTING_BACKCAR") continue
+                appendLogLocked(LogEntry(now, "setting", key, "${old ?: "(无)"} -> $value"))
+            }
+        }
+    }
+
+    /** 首次运行或固件变化时提取原厂应用的广播名，随后动态加入监听。 */
+    private fun ensureDiscovery() {
+        if (discoveryRequested) return
+        discoveryRequested = true
+        probeHandler.post {
+            try {
+                discoveredActions = probe.cachedActions() ?: run {
+                    probe.scan()
+                    probe.cachedActions().orEmpty()
+                }
+            } catch (_: Throwable) {
+                return@post
+            }
+            mainHandler.post {
+                if (receiverRegistered && discoveredActions.isNotEmpty()) {
+                    unregisterBroadcastReceiver()
+                    registerBroadcastReceiver()
+                }
+            }
+        }
+    }
+
+    /** 诊断页打开期间启用：完整扫描接口，并记录系统设置表的变化。 */
+    fun setProbeMode(enabled: Boolean): Boolean {
+        probeMode = enabled
+        if (enabled) {
+            start()
+            probeHandler.post {
+                settingsBaseline = null
+                try {
+                    probe.scan()
+                } catch (_: Throwable) {
+                }
+            }
+        } else if (synchronized(lock) { listener == null }) {
+            stop()
+        }
+        return true
+    }
+
+    fun exportAnalysis(): String {
+        val report = getDiagnostics()["reportText"] as String
+        return probe.export(report)
+    }
+
+    fun dispose() {
+        probeMode = false
+        setListener(null)
+        probeThread.quitSafely()
+    }
+
+    private fun allActions(): List<String> = synchronized(lock) {
+        (BUILTIN_CAN_ACTIONS + customActions + discoveredActions).distinct()
+    }
+
     fun start() {
+        running = true
+        ensureDiscovery()
+        probeHandler.removeCallbacks(settingsPollRunnable)
+        probeHandler.post(settingsPollRunnable)
         registerBroadcastReceiver()
         updateGpsSubscription()
         startPropPolling()
     }
 
     fun stop() {
+        running = false
+        probeHandler.removeCallbacks(settingsPollRunnable)
         stopPropPolling()
         stopGpsListening()
         unregisterBroadcastReceiver()
@@ -268,7 +397,7 @@ class CanBusMonitor(context: Context) {
             start()
             probeSystemProperties(appendToLog = false)
             emitNow(force = true)
-        } else {
+        } else if (!probeMode) {
             stop()
         }
     }
@@ -319,6 +448,7 @@ class CanBusMonitor(context: Context) {
     fun clearLogs(): Boolean {
         synchronized(lock) {
             logBuffer.clear()
+            actionHits.clear()
         }
         return true
     }
@@ -332,10 +462,11 @@ class CanBusMonitor(context: Context) {
         val packages = scanCanPackages()
         val props = probeSystemProperties(appendToLog = false)
         val snap = buildSnapshotMap()
+        val probeText = buildProbeSummary()
         return synchronized(lock) {
             mapOf(
                 "receiverRegistered" to receiverRegistered,
-                "listeningActionCount" to (BUILTIN_CAN_ACTIONS.size + customActions.size),
+                "listeningActionCount" to allActions().size,
                 "customActions" to customActions,
                 "gpsFallbackEnabled" to gpsFallbackEnabled,
                 "hasLocationPermission" to hasLocationPermission(),
@@ -349,7 +480,8 @@ class CanBusMonitor(context: Context) {
                 "systemProperties" to props,
                 "snapshot" to snap,
                 "logs" to logBuffer.toList().reversed().map { it.toMap() },
-                "reportText" to buildDiagnosticReportLocked(packages, props, snap),
+                "probeText" to probeText,
+                "reportText" to buildDiagnosticReportLocked(packages, props, snap, probeText),
             )
         }
     }
@@ -365,10 +497,7 @@ class CanBusMonitor(context: Context) {
     private fun registerBroadcastReceiver() {
         if (receiverRegistered) return
         val filter = IntentFilter()
-        val allActions = synchronized(lock) {
-            (BUILTIN_CAN_ACTIONS + customActions).distinct()
-        }
-        for (action in allActions) {
+        for (action in allActions()) {
             filter.addAction(action)
         }
         try {
@@ -448,10 +577,21 @@ class CanBusMonitor(context: Context) {
         val extrasMap = LinkedHashMap<String, Any?>()
         var hexSummary = ""
 
+        // 原厂广播可能携带本应用没有的 Parcelable，解包会抛异常，不能让桌面崩溃
+        val extraKeys = try {
+            extras?.keySet()?.toList().orEmpty()
+        } catch (t: Throwable) {
+            extrasMap["(无法解包)"] = t.javaClass.simpleName
+            emptyList()
+        }
         if (extras != null) {
-            for (key in extras.keySet()) {
+            for (key in extraKeys) {
                 @Suppress("DEPRECATION")
-                val value = extras.get(key)
+                val value = try {
+                    extras.get(key)
+                } catch (t: Throwable) {
+                    "(无法解包 ${t.javaClass.simpleName})"
+                }
                 extrasMap[key] = value
                 val rawBytes = extractByteArray(value)
                 if (rawBytes != null && rawBytes.isNotEmpty()) {
@@ -471,19 +611,35 @@ class CanBusMonitor(context: Context) {
 
         val parsedAnything = parseStructuredExtras(action, extrasMap, now)
 
+        // 广播可能早于设置写入，立即读一次并稍后复查；Extras 含义未验证，不直接采用
+        if (action == ACTION_BACKCAR_STATE) {
+            probeHandler.post { pollBackcarSetting() }
+            probeHandler.postDelayed({ pollBackcarSetting() }, 300L)
+        }
+
         val preview = buildExtrasPreview(extrasMap)
         synchronized(lock) {
+            val hit = actionHits[action]
+            val repeated = hit != null && hit.lastSummary == preview
+            if (hit == null) {
+                actionHits[action] = ActionHit(1, preview, now)
+            } else {
+                hit.count += 1
+                hit.lastSummary = preview
+                hit.lastAtMs = now
+            }
             receivedBroadcastCount += 1
             lastBroadcastAction = action
             if (hexSummary.isNotEmpty()) {
                 lastFrameHex = hexSummary
             }
-            if (parsedAnything || hexSummary.isNotEmpty()) {
+            if (parsedAnything) {
                 canConnected = true
                 activeSource = "broadcast:$action"
                 updatedAtMs = now
             }
-            appendLogLocked(
+            // 内容重复的广播只计数，避免把有变化的记录挤出日志
+            if (!repeated) appendLogLocked(
                 LogEntry(
                     timestampMs = now,
                     source = "broadcast",
@@ -1069,15 +1225,33 @@ class CanBusMonitor(context: Context) {
         logBuffer.addLast(entry)
     }
 
+    private fun buildProbeSummary(): String {
+        val settings = probe.readSettings().filterKeys { probe.isRelevantSetting(it) }
+        val sb = StringBuilder()
+        synchronized(lock) {
+            sb.append("[已收到的广播 (${actionHits.size})]\n")
+            if (actionHits.isEmpty()) sb.append("(暂无)\n")
+            actionHits.entries.sortedByDescending { it.value.lastAtMs }.take(60).forEach { (action, hit) ->
+                sb.append("$action ×${hit.count} ${hit.lastSummary}\n")
+            }
+        }
+        sb.append("\n[车辆相关系统设置 (${settings.size})]\n")
+        settings.forEach { (k, v) -> sb.append("$k = $v\n") }
+        sb.append("\n[原厂应用候选接口，监听其中 ${discoveredActions.size} 个广播]\n")
+        sb.append(probe.buildReport(full = false))
+        return sb.toString()
+    }
+
     private fun buildDiagnosticReportLocked(
         packages: List<String>,
         props: Map<String, String>,
         snap: Map<String, Any?>,
+        probeText: String,
     ): String {
         val sdf = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
         val sb = StringBuilder()
         sb.append("=== K2001N / 睿志诚 CAN 诊断报告 ===\n")
-        sb.append("监听状态: registered=$receiverRegistered, actions=${BUILTIN_CAN_ACTIONS.size + customActions.size}, received=$receivedBroadcastCount\n")
+        sb.append("监听状态: registered=$receiverRegistered, actions=${allActions().size}, received=$receivedBroadcastCount\n")
         sb.append("CAN连接: $canConnected, activeSource=${activeSource.ifEmpty { "none" }}\n")
         sb.append("GPS兜底: enabled=$gpsFallbackEnabled, permission=${hasLocationPermission()}, active=$gpsListening\n")
         sb.append("当前快照: speed=${snap["speedKmh"]}(${snap["speedSource"]}), gear=${snap["gear"]}, rev=${snap["isReverse"]}, volt=${snap["batteryVoltage"]}, rpm=${snap["rpm"]}, temp=${snap["outdoorTempC"]}\n")
@@ -1104,6 +1278,7 @@ class CanBusMonitor(context: Context) {
                 sb.append('\n')
             }
         }
+        sb.append("\n=== NWD 接口探测 ===\n").append(probeText)
         return sb.toString()
     }
 

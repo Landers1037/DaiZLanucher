@@ -3752,12 +3752,45 @@ class _VehicleDiagnosticsDialog extends StatefulWidget {
 class _VehicleDiagnosticsDialogState extends State<_VehicleDiagnosticsDialog> {
   VehicleDiagnostics? _diag;
   bool _loading = false;
+  bool _exporting = false;
+  String? _exportMessage;
+  Timer? _refreshTimer;
 
   @override
   void initState() {
     super.initState();
     _diag = widget.initialDiagnostics;
+    widget.vehicleBridge.setProbeMode(true);
     _refresh();
+    _refreshTimer = Timer.periodic(const Duration(seconds: 3), (_) {
+      if (!_loading && !_exporting) _refresh();
+    });
+  }
+
+  @override
+  void dispose() {
+    _refreshTimer?.cancel();
+    widget.vehicleBridge.setProbeMode(false);
+    super.dispose();
+  }
+
+  Future<void> _export() async {
+    setState(() {
+      _exporting = true;
+      _exportMessage = '正在扫描并打包原厂应用，请稍候…';
+    });
+    String message;
+    try {
+      final path = await widget.vehicleBridge.exportAnalysis();
+      message = path == null ? '当前平台不支持导出' : '已导出：$path';
+    } on PlatformException catch (e) {
+      message = '导出失败：${e.message ?? e.code}';
+    }
+    if (!mounted) return;
+    setState(() {
+      _exporting = false;
+      _exportMessage = message;
+    });
   }
 
   Future<void> _refresh() async {
@@ -3843,6 +3876,13 @@ class _VehicleDiagnosticsDialogState extends State<_VehicleDiagnosticsDialog> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    if (_exportMessage != null) ...[
+                      SelectableText(
+                        _exportMessage!,
+                        style: TextStyle(color: widget.accent, fontSize: 13),
+                      ),
+                      const SizedBox(height: 10),
+                    ],
                     _DiagBlock(
                       title: '1. 当前解析状态快照',
                       accent: widget.accent,
@@ -3912,11 +3952,26 @@ class _VehicleDiagnosticsDialogState extends State<_VehicleDiagnosticsDialog> {
                               }).toList(),
                             ),
                     ),
+                    const SizedBox(height: 10),
+                    _DiagBlock(
+                      title: '5. NWD 原厂接口探测',
+                      accent: widget.accent,
+                      child: Text(
+                        diag.probeText.ifEmpty('暂无探测结果'),
+                        style: const TextStyle(color: Colors.white70, fontSize: 11.5),
+                      ),
+                    ),
                   ],
                 ),
               ),
       ),
       actions: [
+        TextButton.icon(
+          key: const ValueKey('export-vehicle-analysis'),
+          onPressed: _exporting ? null : _export,
+          icon: const Icon(Icons.archive_rounded, size: 16),
+          label: Text(_exporting ? '导出中…' : '导出分析包'),
+        ),
         TextButton(
           onPressed: _clearLogs,
           child: const Text('清空日志'),

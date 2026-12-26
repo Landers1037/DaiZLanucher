@@ -352,6 +352,20 @@ class MainActivity : FlutterActivity() {
                         runOnUiThread { result.success(diag) }
                     }
                 }
+                "setProbeMode" -> {
+                    result.success(canBusMonitor.setProbeMode(call.argument<Boolean>("enabled") ?: false))
+                }
+                "exportAnalysis" -> {
+                    ioExecutor.execute {
+                        val outcome = runCatching { canBusMonitor.exportAnalysis() }
+                        runOnUiThread {
+                            outcome.fold(
+                                { result.success(it) },
+                                { result.error("EXPORT_FAILED", it.message ?: it.javaClass.simpleName, null) },
+                            )
+                        }
+                    }
+                }
                 "clearLogs" -> {
                     result.success(canBusMonitor.clearLogs())
                 }
@@ -515,8 +529,7 @@ class MainActivity : FlutterActivity() {
         pendingLocationPermissionResult?.success(false)
         pendingLocationPermissionResult = null
         if (::canBusMonitor.isInitialized) {
-            canBusMonitor.setListener(null)
-            canBusMonitor.stop()
+            canBusMonitor.dispose()
         }
         if (::wifiStatusMonitor.isInitialized) {
             wifiStatusMonitor.setListener(null)
