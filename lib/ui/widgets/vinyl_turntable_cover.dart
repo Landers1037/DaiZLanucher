@@ -1,8 +1,12 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
-/// 参照复古白胶唱片机样式绘制的默认封面组件。
-/// 唱片中间不放置封面图，仅在播放且页面可见时缓慢匀速旋转。
+/// 参照复古白胶唱片机样式绘制的唱片封面组件。
+/// 默认不放置封面图；传入 [artworkBytes] 时将旋转唱片中心替换为圆形歌曲封面图，
+/// 仅在播放且页面可见时缓慢匀速旋转。
 class VinylTurntableCover extends StatefulWidget {
   const VinylTurntableCover({
     super.key,
@@ -12,6 +16,7 @@ class VinylTurntableCover extends StatefulWidget {
     this.cornerRadius = 14.0,
     this.discColor = const Color(0xFFF1F4F8),
     this.baseColor = const Color(0xFFDDE2E8),
+    this.artworkBytes,
   });
 
   final Color accent;
@@ -20,6 +25,7 @@ class VinylTurntableCover extends StatefulWidget {
   final double cornerRadius;
   final Color discColor;
   final Color baseColor;
+  final Uint8List? artworkBytes;
 
   @override
   State<VinylTurntableCover> createState() => _VinylTurntableCoverState();
@@ -28,6 +34,9 @@ class VinylTurntableCover extends StatefulWidget {
 class _VinylTurntableCoverState extends State<VinylTurntableCover>
     with SingleTickerProviderStateMixin {
   late final AnimationController _spinController;
+  ui.Image? _decodedArtwork;
+  Uint8List? _decodedSourceBytes;
+  int _decodeEpoch = 0;
 
   bool get _shouldAnimate => widget.isPlaying && widget.isVisible;
 
@@ -41,6 +50,7 @@ class _VinylTurntableCoverState extends State<VinylTurntableCover>
     if (_shouldAnimate) {
       _spinController.repeat();
     }
+    _syncArtworkDecoding(force: true);
   }
 
   @override
@@ -55,10 +65,56 @@ class _VinylTurntableCoverState extends State<VinylTurntableCover>
         _spinController.stop(canceled: false);
       }
     }
+    if (!listEquals(oldWidget.artworkBytes, widget.artworkBytes)) {
+      _syncArtworkDecoding();
+    }
+  }
+
+  Future<void> _syncArtworkDecoding({bool force = false}) async {
+    final bytes = widget.artworkBytes;
+    if (!force && listEquals(_decodedSourceBytes, bytes)) return;
+    final epoch = ++_decodeEpoch;
+    _decodedSourceBytes = bytes;
+
+    if (bytes == null || bytes.isEmpty) {
+      final previous = _decodedArtwork;
+      if (_decodedArtwork != null && mounted) {
+        setState(() => _decodedArtwork = null);
+      } else {
+        _decodedArtwork = null;
+      }
+      previous?.dispose();
+      return;
+    }
+
+    try {
+      final codec = await ui.instantiateImageCodec(bytes);
+      final frame = await codec.getNextFrame();
+      codec.dispose();
+      if (!mounted || epoch != _decodeEpoch) {
+        frame.image.dispose();
+        return;
+      }
+      final previous = _decodedArtwork;
+      setState(() {
+        _decodedArtwork = frame.image;
+      });
+      previous?.dispose();
+    } catch (_) {
+      if (!mounted || epoch != _decodeEpoch) return;
+      final previous = _decodedArtwork;
+      setState(() {
+        _decodedArtwork = null;
+      });
+      previous?.dispose();
+    }
   }
 
   @override
   void dispose() {
+    _decodeEpoch++;
+    _decodedArtwork?.dispose();
+    _decodedArtwork = null;
     _spinController.dispose();
     super.dispose();
   }
@@ -78,6 +134,7 @@ class _VinylTurntableCoverState extends State<VinylTurntableCover>
               cornerRadius: widget.cornerRadius,
               discColor: widget.discColor,
               baseColor: widget.baseColor,
+              artworkImage: _decodedArtwork,
             ),
             child: const SizedBox.expand(),
           );
@@ -95,6 +152,7 @@ class _VinylTurntablePainter extends CustomPainter {
     required this.cornerRadius,
     required this.discColor,
     required this.baseColor,
+    this.artworkImage,
   });
 
   final double rotationTurns;
@@ -103,6 +161,7 @@ class _VinylTurntablePainter extends CustomPainter {
   final double cornerRadius;
   final Color discColor;
   final Color baseColor;
+  final ui.Image? artworkImage;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -210,13 +269,14 @@ class _VinylTurntablePainter extends CustomPainter {
     canvas.drawCircle(Offset.zero, discRadius * 0.98, sheenPaint);
 
     // 细密同心唱片纹路
+    final hasArtwork = artworkImage != null;
     final groovePaint = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = (side * 0.006).clamp(0.4, 0.9);
     final grooveColor = discIsDark
         ? Colors.white.withValues(alpha: 0.13)
         : const Color(0xFF94A3B8).withValues(alpha: 0.22);
-    for (var f = 0.44; f <= 0.94; f += 0.055) {
+    for (var f = hasArtwork ? 0.50 : 0.44; f <= 0.94; f += 0.055) {
       groovePaint.color = grooveColor;
       canvas.drawCircle(Offset.zero, discRadius * f, groovePaint);
     }
@@ -235,51 +295,88 @@ class _VinylTurntablePainter extends CustomPainter {
                 : Color.lerp(discColor, const Color(0xFF94A3B8), 0.35)!),
     );
 
-    // 中心纯色圆标（不放封面图）
-    final labelRadius = discRadius * 0.36;
-    canvas.drawCircle(
-      Offset.zero,
-      labelRadius,
-      Paint()
-        ..shader = RadialGradient(
-          colors: isPearlDefault
-              ? [
-                  Color.lerp(const Color(0xFFF8FAFC), accent, 0.14)!,
-                  Color.lerp(const Color(0xFFE2E8F0), accent, 0.24)!,
-                ]
-              : [
-                  Color.lerp(discColor, accent, discIsDark ? 0.28 : 0.16)!,
-                  Color.lerp(discColor, accent, discIsDark ? 0.42 : 0.26)!,
-                ],
-        ).createShader(Rect.fromCircle(center: Offset.zero, radius: labelRadius)),
-    );
+    if (artworkImage != null) {
+      // 中心圆形歌曲封面图（随唱片同步旋转）
+      final artRadius = discRadius * 0.45;
+      final dstRect = Rect.fromCircle(center: Offset.zero, radius: artRadius);
+      final imgSize = Size(
+        artworkImage!.width.toDouble(),
+        artworkImage!.height.toDouble(),
+      );
+      final fitted = applyBoxFit(BoxFit.cover, imgSize, dstRect.size);
+      final srcRect = Alignment.center.inscribe(
+        fitted.source,
+        Offset.zero & imgSize,
+      );
 
-    // 圆标细环与极简旋转刻度点（让慢速旋转更易察觉）
-    canvas.drawCircle(
-      Offset.zero,
-      labelRadius * 0.84,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = (side * 0.008).clamp(0.5, 1.0)
-        ..color = accent.withValues(alpha: discIsDark ? 0.65 : 0.45),
-    );
-    canvas.drawCircle(
-      Offset(labelRadius * 0.62, 0),
-      (side * 0.015).clamp(1.0, 2.0),
-      Paint()..color = accent.withValues(alpha: discIsDark ? 0.9 : 0.75),
-    );
+      canvas.save();
+      canvas.clipPath(Path()..addOval(dstRect));
+      canvas.drawImageRect(
+        artworkImage!,
+        srcRect,
+        dstRect,
+        Paint()..filterQuality = FilterQuality.medium,
+      );
+      canvas.restore();
 
-    // 中心金属转轴
-    canvas.drawCircle(
-      Offset.zero,
-      discRadius * 0.095,
-      Paint()..color = const Color(0xFFCBD5E1),
-    );
-    canvas.drawCircle(
-      Offset.zero,
-      discRadius * 0.055,
-      Paint()..color = const Color(0xFF64748B),
-    );
+      // 封面边缘细环，增强与唱片盘面的层次感
+      canvas.drawCircle(
+        Offset.zero,
+        artRadius,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = (side * 0.010).clamp(0.7, 1.4)
+          ..color = discIsDark
+              ? Colors.white.withValues(alpha: 0.24)
+              : Colors.black.withValues(alpha: 0.10),
+      );
+    } else {
+      // 中心纯色圆标（不放封面图）
+      final labelRadius = discRadius * 0.36;
+      canvas.drawCircle(
+        Offset.zero,
+        labelRadius,
+        Paint()
+          ..shader = RadialGradient(
+            colors: isPearlDefault
+                ? [
+                    Color.lerp(const Color(0xFFF8FAFC), accent, 0.14)!,
+                    Color.lerp(const Color(0xFFE2E8F0), accent, 0.24)!,
+                  ]
+                : [
+                    Color.lerp(discColor, accent, discIsDark ? 0.28 : 0.16)!,
+                    Color.lerp(discColor, accent, discIsDark ? 0.42 : 0.26)!,
+                  ],
+          ).createShader(Rect.fromCircle(center: Offset.zero, radius: labelRadius)),
+      );
+
+      // 圆标细环与极简旋转刻度点（让慢速旋转更易察觉）
+      canvas.drawCircle(
+        Offset.zero,
+        labelRadius * 0.84,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = (side * 0.008).clamp(0.5, 1.0)
+          ..color = accent.withValues(alpha: discIsDark ? 0.65 : 0.45),
+      );
+      canvas.drawCircle(
+        Offset(labelRadius * 0.62, 0),
+        (side * 0.015).clamp(1.0, 2.0),
+        Paint()..color = accent.withValues(alpha: discIsDark ? 0.9 : 0.75),
+      );
+
+      // 中心金属转轴
+      canvas.drawCircle(
+        Offset.zero,
+        discRadius * 0.095,
+        Paint()..color = const Color(0xFFCBD5E1),
+      );
+      canvas.drawCircle(
+        Offset.zero,
+        discRadius * 0.055,
+        Paint()..color = const Color(0xFF64748B),
+      );
+    }
 
     canvas.restore();
 
@@ -419,6 +516,7 @@ class _VinylTurntablePainter extends CustomPainter {
         oldDelegate.isPlaying != isPlaying ||
         oldDelegate.cornerRadius != cornerRadius ||
         oldDelegate.discColor != discColor ||
-        oldDelegate.baseColor != baseColor;
+        oldDelegate.baseColor != baseColor ||
+        oldDelegate.artworkImage != artworkImage;
   }
 }

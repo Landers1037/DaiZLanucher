@@ -45,6 +45,8 @@ void main() {
       expect(controller.useCustomTurntableColor, isFalse);
       expect(controller.turntableDiscColor, VinylTurntablePreset.pearlWhite.discColor);
       expect(controller.musicPlayerStyle, MusicPlayerStyle.vinyl);
+      expect(controller.vinylArtworkStyle, VinylArtworkDisplayStyle.standard);
+      expect(controller.showSpectrumCover, isFalse);
       expect(controller.spectrumColorPreset, SpectrumColorPreset.followTheme);
       expect(controller.useCustomSpectrumColor, isFalse);
       expect(controller.spectrumColorMode, SpectrumColorMode.gradient);
@@ -74,6 +76,8 @@ void main() {
       await controller.setTurntableCoverSize(TurntableCoverSize.large);
       await controller.setTurntableColorPreset(VinylTurntablePreset.obsidianBlack);
       await controller.setMusicPlayerStyle(MusicPlayerStyle.spectrum);
+      await controller.setVinylArtworkStyle(VinylArtworkDisplayStyle.fullscreen);
+      await controller.setShowSpectrumCover(true);
       await controller.setSpectrumColorPreset(SpectrumColorPreset.neonCyanPurple);
 
       final reloaded = LauncherSettingsController();
@@ -108,6 +112,8 @@ void main() {
       expect(reloaded.turntableColorPreset, VinylTurntablePreset.obsidianBlack);
       expect(reloaded.useCustomTurntableColor, isFalse);
       expect(reloaded.musicPlayerStyle, MusicPlayerStyle.spectrum);
+      expect(reloaded.vinylArtworkStyle, VinylArtworkDisplayStyle.fullscreen);
+      expect(reloaded.showSpectrumCover, isTrue);
       expect(reloaded.spectrumColorPreset, SpectrumColorPreset.neonCyanPurple);
       expect(reloaded.useCustomSpectrumColor, isFalse);
       expect(reloaded.spectrumColorMode, SpectrumColorMode.gradient);
@@ -2018,6 +2024,216 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.byKey(const ValueKey('music-spectrum-bar')), findsOneWidget);
       expect(find.text('媒体播放 · 待机'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('dashboard renders vinylDisc and fullscreen artwork styles when artwork exists',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      const mediaChannel = MethodChannel('daiz_launcher/media');
+      const tinyPngBase64 =
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+      final payload = <String, Object?>{
+        'hasPermission': true,
+        'connected': true,
+        'hasActiveMedia': true,
+        'isKuwo': true,
+        'packageName': 'cn.kuwo.kwmusiccar',
+        'appName': '酷我音乐',
+        'title': '是你',
+        'artist': '林俊杰',
+        'album': 'JJ的咖啡调调, Vol. 2',
+        'lyricHint': '',
+        'isPlaying': true,
+        'durationMs': 240000,
+        'positionMs': 60000,
+        'artworkBase64': tinyPngBase64,
+      };
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(mediaChannel, (call) async {
+        if (call.method == 'getMediaState') return payload;
+        if (call.method == 'setArtworkFetchConfig') return true;
+        return null;
+      });
+      addTearDown(() {
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(mediaChannel, null);
+      });
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+      await controller.setShowWeather(false);
+      await controller.setDefaultEntryPage(DefaultEntryPage.dashboard);
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // 默认封面样式：侧边显示，不显示唱片机与全屏封面
+      expect(find.byKey(const ValueKey('turntable-side-container')), findsOneWidget);
+      expect(find.byKey(const ValueKey('vinyl-turntable-cover')), findsNothing);
+      expect(find.byKey(const ValueKey('fullscreen-artwork-container')), findsNothing);
+
+      // 切换为唱片封面：展示带歌曲封面的唱片机，且支持全宽大尺寸
+      await controller.setVinylArtworkStyle(VinylArtworkDisplayStyle.vinylDisc);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const ValueKey('vinyl-turntable-cover')), findsOneWidget);
+      final turntableWidget = tester.widget<VinylTurntableCover>(
+        find.byType(VinylTurntableCover),
+      );
+      expect(turntableWidget.artworkBytes, isNotNull);
+
+      await controller.setTurntableCoverSize(TurntableCoverSize.large);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const ValueKey('turntable-large-container')), findsOneWidget);
+
+      // 切换为全屏封面：展示圆角正方形容器在歌名与进度条上方
+      await controller.setVinylArtworkStyle(VinylArtworkDisplayStyle.fullscreen);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const ValueKey('fullscreen-artwork-container')), findsOneWidget);
+      expect(find.byKey(const ValueKey('vinyl-turntable-cover')), findsNothing);
+
+      final coverRect = tester.getRect(find.byKey(const ValueKey('fullscreen-artwork-container')));
+      final titleRect = tester.getRect(find.text('是你'));
+      final progressRect = tester.getRect(find.byType(LinearProgressIndicator));
+      expect((coverRect.width - coverRect.height).abs(), lessThan(1.5));
+      expect(coverRect.width, greaterThan(220));
+      expect(coverRect.bottom, lessThanOrEqualTo(titleRect.top));
+      expect(titleRect.bottom, lessThanOrEqualTo(progressRect.top));
+
+      // 800x400 紧凑屏幕不溢出
+      tester.view.physicalSize = const Size(800, 400);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('是你'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('spectrum cover switch controls artwork above track title and hides when empty',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      const mediaChannel = MethodChannel('daiz_launcher/media');
+      const tinyPngBase64 =
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+      var payload = <String, Object?>{
+        'hasPermission': true,
+        'connected': true,
+        'hasActiveMedia': true,
+        'isKuwo': true,
+        'packageName': 'cn.kuwo.kwmusiccar',
+        'appName': '酷我音乐',
+        'title': '晴天',
+        'artist': '周杰伦',
+        'album': '叶惠美',
+        'lyricHint': '',
+        'isPlaying': true,
+        'durationMs': 269000,
+        'positionMs': 32000,
+        'artworkBase64': tinyPngBase64,
+      };
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(mediaChannel, (call) async {
+        if (call.method == 'getMediaState') return payload;
+        if (call.method == 'setArtworkFetchConfig') return true;
+        if (call.method == 'startSpectrumCapture') return false;
+        if (call.method == 'stopSpectrumCapture') return true;
+        if (call.method == 'hasAudioPermission') return false;
+        return null;
+      });
+      addTearDown(() {
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(mediaChannel, null);
+      });
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+      await controller.setShowWeather(false);
+      await controller.setDefaultEntryPage(DefaultEntryPage.dashboard);
+      await controller.setMusicPlayerStyle(MusicPlayerStyle.spectrum);
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // 默认关闭频谱封面时不显示
+      expect(find.byKey(const ValueKey('spectrum-artwork-thumb')), findsNothing);
+
+      // 开启频谱封面后在歌名上方靠左显示
+      await controller.setShowSpectrumCover(true);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const ValueKey('spectrum-artwork-thumb')), findsOneWidget);
+
+      final thumbRect = tester.getRect(find.byKey(const ValueKey('spectrum-artwork-thumb')));
+      final titleRect = tester.getRect(find.text('晴天'));
+      expect(thumbRect.bottom, lessThanOrEqualTo(titleRect.top));
+      expect((thumbRect.left - titleRect.left).abs(), lessThan(2.0));
+
+      // 无封面时不占位
+      payload = <String, Object?>{...payload, 'artworkBase64': null};
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const ValueKey('spectrum-artwork-thumb')), findsNothing);
+
+      // 800x400 紧凑屏幕有封面也不溢出
+      payload = <String, Object?>{...payload, 'artworkBase64': tinyPngBase64};
+      tester.view.physicalSize = const Size(800, 400);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('晴天'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('settings configures vinyl artwork display styles and spectrum cover switch',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.text('设置'));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('vinyl-artwork-vinyl_disc')),
+        350,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(find.byKey(const ValueKey('vinyl-artwork-vinyl_disc')));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.byKey(const ValueKey('vinyl-artwork-vinyl_disc')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.vinylArtworkStyle, VinylArtworkDisplayStyle.vinylDisc);
+
+      await tester.tap(find.byKey(const ValueKey('vinyl-artwork-fullscreen')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.vinylArtworkStyle, VinylArtworkDisplayStyle.fullscreen);
+
+      await tester.ensureVisible(find.byKey(const ValueKey('player-style-spectrum')));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.byKey(const ValueKey('player-style-spectrum')));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('spectrum-cover-switch')),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(find.byKey(const ValueKey('spectrum-cover-switch')));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.byKey(const ValueKey('spectrum-cover-switch')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.showSpectrumCover, isTrue);
       expect(tester.takeException(), isNull);
     });
 

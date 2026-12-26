@@ -338,6 +338,25 @@ enum MusicPlayerStyle {
   }
 }
 
+enum VinylArtworkDisplayStyle {
+  standard('standard', '默认封面', '左侧圆角正方形小封面，右侧展示歌名与歌手'),
+  vinylDisc('vinyl_disc', '唱片封面', '在旋转唱片中心展示圆形歌曲封面图'),
+  fullscreen('fullscreen', '全屏封面', '以圆角正方形形式在播放条上方占满宽度展示歌曲封面');
+
+  const VinylArtworkDisplayStyle(this.key, this.label, this.description);
+
+  final String key;
+  final String label;
+  final String description;
+
+  static VinylArtworkDisplayStyle fromKey(String? key) {
+    return VinylArtworkDisplayStyle.values.firstWhere(
+      (e) => e.key == key,
+      orElse: () => VinylArtworkDisplayStyle.standard,
+    );
+  }
+}
+
 enum SpectrumColorMode {
   solid('solid', '纯色'),
   gradient('gradient', '渐变色');
@@ -497,6 +516,8 @@ class LauncherSettingsController extends ChangeNotifier {
   static const _kCustomTurntableDiscColor = 'custom_turntable_disc_color';
   static const _kCustomTurntableBaseColor = 'custom_turntable_base_color';
   static const _kMusicPlayerStyle = 'music_player_style';
+  static const _kVinylArtworkStyle = 'vinyl_artwork_style';
+  static const _kShowSpectrumCover = 'show_spectrum_cover';
   static const _kSpectrumColorMode = 'spectrum_color_mode';
   static const _kSpectrumColorPreset = 'spectrum_color_preset';
   static const _kUseCustomSpectrumColor = 'use_custom_spectrum_color';
@@ -560,6 +581,8 @@ class LauncherSettingsController extends ChangeNotifier {
   Color _customTurntableDiscColor = VinylTurntablePreset.pearlWhite.discColor;
   Color? _customTurntableBaseColor;
   MusicPlayerStyle _musicPlayerStyle = MusicPlayerStyle.vinyl;
+  VinylArtworkDisplayStyle _vinylArtworkStyle = VinylArtworkDisplayStyle.standard;
+  bool _showSpectrumCover = false;
   SpectrumColorMode _spectrumColorMode = SpectrumColorMode.gradient;
   SpectrumColorPreset _spectrumColorPreset = SpectrumColorPreset.followTheme;
   bool _useCustomSpectrumColor = false;
@@ -650,6 +673,8 @@ class LauncherSettingsController extends ChangeNotifier {
       : _turntableColorPreset.baseColor;
   Color? get customTurntableBaseColor => _customTurntableBaseColor;
   MusicPlayerStyle get musicPlayerStyle => _musicPlayerStyle;
+  VinylArtworkDisplayStyle get vinylArtworkStyle => _vinylArtworkStyle;
+  bool get showSpectrumCover => _showSpectrumCover;
   SpectrumColorMode get spectrumColorMode =>
       _useCustomSpectrumColor ? _spectrumColorMode : _spectrumColorPreset.mode;
   SpectrumColorPreset get spectrumColorPreset => _spectrumColorPreset;
@@ -752,6 +777,8 @@ class LauncherSettingsController extends ChangeNotifier {
       p.getString(_kCustomTurntableBaseColor),
     );
     _musicPlayerStyle = MusicPlayerStyle.fromKey(p.getString(_kMusicPlayerStyle));
+    _vinylArtworkStyle = VinylArtworkDisplayStyle.fromKey(p.getString(_kVinylArtworkStyle));
+    _showSpectrumCover = p.getBool(_kShowSpectrumCover) ?? false;
     _spectrumColorMode = SpectrumColorMode.fromKey(p.getString(_kSpectrumColorMode));
     _spectrumColorPreset = SpectrumColorPreset.fromKey(p.getString(_kSpectrumColorPreset));
     _useCustomSpectrumColor = p.getBool(_kUseCustomSpectrumColor) ?? false;
@@ -1087,6 +1114,18 @@ class LauncherSettingsController extends ChangeNotifier {
   Future<void> setMusicPlayerStyle(MusicPlayerStyle style) async {
     _musicPlayerStyle = style;
     await _prefs?.setString(_kMusicPlayerStyle, style.key);
+    notifyListeners();
+  }
+
+  Future<void> setVinylArtworkStyle(VinylArtworkDisplayStyle style) async {
+    _vinylArtworkStyle = style;
+    await _prefs?.setString(_kVinylArtworkStyle, style.key);
+    notifyListeners();
+  }
+
+  Future<void> setShowSpectrumCover(bool show) async {
+    _showSpectrumCover = show;
+    await _prefs?.setBool(_kShowSpectrumCover, show);
     notifyListeners();
   }
 

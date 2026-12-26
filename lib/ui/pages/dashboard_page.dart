@@ -870,22 +870,57 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
   ) {
     final forceDefault = settings.artworkFetchSource == MediaArtworkSource.defaultOnly;
     final hasArtwork = !forceDefault && _media.artworkBytes != null;
+    final showCover = settings.showSpectrumCover && hasArtwork;
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final showThumb = hasArtwork && constraints.maxHeight >= 72 && constraints.maxWidth >= 220;
-        final thumbSize = showThumb
-            ? (constraints.maxHeight - 8).clamp(48.0, 88.0).clamp(48.0, constraints.maxWidth * 0.28)
+        if (showCover && constraints.maxHeight >= 132 && constraints.maxWidth >= 140) {
+          final thumbSize = (constraints.maxHeight - 86)
+              .clamp(54.0, 112.0)
+              .clamp(54.0, constraints.maxWidth * 0.42);
+          return Align(
+            alignment: Alignment.centerLeft,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  key: const ValueKey('spectrum-artwork-thumb'),
+                  width: thumbSize,
+                  height: thumbSize,
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(radius),
+                    border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: Image.memory(
+                    _media.artworkBytes!,
+                    fit: BoxFit.cover,
+                    gaplessPlayback: true,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                _buildTrackInfoColumn(accent),
+              ],
+            ),
+          );
+        }
+
+        final showCompactRowThumb =
+            showCover && constraints.maxHeight >= 68 && constraints.maxWidth >= 220;
+        final compactThumbSize = showCompactRowThumb
+            ? (constraints.maxHeight - 8).clamp(44.0, 84.0).clamp(44.0, constraints.maxWidth * 0.28)
             : 0.0;
 
         return Center(
           child: Row(
             children: [
-              if (showThumb) ...[
+              if (showCompactRowThumb) ...[
                 Container(
                   key: const ValueKey('spectrum-artwork-thumb'),
-                  width: thumbSize,
-                  height: thumbSize,
+                  width: compactThumbSize,
+                  height: compactThumbSize,
                   decoration: BoxDecoration(
                     color: Colors.white.withValues(alpha: 0.08),
                     borderRadius: BorderRadius.circular(radius),
@@ -916,12 +951,46 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
     double radius,
   ) {
     final forceDefault = settings.artworkFetchSource == MediaArtworkSource.defaultOnly;
-    final usingDefaultArtwork = forceDefault || _media.artworkBytes == null;
+    final hasArtwork = !forceDefault && _media.artworkBytes != null;
+    final usingDefaultArtwork = !hasArtwork;
     final usingTurntable =
-        usingDefaultArtwork && settings.defaultArtworkStyle == DefaultArtworkStyle.vinylTurntable;
+        (usingDefaultArtwork &&
+            settings.defaultArtworkStyle == DefaultArtworkStyle.vinylTurntable) ||
+        (hasArtwork && settings.vinylArtworkStyle == VinylArtworkDisplayStyle.vinylDisc);
+    final usingFullscreenArtwork =
+        hasArtwork && settings.vinylArtworkStyle == VinylArtworkDisplayStyle.fullscreen;
 
     return LayoutBuilder(
       builder: (context, constraints) {
+        if (usingFullscreenArtwork && constraints.maxHeight >= 185) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const SizedBox(height: 8),
+              Expanded(
+                child: Center(
+                  child: AspectRatio(
+                    aspectRatio: 1,
+                    child: Container(
+                      key: const ValueKey('fullscreen-artwork-container'),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(radius),
+                        border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: _buildArtworkContent(settings, accent, radius),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              _buildTrackInfoColumn(accent),
+              const SizedBox(height: 6),
+            ],
+          );
+        }
+
         if (usingTurntable &&
             settings.turntableCoverSize == TurntableCoverSize.large &&
             constraints.maxHeight >= 185) {
@@ -959,11 +1028,15 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
           );
         }
 
-        final preferredSize = switch (usingTurntable ? settings.turntableCoverSize : TurntableCoverSize.compact) {
-          TurntableCoverSize.compact => _media.hasPermission ? 92.0 : 76.0,
-          TurntableCoverSize.medium => _media.hasPermission ? 132.0 : 108.0,
-          TurntableCoverSize.large => _media.hasPermission ? 116.0 : 92.0,
-        };
+        final preferredSize = usingTurntable
+            ? switch (settings.turntableCoverSize) {
+                TurntableCoverSize.compact => _media.hasPermission ? 92.0 : 76.0,
+                TurntableCoverSize.medium => _media.hasPermission ? 132.0 : 108.0,
+                TurntableCoverSize.large => _media.hasPermission ? 116.0 : 92.0,
+              }
+            : (usingFullscreenArtwork
+                ? (_media.hasPermission ? 116.0 : 92.0)
+                : (_media.hasPermission ? 92.0 : 76.0));
         final coverSize = preferredSize
             .clamp(56.0, (constraints.maxHeight - 8).clamp(56.0, 160.0))
             .clamp(56.0, (constraints.maxWidth * 0.44).clamp(56.0, 160.0));
@@ -1050,6 +1123,17 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
   ) {
     final forceDefault = settings.artworkFetchSource == MediaArtworkSource.defaultOnly;
     if (!forceDefault && _media.artworkBytes != null) {
+      if (settings.vinylArtworkStyle == VinylArtworkDisplayStyle.vinylDisc) {
+        return VinylTurntableCover(
+          accent: accent,
+          isPlaying: _effectiveIsPlaying,
+          isVisible: widget.isVisible,
+          cornerRadius: radius,
+          discColor: settings.turntableDiscColor,
+          baseColor: settings.turntableBaseColor,
+          artworkBytes: _media.artworkBytes,
+        );
+      }
       return Image.memory(
         _media.artworkBytes!,
         fit: BoxFit.cover,

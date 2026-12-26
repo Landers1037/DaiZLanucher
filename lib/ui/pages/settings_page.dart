@@ -1365,6 +1365,85 @@ class _SettingsPageState extends State<SettingsPage> {
               );
             }).toList(),
           ),
+          if (s.musicPlayerStyle == MusicPlayerStyle.vinyl) ...[
+            const SizedBox(height: 12),
+            const Text(
+              '歌曲封面样式',
+              style: TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '切换抓到歌曲封面时的桌面播放器展示样式；未抓到封面时仍显示下方默认封面',
+              style: TextStyle(color: Colors.white.withValues(alpha: 0.58), fontSize: 12),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: VinylArtworkDisplayStyle.values.map((style) {
+                final selected = style == s.vinylArtworkStyle;
+                final isLast = style == VinylArtworkDisplayStyle.values.last;
+                return Expanded(
+                  child: Padding(
+                    padding: EdgeInsets.only(right: isLast ? 0 : 10),
+                    child: InkWell(
+                      key: ValueKey('vinyl-artwork-${style.key}'),
+                      onTap: () => s.setVinylArtworkStyle(style),
+                      borderRadius: BorderRadius.circular(innerRadius),
+                      child: Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: selected
+                              ? accent.withValues(alpha: 0.18)
+                              : Colors.white.withValues(alpha: 0.05),
+                          borderRadius: BorderRadius.circular(innerRadius),
+                          border: Border.all(
+                            color: selected ? accent : Colors.white.withValues(alpha: 0.12),
+                            width: selected ? 1.5 : 1,
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                SizedBox(
+                                  width: 40,
+                                  height: 40,
+                                  child: _buildVinylArtworkStylePreview(style, s, accent),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    style.label,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              style.description,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: Colors.white.withValues(alpha: 0.62),
+                                fontSize: 11,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+          ],
           if (s.musicPlayerStyle == MusicPlayerStyle.spectrum) ...[
             const SizedBox(height: 12),
             const Text(
@@ -1544,6 +1623,26 @@ class _SettingsPageState extends State<SettingsPage> {
                   ),
                 ],
               ),
+            ),
+            const SizedBox(height: 8),
+            SwitchListTile.adaptive(
+              key: const ValueKey('spectrum-cover-switch'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text(
+                '频谱封面',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              subtitle: Text(
+                '开启后在频谱与歌名上方靠左位置展示当前歌曲封面图，无封面时不占位',
+                style: TextStyle(color: Colors.white.withValues(alpha: 0.6), fontSize: 12),
+              ),
+              value: s.showSpectrumCover,
+              activeTrackColor: accent,
+              onChanged: (v) => s.setShowSpectrumCover(v),
             ),
           ],
           const SizedBox(height: 12),
@@ -1751,7 +1850,7 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
           const SizedBox(height: 4),
           Text(
-            '当默认封面设为「唱片机」时生效；设为「大（全宽）」时将在播放器上方占满宽度居中显示',
+            '当默认封面设为「唱片机」或歌曲封面设为「唱片封面」时生效；设为「大（全宽）」时将在播放器上方占满宽度居中显示',
             style: TextStyle(color: Colors.white.withValues(alpha: 0.58), fontSize: 12),
           ),
           const SizedBox(height: 8),
@@ -1760,7 +1859,8 @@ class _SettingsPageState extends State<SettingsPage> {
               final selected = sizeOption == s.turntableCoverSize;
               final isLast = sizeOption == TurntableCoverSize.values.last;
               final enabled = s.musicPlayerStyle == MusicPlayerStyle.vinyl &&
-                  s.defaultArtworkStyle == DefaultArtworkStyle.vinylTurntable;
+                  (s.defaultArtworkStyle == DefaultArtworkStyle.vinylTurntable ||
+                      s.vinylArtworkStyle == VinylArtworkDisplayStyle.vinylDisc);
               final opacityFactor = enabled ? 1.0 : 0.45;
               return Expanded(
                 child: Padding(
@@ -1830,7 +1930,8 @@ class _SettingsPageState extends State<SettingsPage> {
               ...VinylTurntablePreset.values.map((item) {
                 final selected = !s.useCustomTurntableColor && item == s.turntableColorPreset;
                 final enabled = s.musicPlayerStyle == MusicPlayerStyle.vinyl &&
-                    s.defaultArtworkStyle == DefaultArtworkStyle.vinylTurntable;
+                    (s.defaultArtworkStyle == DefaultArtworkStyle.vinylTurntable ||
+                        s.vinylArtworkStyle == VinylArtworkDisplayStyle.vinylDisc);
                 final opacityFactor = enabled ? 1.0 : 0.45;
                 return InkWell(
                   key: ValueKey('turntable-color-${item.key}'),
@@ -1880,7 +1981,8 @@ class _SettingsPageState extends State<SettingsPage> {
               Builder(
                 builder: (context) {
                   final enabled = s.musicPlayerStyle == MusicPlayerStyle.vinyl &&
-                      s.defaultArtworkStyle == DefaultArtworkStyle.vinylTurntable;
+                      (s.defaultArtworkStyle == DefaultArtworkStyle.vinylTurntable ||
+                          s.vinylArtworkStyle == VinylArtworkDisplayStyle.vinylDisc);
                   final opacityFactor = enabled ? 1.0 : 0.45;
                   return InkWell(
                     key: const ValueKey('turntable-custom-color'),
@@ -1949,6 +2051,131 @@ class _SettingsPageState extends State<SettingsPage> {
         ],
       ),
     );
+  }
+
+  Widget _buildVinylArtworkStylePreview(
+    VinylArtworkDisplayStyle style,
+    LauncherSettingsController s,
+    Color accent,
+  ) {
+    switch (style) {
+      case VinylArtworkDisplayStyle.standard:
+        return Container(
+          padding: const EdgeInsets.all(5),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 14,
+                height: 14,
+                decoration: BoxDecoration(
+                  color: accent.withValues(alpha: 0.85),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: const Icon(Icons.music_note_rounded, size: 10, color: Colors.black87),
+              ),
+              const SizedBox(width: 4),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      height: 3.5,
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.8),
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Container(
+                      height: 2.5,
+                      width: 10,
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.45),
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      case VinylArtworkDisplayStyle.vinylDisc:
+        return Stack(
+          children: [
+            VinylTurntableCover(
+              accent: accent,
+              isPlaying: false,
+              isVisible: false,
+              cornerRadius: 8,
+              discColor: s.turntableDiscColor,
+              baseColor: s.turntableBaseColor,
+            ),
+            Positioned(
+              left: 11,
+              top: 13.5,
+              child: Container(
+                width: 14,
+                height: 14,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [accent, Color.lerp(accent, Colors.white, 0.45)!],
+                  ),
+                  border: Border.all(color: Colors.white.withValues(alpha: 0.7), width: 0.8),
+                ),
+                child: const Icon(Icons.music_note_rounded, size: 8, color: Colors.black87),
+              ),
+            ),
+          ],
+        );
+      case VinylArtworkDisplayStyle.fullscreen:
+        return Container(
+          padding: const EdgeInsets.all(4),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+          ),
+          child: Column(
+            children: [
+              Expanded(
+                child: AspectRatio(
+                  aspectRatio: 1,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [accent.withValues(alpha: 0.9), accent.withValues(alpha: 0.45)],
+                      ),
+                      borderRadius: BorderRadius.circular(5),
+                    ),
+                    child: const Icon(Icons.album_rounded, size: 14, color: Colors.black87),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 3),
+              Container(
+                height: 2.5,
+                width: 24,
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.7),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ],
+          ),
+        );
+    }
   }
 
   Widget _buildMediaDiagnosticsCard(LauncherSettingsController s, Color accent) {
