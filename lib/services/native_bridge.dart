@@ -843,6 +843,7 @@ class VehicleSnapshot {
     required this.speedSource,
     required this.gear,
     required this.isReverse,
+    this.handbrakeEngaged,
     required this.frontLeftDoor,
     required this.frontRightDoor,
     required this.rearLeftDoor,
@@ -865,6 +866,7 @@ class VehicleSnapshot {
         speedSource: 'none',
         gear: null,
         isReverse: false,
+        handbrakeEngaged: null,
         frontLeftDoor: null,
         frontRightDoor: null,
         rearLeftDoor: null,
@@ -893,6 +895,7 @@ class VehicleSnapshot {
       speedSource: map['speedSource'] as String? ?? 'none',
       gear: map['gear'] as String?,
       isReverse: map['isReverse'] as bool? ?? false,
+      handbrakeEngaged: optBool('handbrakeEngaged'),
       frontLeftDoor: optBool('frontLeftDoor'),
       frontRightDoor: optBool('frontRightDoor'),
       rearLeftDoor: optBool('rearLeftDoor'),
@@ -915,6 +918,7 @@ class VehicleSnapshot {
   final String speedSource; // 'can' | 'gps' | 'none'
   final String? gear;
   final bool isReverse;
+  final bool? handbrakeEngaged;
   final bool? frontLeftDoor;
   final bool? frontRightDoor;
   final bool? rearLeftDoor;
@@ -997,6 +1001,12 @@ class VehicleDiagnostics {
     required this.lastBroadcastAction,
     required this.lastFrameHex,
     required this.receivedBroadcastCount,
+    this.aidlBound = false,
+    this.aidlAuthOk = false,
+    this.aidlAuthLabel = '',
+    this.aidlPacketCount = 0,
+    this.aidlLastPacketType = '',
+    this.aidlLastError = '',
     required this.detectedCanPackages,
     required this.systemProperties,
     required this.snapshot,
@@ -1026,6 +1036,12 @@ class VehicleDiagnostics {
       lastBroadcastAction: map['lastBroadcastAction'] as String? ?? '',
       lastFrameHex: map['lastFrameHex'] as String? ?? '',
       receivedBroadcastCount: (map['receivedBroadcastCount'] as num?)?.toInt() ?? 0,
+      aidlBound: map['aidlBound'] as bool? ?? false,
+      aidlAuthOk: map['aidlAuthOk'] as bool? ?? false,
+      aidlAuthLabel: map['aidlAuthLabel'] as String? ?? '',
+      aidlPacketCount: (map['aidlPacketCount'] as num?)?.toInt() ?? 0,
+      aidlLastPacketType: map['aidlLastPacketType'] as String? ?? '',
+      aidlLastError: map['aidlLastError'] as String? ?? '',
       detectedCanPackages: (map['detectedCanPackages'] as List<dynamic>? ?? const [])
           .map((e) => e.toString())
           .toList(growable: false),
@@ -1051,6 +1067,12 @@ class VehicleDiagnostics {
   final String lastBroadcastAction;
   final String lastFrameHex;
   final int receivedBroadcastCount;
+  final bool aidlBound;
+  final bool aidlAuthOk;
+  final String aidlAuthLabel;
+  final int aidlPacketCount;
+  final String aidlLastPacketType;
+  final String aidlLastError;
   final List<String> detectedCanPackages;
   final Map<String, String> systemProperties;
   final VehicleSnapshot snapshot;

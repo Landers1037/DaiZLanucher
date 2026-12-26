@@ -1,0 +1,787 @@
+package com.daiz.daiz_launcher.vehicle
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.os.Binder
+import android.os.Handler
+import android.os.IBinder
+import android.os.Parcel
+import android.provider.Settings
+import java.util.Locale
+import kotlin.math.roundToInt
+
+/**
+ * 诺威达（NWD）`com.nwd.can.setting/.service.CanService` AIDL 直连客户端与 `0x6E` 报文解码器。
+ *
+ * 严格对标原厂 `CanAppRemoteManager` / `CanRemote4AppFeature` / `RemoteProtocalParse`：
+ * 1. 仅使用官方开放的只读回调注册与 `initSdkCfg` 初始化接口，绝不打开 `/dev/ttyS*` 串口，也不向 MCU 盲写控制字节；
+ * 2. 先注册回调再调用 `initSdkCfg`；
+ * 3. `CanRemote4AppFeature.onTransact` 在原厂服务端中固定返回 `false`，因此客户端必须忽略
+ *    `IBinder.transact()` 的布尔返回值，仅依靠 `reply.readException()` 判断调用是否成功。
+ */
+internal class NwdCanServiceClient(
+    private val context: Context,
+    private val workerHandler: Handler,
+    private val listener: Listener,
+) {
+
+    interface Listener {
+        fun onAidlStateChanged(
+            bound: Boolean,
+            authOk: Boolean,
+            authLabel: String,
+            descriptor: String,
+            lastError: String,
+        )
+
+        fun onAidlPacket(packet: DecodedPacket)
+    }
+
+    data class CarInfoData(
+        val instantSpeedKmh: Double?,
+        val rpm: Int?,
+        val drivingMileKm: Double?,
+        val canDriverMileageKm: Double?,
+        val handbrakeEngaged: Boolean?,
+        val oilSurplusPercent: Int?,
+        val batteryVoltageInt: Int?,
+        val instantFuel: Double?,
+        val averageFuel: Double?,
+    )
+
+    data class DoorInfoData(
+        val frontLeft: Boolean,
+        val frontRight: Boolean,
+        val rearLeft: Boolean,
+        val rearRight: Boolean,
+        val trunk: Boolean,
+        val hood: Boolean,
+    )
+
+    data class DecodedPacket(
+        val channel: String,
+        val isRawNon6E: Boolean,
+        val dataType: Int,
+        val typeLabel: String,
+        val summary: String,
+        val hex: String,
+        val rawBytes: ByteArray,
+        val carInfo: CarInfoData? = null,
+        val doorInfo: DoorInfoData? = null,
+    )
+
+    companion object {
+        const val CAN_PKG = "com.nwd.can.setting"
+        const val CAN_SERVICE_CLS = "com.nwd.can.service.CanService"
+        const val ACTION_CAN_SERVICE_PRIMARY = "com.nwd.can.service.impl.carcase.ACTION_CAN_SERVICE"
+        const val ACTION_CAN_SERVICE_FALLBACK = "com.nwd.can.service.ACTION_CAN_SERVICE"
+
+        const val SETTING_PARAM_JOIN = "can_app_apram_join_key"
+
+        const val FEATURE_DESCRIPTOR = "com.nwd.can.sdk.outer.adil.ICanRemote4OuterFeature"
+        const val OUTER_CALLBACK_DESCRIPTOR = "com.nwd.can.sdk.outer.adil.ICanRemote4OuterCallback"
+        const val MODEL_CALLBACK_DESCRIPTOR = "com.nwd.can.sdk.outer.adil.ICanRemoteModelCallback"
+
+        private const val TX_INIT_SDK_CFG = 2
+        private const val TX_ADD_OUTERFACE_CB = 3
+        private const val TX_REMOVE_OUTERFACE_CB = 4
+        private const val TX_ADD_AIR_CB = 9
+        private const val TX_REMOVE_AIR_CB = 10
+        private const val TX_ADD_DOOR_CB = 11
+        private const val TX_REMOVE_DOOR_CB = 12
+        private const val TX_ADD_SWC_ANGLE_CB = 13
+        private const val TX_REMOVE_SWC_ANGLE_CB = 14
+        private const val TX_ADD_RADAR_CB = 15
+        private const val TX_REMOVE_RADAR_CB = 16
+        private const val TX_ADD_CAR_INFO_CB = 17
+        private const val TX_REMOVE_CAR_INFO_CB = 18
+        private const val TX_ADD_CAN_DATA_CB = 23
+        private const val TX_REMOVE_CAN_DATA_CB = 24
+
+        private const val CB_OUTER_ON_RAW_DATA = 1
+        private const val CB_OUTER_ON_CAN_DATA = 2
+        private const val CB_MODEL_ON_CAN_DATA = 1
+
+        private const val DATA_TYPE_AC = 1
+        private const val DATA_TYPE_CAR_INFO = 2
+        private const val DATA_TYPE_DOOR = 3
+        private const val DATA_TYPE_RADAR = 4
+        private const val DATA_TYPE_SWC_ANGLE = 6
+
+        private const val RECONNECT_BASE_MS = 2000L
+        private const val RECONNECT_MAX_MS = 30000L
+
+        /**
+         * 解析来自 `CanService` AIDL 回调的字节包（`0x6E` 打包帧或原始 `0x2E` 帧）。
+         */
+        fun decodeIncomingBytes(channel: String, bytes: ByteArray): DecodedPacket {
+            val hex = bytes.joinToString(" ") { "%02X".format(it.toInt() and 0xFF) }
+            if (bytes.isEmpty() || (bytes[0].toInt() and 0xFF) != 0x6E) {
+                return DecodedPacket(
+                    channel = channel,
+                    isRawNon6E = true,
+                    dataType = -1,
+                    typeLabel = "Raw",
+                    summary = "raw[${bytes.size}]",
+                    hex = hex,
+                    rawBytes = bytes,
+                )
+            }
+            if (bytes.size <= 3) {
+                return DecodedPacket(
+                    channel = channel,
+                    isRawNon6E = false,
+                    dataType = -1,
+                    typeLabel = "Short6E",
+                    summary = "short_6e[${bytes.size}]",
+                    hex = hex,
+                    rawBytes = bytes,
+                )
+            }
+            val dataType = bytes[1].toInt() and 0xFF
+            val offset = 3
+            return when (dataType) {
+                DATA_TYPE_CAR_INFO -> {
+                    val carInfo = decodeCarInfo(bytes, offset)
+                    val parts = mutableListOf<String>()
+                    carInfo.instantSpeedKmh?.let { parts.add("spd=${it.roundToInt()}") }
+                    carInfo.rpm?.let { parts.add("rpm=$it") }
+                    carInfo.batteryVoltageInt?.let { parts.add("volt=${it}V") }
+                    carInfo.oilSurplusPercent?.let { parts.add("oil=${it}%") }
+                    carInfo.drivingMileKm?.let { parts.add("mile=${it.roundToInt()}km") }
+                    carInfo.handbrakeEngaged?.let { parts.add("hb=$it") }
+                    carInfo.averageFuel?.let { parts.add("avgOil=$it") }
+                    DecodedPacket(
+                        channel = channel,
+                        isRawNon6E = false,
+                        dataType = dataType,
+                        typeLabel = "CarInfo",
+                        summary = if (parts.isEmpty()) "CarInfo(empty)" else parts.joinToString(", "),
+                        hex = hex,
+                        rawBytes = bytes,
+                        carInfo = carInfo,
+                    )
+                }
+
+                DATA_TYPE_DOOR -> {
+                    val b = bytes[offset].toInt() and 0xFF
+                    val door = DoorInfoData(
+                        frontLeft = ((b ushr 7) and 1) == 1,
+                        frontRight = ((b ushr 6) and 1) == 1,
+                        rearLeft = ((b ushr 5) and 1) == 1,
+                        rearRight = ((b ushr 4) and 1) == 1,
+                        trunk = ((b ushr 3) and 1) == 1,
+                        hood = ((b ushr 2) and 1) == 1,
+                    )
+                    DecodedPacket(
+                        channel = channel,
+                        isRawNon6E = false,
+                        dataType = dataType,
+                        typeLabel = "DoorInfo",
+                        summary = "FL=${door.frontLeft},FR=${door.frontRight},RL=${door.rearLeft},RR=${door.rearRight},Trunk=${door.trunk},Hood=${door.hood}",
+                        hex = hex,
+                        rawBytes = bytes,
+                        doorInfo = door,
+                    )
+                }
+
+                DATA_TYPE_AC -> {
+                    val b0 = bytes[offset].toInt() and 0xFF
+                    val acOn = ((b0 ushr 7) and 1) == 1
+                    val wind = if (bytes.size > offset + 2) (bytes[offset + 2].toInt() and 0x0F) else -1
+                    val leftTemp = if (bytes.size > offset + 7) decodeAcTemp(bytes[offset + 7]) else "--"
+                    val rightTemp = if (bytes.size > offset + 8) decodeAcTemp(bytes[offset + 8]) else "--"
+                    DecodedPacket(
+                        channel = channel,
+                        isRawNon6E = false,
+                        dataType = dataType,
+                        typeLabel = "AirCondition",
+                        summary = "acOn=$acOn,wind=$wind,L=$leftTemp,R=$rightTemp",
+                        hex = hex,
+                        rawBytes = bytes,
+                    )
+                }
+
+                DATA_TYPE_RADAR -> {
+                    val levels = if (bytes.size >= offset + 8) {
+                        (0 until 8).joinToString(",") { i -> (bytes[offset + i].toInt() and 0xFF).toString() }
+                    } else {
+                        "len=${bytes.size - offset}"
+                    }
+                    DecodedPacket(
+                        channel = channel,
+                        isRawNon6E = false,
+                        dataType = dataType,
+                        typeLabel = "Radar",
+                        summary = "radar[$levels]",
+                        hex = hex,
+                        rawBytes = bytes,
+                    )
+                }
+
+                DATA_TYPE_SWC_ANGLE -> {
+                    val angle = if (bytes.size >= offset + 2) {
+                        val lo = bytes[offset].toInt() and 0xFF
+                        val hi = bytes[offset + 1].toInt() and 0xFF
+                        val mag = lo + ((hi and 0x7F) shl 8)
+                        if (((hi ushr 7) and 1) == 1) -mag else mag
+                    } else {
+                        0
+                    }
+                    DecodedPacket(
+                        channel = channel,
+                        isRawNon6E = false,
+                        dataType = dataType,
+                        typeLabel = "SWCAngle",
+                        summary = "angle=$angle",
+                        hex = hex,
+                        rawBytes = bytes,
+                    )
+                }
+
+                else -> DecodedPacket(
+                    channel = channel,
+                    isRawNon6E = false,
+                    dataType = dataType,
+                    typeLabel = "Type$dataType",
+                    summary = "type=$dataType,len=${bytes.size}",
+                    hex = hex,
+                    rawBytes = bytes,
+                )
+            }
+        }
+
+        private fun decodeCarInfo(bytes: ByteArray, offset: Int): CarInfoData {
+            fun u8(rel: Int): Int? {
+                val idx = offset + rel
+                if (idx >= bytes.size) return null
+                return bytes[idx].toInt() and 0xFF
+            }
+
+            fun s8(rel: Int): Int? {
+                val idx = offset + rel
+                if (idx >= bytes.size) return null
+                return bytes[idx].toInt()
+            }
+
+            fun u16Be(rel: Int): Int? {
+                val idx = offset + rel
+                if (idx + 1 >= bytes.size) return null
+                return ((bytes[idx].toInt() and 0xFF) shl 8) or (bytes[idx + 1].toInt() and 0xFF)
+            }
+
+            fun u24Be(rel: Int): Int? {
+                val idx = offset + rel
+                if (idx + 2 >= bytes.size) return null
+                return ((bytes[idx].toInt() and 0xFF) shl 16) or
+                    ((bytes[idx + 1].toInt() and 0xFF) shl 8) or
+                    (bytes[idx + 2].toInt() and 0xFF)
+            }
+
+            val rawSpeed = u16Be(0)
+            val speedKmh = if (rawSpeed != null && rawSpeed != 0xFFFF && rawSpeed in 0..320) {
+                rawSpeed.toDouble()
+            } else {
+                null
+            }
+
+            val rawRpm = u16Be(2)
+            val rpm = if (rawRpm != null && rawRpm != 0xFFFF && rawRpm in 0..12000) rawRpm else null
+
+            val rawMile = u24Be(4)
+            val drivingMile = if (rawMile != null && rawMile != 0xFFFFFF && rawMile in 0..2000000) {
+                rawMile.toDouble()
+            } else {
+                null
+            }
+
+            val rawCanMile = u16Be(7)
+            val canMile = if (rawCanMile != null && rawCanMile != 0xFFFF && rawCanMile in 0..65534) {
+                rawCanMile.toDouble()
+            } else {
+                null
+            }
+
+            val rawHb = s8(13)
+            val handbrake = when (rawHb) {
+                0 -> false
+                1 -> true
+                else -> null
+            }
+
+            val rawOil = u8(14)
+            val oilSurplus = if (rawOil != null && rawOil != 0xFF && rawOil in 0..100) rawOil else null
+
+            val rawVolt = u8(15)
+            val volt = if (rawVolt != null && rawVolt != 0xFF && rawVolt in 5..35) rawVolt else null
+
+            val rawInstOil = u8(41)
+            val instOil = if (rawInstOil != null && rawInstOil != 0xFF && rawInstOil in 0..99) {
+                rawInstOil.toDouble()
+            } else {
+                null
+            }
+
+            val rawAvgOil = u8(42)
+            val avgOil = if (rawAvgOil != null && rawAvgOil != 0xFF && rawAvgOil in 0..99) {
+                rawAvgOil.toDouble()
+            } else {
+                null
+            }
+
+            return CarInfoData(
+                instantSpeedKmh = speedKmh,
+                rpm = rpm,
+                drivingMileKm = drivingMile,
+                canDriverMileageKm = canMile,
+                handbrakeEngaged = handbrake,
+                oilSurplusPercent = oilSurplus,
+                batteryVoltageInt = volt,
+                instantFuel = instOil,
+                averageFuel = avgOil,
+            )
+        }
+
+        private fun decodeAcTemp(rawByte: Byte): String {
+            val u = rawByte.toInt() and 0xFF
+            return when (u) {
+                0 -> "Low"
+                255 -> "High"
+                254 -> "-.--"
+                else -> String.format(Locale.US, "%.1f", u / 2.0)
+            }
+        }
+    }
+
+    @Volatile var isBound: Boolean = false
+        private set
+
+    @Volatile var isAuthOk: Boolean = false
+        private set
+
+    @Volatile var authLabel: String = ""
+        private set
+
+    @Volatile var serviceDescriptor: String = ""
+        private set
+
+    @Volatile var lastError: String = ""
+        private set
+
+    @Volatile var receivedPacketCount: Int = 0
+        private set
+
+    @Volatile var lastPacketType: String = ""
+        private set
+
+    @Volatile var lastPacketHex: String = ""
+        private set
+
+    @Volatile var lastPacketAtMs: Long = 0L
+        private set
+
+    private val appContext = context.applicationContext
+    private val stateLock = Any()
+
+    private var started = false
+    private var bindRequested = false
+    private var remoteBinder: IBinder? = null
+    private var callbacksRegistered = false
+    private var reconnectDelayMs = RECONNECT_BASE_MS
+    private var serviceMissing = false
+
+    private val outerCallbackBinder = object : Binder() {
+        init {
+            attachInterface(null, OUTER_CALLBACK_DESCRIPTOR)
+        }
+
+        override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
+            return when (code) {
+                CB_OUTER_ON_RAW_DATA -> {
+                    data.enforceInterface(OUTER_CALLBACK_DESCRIPTOR)
+                    val bytes = data.createByteArray()
+                    reply?.writeNoException()
+                    if (bytes != null && bytes.isNotEmpty()) {
+                        dispatchIncoming("outer_raw", bytes)
+                    }
+                    true
+                }
+
+                CB_OUTER_ON_CAN_DATA -> {
+                    data.enforceInterface(OUTER_CALLBACK_DESCRIPTOR)
+                    val bytes = data.createByteArray()
+                    reply?.writeNoException()
+                    if (bytes != null && bytes.isNotEmpty()) {
+                        dispatchIncoming("outer_can", bytes)
+                    }
+                    true
+                }
+
+                else -> super.onTransact(code, data, reply, flags)
+            }
+        }
+    }
+
+    private val modelCallbackBinder = object : Binder() {
+        init {
+            attachInterface(null, MODEL_CALLBACK_DESCRIPTOR)
+        }
+
+        override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
+            return when (code) {
+                CB_MODEL_ON_CAN_DATA -> {
+                    data.enforceInterface(MODEL_CALLBACK_DESCRIPTOR)
+                    val bytes = data.createByteArray()
+                    reply?.writeNoException()
+                    if (bytes != null && bytes.isNotEmpty()) {
+                        dispatchIncoming("model_can", bytes)
+                    }
+                    true
+                }
+
+                else -> super.onTransact(code, data, reply, flags)
+            }
+        }
+    }
+
+    private val deathRecipient = IBinder.DeathRecipient {
+        workerHandler.post {
+            handleRemoteGone("CanService Binder 死亡 (binderDied)")
+        }
+    }
+
+    private val reconnectRunnable = Runnable {
+        bindInternal()
+    }
+
+    private val serviceConnection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+            if (service == null) {
+                handleRemoteGone("onServiceConnected 返回空 IBinder")
+                return
+            }
+            workerHandler.post {
+                onBinderConnected(service)
+            }
+        }
+
+        override fun onServiceDisconnected(name: ComponentName?) {
+            workerHandler.post {
+                handleRemoteGone("CanService 连接已断开 (onServiceDisconnected)")
+            }
+        }
+    }
+
+    fun start() {
+        synchronized(stateLock) {
+            if (started) return
+            started = true
+            serviceMissing = false
+            reconnectDelayMs = RECONNECT_BASE_MS
+        }
+        workerHandler.removeCallbacks(reconnectRunnable)
+        workerHandler.post { bindInternal() }
+    }
+
+    fun stop() {
+        val binderToCleanup: IBinder?
+        val wasBoundRequested: Boolean
+        val hadCallbacks: Boolean
+        synchronized(stateLock) {
+            started = false
+            binderToCleanup = remoteBinder
+            remoteBinder = null
+            wasBoundRequested = bindRequested
+            bindRequested = false
+            hadCallbacks = callbacksRegistered
+            callbacksRegistered = false
+            isBound = false
+            isAuthOk = false
+        }
+        workerHandler.removeCallbacks(reconnectRunnable)
+        if (binderToCleanup != null) {
+            if (hadCallbacks) {
+                unregisterCallbacks(binderToCleanup)
+            }
+            try {
+                binderToCleanup.unlinkToDeath(deathRecipient, 0)
+            } catch (_: Throwable) {
+            }
+        }
+        if (wasBoundRequested) {
+            try {
+                appContext.unbindService(serviceConnection)
+            } catch (_: Throwable) {
+            }
+        }
+        notifyStateChanged()
+    }
+
+    private fun buildServiceIntent(action: String): Intent {
+        return Intent(action).apply {
+            component = ComponentName(CAN_PKG, CAN_SERVICE_CLS)
+        }
+    }
+
+    private fun isCanPackageInstalled(): Boolean {
+        return try {
+            appContext.packageManager.getPackageInfo(CAN_PKG, 0)
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun bindInternal() {
+        synchronized(stateLock) {
+            if (!started || bindRequested || isBound) return
+        }
+        if (!isCanPackageInstalled()) {
+            synchronized(stateLock) {
+                serviceMissing = true
+                lastError = "未检测到 $CAN_PKG/$CAN_SERVICE_CLS（非 NWD 固件或未安装）"
+            }
+            notifyStateChanged()
+            return
+        }
+
+        val primaryIntent = buildServiceIntent(ACTION_CAN_SERVICE_PRIMARY)
+        val fallbackIntent = buildServiceIntent(ACTION_CAN_SERVICE_FALLBACK)
+
+        // 先尝试 startService 确保服务端处于运行态（Android 8+ 后台限制时忽略异常继续 bind）
+        try {
+            appContext.startService(primaryIntent)
+        } catch (_: Throwable) {
+        }
+
+        var bound = try {
+            appContext.bindService(primaryIntent, serviceConnection, Context.BIND_AUTO_CREATE)
+        } catch (t: Throwable) {
+            synchronized(stateLock) {
+                lastError = "bindService(主Action) 异常: ${t.javaClass.simpleName}"
+            }
+            false
+        }
+        if (!bound) {
+            bound = try {
+                appContext.bindService(fallbackIntent, serviceConnection, Context.BIND_AUTO_CREATE)
+            } catch (t: Throwable) {
+                synchronized(stateLock) {
+                    lastError = "bindService(备选Action) 异常: ${t.javaClass.simpleName}"
+                }
+                false
+            }
+        }
+
+        synchronized(stateLock) {
+            bindRequested = bound
+            if (!bound && lastError.isEmpty()) {
+                lastError = "bindService 返回 false"
+            }
+        }
+        if (!bound) {
+            scheduleReconnect()
+            notifyStateChanged()
+        }
+    }
+
+    private fun onBinderConnected(service: IBinder) {
+        synchronized(stateLock) {
+            if (!started) return
+            remoteBinder = service
+            isBound = true
+            reconnectDelayMs = RECONNECT_BASE_MS
+        }
+
+        try {
+            service.linkToDeath(deathRecipient, 0)
+        } catch (_: Throwable) {
+        }
+
+        val descriptor = try {
+            service.interfaceDescriptor ?: ""
+        } catch (t: Throwable) {
+            "异常:${t.javaClass.simpleName}"
+        }
+
+        // 1. 按 CanAppRemoteManager$CanAppRemoteController 顺序先注册所有只读回调
+        val regErrors = registerCallbacks(service)
+
+        // 2. 读取 can_app_apram_join_key 并调用 initSdkCfg 鉴权
+        val joinKey = readParamJoinKey()
+        val (appName, appSecret, joinByte, label) = if (joinKey == 1) {
+            AuthProfile("nwdqz", "6cf383456a2cdfe4a6e8e19d60c6977b", 1.toByte(), "nwdqz(join=1)")
+        } else {
+            AuthProfile("nwdapp", "d6049e9ae396480cbd8358ed3d07df21", 0.toByte(), "nwdapp(join=$joinKey)")
+        }
+
+        val initErr = invokeFeature(service, TX_INIT_SDK_CFG) { data ->
+            data.writeString(appName)
+            data.writeString(appSecret)
+            data.writeByte(joinByte)
+            data.writeString("daiz_launcher")
+        }
+
+        synchronized(stateLock) {
+            serviceDescriptor = descriptor
+            callbacksRegistered = regErrors.isEmpty() || regErrors.size < 7
+            isAuthOk = initErr == null
+            authLabel = label
+            lastError = when {
+                initErr != null -> "initSdkCfg失败: $initErr"
+                regErrors.isNotEmpty() -> "部分回调注册警告: ${regErrors.first()}"
+                else -> ""
+            }
+        }
+        notifyStateChanged()
+    }
+
+    private data class AuthProfile(
+        val appName: String,
+        val appSecret: String,
+        val joinByte: Byte,
+        val label: String,
+    )
+
+    private fun readParamJoinKey(): Int {
+        return try {
+            Settings.System.getInt(appContext.contentResolver, SETTING_PARAM_JOIN)
+        } catch (_: Throwable) {
+            try {
+                Settings.System.getString(appContext.contentResolver, SETTING_PARAM_JOIN)
+                    ?.trim()
+                    ?.toIntOrNull()
+                    ?: 0
+            } catch (_: Throwable) {
+                0
+            }
+        }
+    }
+
+    private fun registerCallbacks(service: IBinder): List<String> {
+        val errors = mutableListOf<String>()
+        val outerCalls = listOf(TX_ADD_OUTERFACE_CB to "Outerface")
+        for ((tx, tag) in outerCalls) {
+            invokeFeature(service, tx) { it.writeStrongBinder(outerCallbackBinder) }
+                ?.let { errors.add("$tag:$it") }
+        }
+        val modelCalls = listOf(
+            TX_ADD_AIR_CB to "Air",
+            TX_ADD_DOOR_CB to "Door",
+            TX_ADD_SWC_ANGLE_CB to "SWCAngle",
+            TX_ADD_RADAR_CB to "Radar",
+            TX_ADD_CAR_INFO_CB to "CarInfo",
+            TX_ADD_CAN_DATA_CB to "CanData",
+        )
+        for ((tx, tag) in modelCalls) {
+            invokeFeature(service, tx) { it.writeStrongBinder(modelCallbackBinder) }
+                ?.let { errors.add("$tag:$it") }
+        }
+        return errors
+    }
+
+    private fun unregisterCallbacks(service: IBinder) {
+        invokeFeature(service, TX_REMOVE_OUTERFACE_CB) { it.writeStrongBinder(outerCallbackBinder) }
+        val removeTxs = listOf(
+            TX_REMOVE_AIR_CB,
+            TX_REMOVE_DOOR_CB,
+            TX_REMOVE_SWC_ANGLE_CB,
+            TX_REMOVE_RADAR_CB,
+            TX_REMOVE_CAR_INFO_CB,
+            TX_REMOVE_CAN_DATA_CB,
+        )
+        for (tx in removeTxs) {
+            invokeFeature(service, tx) { it.writeStrongBinder(modelCallbackBinder) }
+        }
+    }
+
+    private fun invokeFeature(
+        remote: IBinder,
+        txCode: Int,
+        writeArgs: (Parcel) -> Unit,
+    ): String? {
+        val data = Parcel.obtain()
+        val reply = Parcel.obtain()
+        return try {
+            data.writeInterfaceToken(FEATURE_DESCRIPTOR)
+            writeArgs(data)
+            // CanRemote4AppFeature.onTransact 固定返回 false，必须忽略 transact 返回值，仅校验 reply.readException()
+            remote.transact(txCode, data, reply, 0)
+            reply.readException()
+            null
+        } catch (t: Throwable) {
+            "${t.javaClass.simpleName}: ${t.message ?: ""}".trim()
+        } finally {
+            reply.recycle()
+            data.recycle()
+        }
+    }
+
+    private fun handleRemoteGone(reason: String) {
+        val shouldReconnect: Boolean
+        val oldBinder: IBinder?
+        val wasBoundRequested: Boolean
+        synchronized(stateLock) {
+            oldBinder = remoteBinder
+            remoteBinder = null
+            wasBoundRequested = bindRequested
+            bindRequested = false
+            callbacksRegistered = false
+            isBound = false
+            isAuthOk = false
+            lastError = reason
+            shouldReconnect = started && !serviceMissing
+        }
+        if (oldBinder != null) {
+            try {
+                oldBinder.unlinkToDeath(deathRecipient, 0)
+            } catch (_: Throwable) {
+            }
+        }
+        if (wasBoundRequested) {
+            try {
+                appContext.unbindService(serviceConnection)
+            } catch (_: Throwable) {
+            }
+        }
+        notifyStateChanged()
+        if (shouldReconnect) {
+            scheduleReconnect()
+        }
+    }
+
+    private fun scheduleReconnect() {
+        val delay: Long
+        synchronized(stateLock) {
+            if (!started || serviceMissing) return
+            delay = reconnectDelayMs
+            reconnectDelayMs = (reconnectDelayMs * 2).coerceAtMost(RECONNECT_MAX_MS)
+        }
+        workerHandler.removeCallbacks(reconnectRunnable)
+        workerHandler.postDelayed(reconnectRunnable, delay)
+    }
+
+    private fun dispatchIncoming(channel: String, bytes: ByteArray) {
+        val packet = decodeIncomingBytes(channel, bytes)
+        val now = System.currentTimeMillis()
+        synchronized(stateLock) {
+            receivedPacketCount += 1
+            lastPacketType = "${packet.typeLabel}(${packet.dataType})"
+            lastPacketHex = packet.hex
+            lastPacketAtMs = now
+        }
+        listener.onAidlPacket(packet)
+    }
+
+    private fun notifyStateChanged() {
+        listener.onAidlStateChanged(
+            bound = isBound,
+            authOk = isAuthOk,
+            authLabel = authLabel,
+            descriptor = serviceDescriptor,
+            lastError = lastError,
+        )
+    }
+}

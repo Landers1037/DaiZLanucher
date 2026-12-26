@@ -2319,7 +2319,7 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
           const SizedBox(height: 8),
           Text(
-            '只读监听 K2001N 系统 CAN 广播、SystemProperties 与睿志诚 0x2E 帧，绝不占用 MCU 串口；无 CAN 车速时支持 GPS 车速兜底。',
+            '只读连接原厂 CanService AIDL，并监听系统 CAN 广播、SystemProperties 与睿志诚 0x2E 帧，绝不占用 MCU 串口；无 CAN 车速时支持 GPS 车速兜底。',
             style: TextStyle(color: Colors.white.withValues(alpha: 0.68), fontSize: 12.5),
           ),
           const SizedBox(height: 6),
@@ -2379,9 +2379,28 @@ class _SettingsPageState extends State<SettingsPage> {
                 if (diag != null) ...[
                   const SizedBox(height: 4),
                   Text(
+                    'CanService AIDL：${diag.aidlBound ? "已连接" : "未连接"} · '
+                    '鉴权 ${diag.aidlAuthOk ? "成功" : "未完成"}'
+                    '${diag.aidlAuthLabel.isNotEmpty ? "(${diag.aidlAuthLabel})" : ""} · '
+                    '收包 ${diag.aidlPacketCount}'
+                    '${diag.aidlLastPacketType.isNotEmpty ? " · ${diag.aidlLastPacketType}" : ""}',
+                    style: TextStyle(color: Colors.white.withValues(alpha: 0.78), fontSize: 12.5),
+                  ),
+                  if (diag.aidlLastError.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      'AIDL 状态：${diag.aidlLastError}',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: Color(0xFFFBBF24), fontSize: 12),
+                    ),
+                  ],
+                  const SizedBox(height: 4),
+                  Text(
                     '当前解析：车速 $speedDisplay · 挡位 ${snap.effectiveGearLabel} · '
                     '电压 ${snap.batteryVoltage != null ? "${snap.batteryVoltage!.toStringAsFixed(1)}V" : "--"} · '
-                    '转速 ${snap.rpm ?? "--"}',
+                    '转速 ${snap.rpm ?? "--"}'
+                    '${snap.handbrakeEngaged == null ? "" : " · 手刹 ${snap.handbrakeEngaged! ? "拉起" : "放下"}"}',
                     style: TextStyle(color: accent, fontSize: 12.5, fontWeight: FontWeight.w600),
                   ),
                   if (diag.lastBroadcastAction.isNotEmpty) ...[
@@ -3890,9 +3909,23 @@ class _VehicleDiagnosticsDialogState extends State<_VehicleDiagnosticsDialog> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           _DiagLine('广播接收器', diag.receiverRegistered ? '已注册 (${diag.listeningActionCount} 路)' : '未注册'),
+                          _DiagLine(
+                            'CanService AIDL',
+                            '连接=${diag.aidlBound}, 鉴权=${diag.aidlAuthOk}'
+                            '${diag.aidlAuthLabel.isNotEmpty ? "(${diag.aidlAuthLabel})" : ""}, '
+                            '收包=${diag.aidlPacketCount}'
+                            '${diag.aidlLastPacketType.isNotEmpty ? ", 最近=${diag.aidlLastPacketType}" : ""}'
+                            '${diag.aidlLastError.isNotEmpty ? ", 状态=${diag.aidlLastError}" : ""}',
+                          ),
                           _DiagLine('CAN 活跃来源', diag.activeSource.ifEmpty('暂无命中')),
                           _DiagLine('车速', diag.snapshot.speedKmh != null ? '${diag.snapshot.speedKmh} km/h (${diag.snapshot.speedSource})' : '--'),
                           _DiagLine('挡位 / 倒车', '${diag.snapshot.effectiveGearLabel} / 倒车=${diag.snapshot.isReverse}'),
+                          _DiagLine(
+                            '手刹',
+                            diag.snapshot.handbrakeEngaged == null
+                                ? '暂无手刹状态'
+                                : (diag.snapshot.handbrakeEngaged! ? '已拉起' : '已放下'),
+                          ),
                           _DiagLine(
                             '车门状态',
                             diag.snapshot.hasAnyOpenDoor

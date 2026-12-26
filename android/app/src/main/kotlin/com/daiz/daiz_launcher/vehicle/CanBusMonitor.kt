@@ -19,13 +19,16 @@ import android.provider.Settings
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.floor
 import kotlin.math.roundToInt
 
 /**
  * 面向 K2001N（全志 T3）+ 睿志诚 CAN 盒的只读多通道车辆信息探测与解析器。
  *
- * 安全约束：仅监听系统广播、只读 SystemProperties 与可选 GPS 车速兜底，
- * 绝不打开 /dev/ttyS* 串口，以免抢占底层 MCU 服务导致方控/倒车/空调异常。
+ * 安全约束：通过 NWD 原厂 `CanService` AIDL 回调、系统广播、`Settings.System` /
+ * `SystemProperties` 只读探测与可选 GPS 车速兜底采集车辆数据，
+ * 绝不打开 `/dev/ttyS*` 串口，也不向 CAN 盒/MCU 盲写控制指令。
  */
 class CanBusMonitor(context: Context) {
 
@@ -36,17 +39,31 @@ class CanBusMonitor(context: Context) {
 
         private const val MAX_LOG_ENTRIES = 120
         private const val EMIT_THROTTLE_MS = 200L
-        private const val CAN_SPEED_STALE_MS = 5000L
+        private const val CAN_SPEED_STALE_MS = 10000L
         private const val GPS_SPEED_STALE_MS = 8000L
         private const val SYS_PROP_POLL_MS = 1200L
+        private const val BATTERY_QUERY_THROTTLE_MS = 5000L
 
-        // 已在同类 NWD 车机的开源桌面中使用的接口（K2001N / K2501），非按命名推测
+        // 已在同类 NWD 车机及反编译原厂 APK 中核实的官方广播与系统设置键
         private const val ACTION_BACKCAR_STATE = "com.android.action.ACTION_BACKCAR_STATE_CHANGE"
+        private const val ACTION_STATUSBAR_STRING = "com.nwd.android.ACTION_STATUSBAR_STRING"
+        private const val ACTION_CAN_BATTERY_VOLTAGE = "com.nwd.action.ACTION_CAN_BATTERY_VOLTAGE"
+        private const val ACTION_QUERY_CAN_BATTERY_VOLTAGE = "com.nwd.action.ACTION_QUERY_CAN_BATTERY_VOLTAGE"
+        private const val ACTION_HAND_BREAK_STATE_CHANGE = "com.nwd.action.ACTION_HAND_BREAK_STATE_CHANGE"
         private const val SETTING_BACKCAR = "mcu_backcar_state"
+        private const val SETTING_HANDBRAKE = "mcu_hand_break"
         private const val PROBE_POLL_MS = 1500L
+
+        private val STATUSBAR_TEMP_REGEX = Regex(
+            """(-?\d+(?:\.\d+)?)\s*(℃|°C|℉|°F|C|F)?""",
+            RegexOption.IGNORE_CASE,
+        )
 
         private val BUILTIN_CAN_ACTIONS = listOf(
             ACTION_BACKCAR_STATE,
+            ACTION_STATUSBAR_STRING,
+            ACTION_CAN_BATTERY_VOLTAGE,
+            ACTION_HAND_BREAK_STATE_CHANGE,
             "com.nwd.action.ACTION_MCU_STATE_CHANGE",
             "com.nwd.ACTION_ILL_STATE_CHANGE",
             // 诺威达 NWD / K2001N 常见广播
@@ -182,6 +199,7 @@ class CanBusMonitor(context: Context) {
     private var discoveryRequested = false
     private var settingsBaseline: Map<String, String>? = null
     private var lastBackcarSetting: Int? = null
+    private var lastHandbrakeSetting: Int? = null
 
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -207,6 +225,14 @@ class CanBusMonitor(context: Context) {
     private var receivedBroadcastCount = 0
     private var updatedAtMs = 0L
 
+    private var aidlBound = false
+    private var aidlAuthOk = false
+    private var aidlAuthLabel = ""
+    private var aidlLastError = ""
+    private var lastAidlStateSignature = ""
+    private var lastAidlSummarySignature = ""
+    private var lastBatteryQueryAtMs = 0L
+
     private var canSpeedKmh: Double? = null
     private var canSpeedUpdatedAtMs = 0L
     private var gpsSpeedKmh: Double? = null
@@ -214,6 +240,7 @@ class CanBusMonitor(context: Context) {
 
     private var gear: String? = null
     private var isReverse = false
+    private var handbrakeEngaged: Boolean? = null
 
     private var frontLeftDoor: Boolean? = null
     private var frontRightDoor: Boolean? = null
@@ -224,6 +251,7 @@ class CanBusMonitor(context: Context) {
 
     private var rpm: Int? = null
     private var batteryVoltage: Double? = null
+    private var batteryVoltageDecimalAtMs = 0L
     private var fuelConsumption: Double? = null
     private var fuelLevelPercent: Int? = null
     private var mileageKm: Double? = null
@@ -235,6 +263,26 @@ class CanBusMonitor(context: Context) {
     private var lastEmittedAtMs = 0L
     private var lastEmittedSignature = ""
     private var pendingEmitRunnable: Runnable? = null
+
+    private val nwdCanClient = NwdCanServiceClient(
+        context = appContext,
+        workerHandler = probeHandler,
+        listener = object : NwdCanServiceClient.Listener {
+            override fun onAidlStateChanged(
+                bound: Boolean,
+                authOk: Boolean,
+                authLabel: String,
+                descriptor: String,
+                lastError: String,
+            ) {
+                handleAidlStateChanged(bound, authOk, authLabel, descriptor, lastError)
+            }
+
+            override fun onAidlPacket(packet: NwdCanServiceClient.DecodedPacket) {
+                handleAidlPacket(packet)
+            }
+        },
+    )
 
     private val broadcastReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -275,6 +323,7 @@ class CanBusMonitor(context: Context) {
         override fun run() {
             if (!running) return
             pollBackcarSetting()
+            pollHandbrakeSetting()
             if (probeMode) captureSettingChanges()
             probeHandler.postDelayed(this, if (probeMode) PROBE_POLL_MS else SYS_PROP_POLL_MS)
         }
@@ -287,14 +336,34 @@ class CanBusMonitor(context: Context) {
             return
         }
         if (value == lastBackcarSetting) return
+        val hadPrior = lastBackcarSetting != null
         lastBackcarSetting = value
         val now = System.currentTimeMillis()
         synchronized(lock) {
             isReverse = value != 0
             if (isReverse) gear = "R" else if (gear == "R") gear = null
-            activeSource = "settings:$SETTING_BACKCAR"
+            if (value != 0 || (hadPrior && activeSource.isEmpty())) {
+                activeSource = "settings:$SETTING_BACKCAR"
+            }
             updatedAtMs = now
             appendLogLocked(LogEntry(now, "setting", SETTING_BACKCAR, "value=$value"))
+        }
+        mainHandler.post { scheduleEmit() }
+    }
+
+    private fun pollHandbrakeSetting() {
+        val value = try {
+            Settings.System.getInt(appContext.contentResolver, SETTING_HANDBRAKE)
+        } catch (_: Throwable) {
+            return
+        }
+        if (value == lastHandbrakeSetting) return
+        lastHandbrakeSetting = value
+        val now = System.currentTimeMillis()
+        synchronized(lock) {
+            handbrakeEngaged = value != 0
+            updatedAtMs = now
+            appendLogLocked(LogEntry(now, "setting", SETTING_HANDBRAKE, "value=$value"))
         }
         mainHandler.post { scheduleEmit() }
     }
@@ -341,6 +410,7 @@ class CanBusMonitor(context: Context) {
         probeMode = enabled
         if (enabled) {
             start()
+            queryBatteryVoltageIfThrottled()
             probeHandler.post {
                 settingsBaseline = null
                 try {
@@ -386,6 +456,8 @@ class CanBusMonitor(context: Context) {
         probeHandler.removeCallbacks(settingsPollRunnable)
         probeHandler.post(settingsPollRunnable)
         registerBroadcastReceiver()
+        nwdCanClient.start()
+        queryBatteryVoltageIfThrottled()
         updateGpsSubscription()
         startPropPolling()
     }
@@ -393,6 +465,7 @@ class CanBusMonitor(context: Context) {
     fun stop() {
         running = false
         probeHandler.removeCallbacks(settingsPollRunnable)
+        nwdCanClient.stop()
         stopPropPolling()
         stopGpsListening()
         unregisterBroadcastReceiver()
@@ -470,6 +543,7 @@ class CanBusMonitor(context: Context) {
     }
 
     fun getDiagnostics(): Map<String, Any?> {
+        queryBatteryVoltageIfThrottled()
         val packages = scanCanPackages()
         val props = probeSystemProperties(appendToLog = false, includeFullGetprop = true)
         try {
@@ -492,6 +566,12 @@ class CanBusMonitor(context: Context) {
                 "lastBroadcastAction" to lastBroadcastAction,
                 "lastFrameHex" to lastFrameHex,
                 "receivedBroadcastCount" to receivedBroadcastCount,
+                "aidlBound" to aidlBound,
+                "aidlAuthOk" to aidlAuthOk,
+                "aidlAuthLabel" to aidlAuthLabel,
+                "aidlPacketCount" to nwdCanClient.receivedPacketCount,
+                "aidlLastPacketType" to nwdCanClient.lastPacketType,
+                "aidlLastError" to aidlLastError,
                 "detectedCanPackages" to packages,
                 "systemProperties" to props,
                 "snapshot" to snap,
@@ -500,6 +580,148 @@ class CanBusMonitor(context: Context) {
                 "reportText" to buildDiagnosticReportLocked(packages, props, snap, probeText),
             )
         }
+    }
+
+    private fun queryBatteryVoltageIfThrottled() {
+        val now = System.currentTimeMillis()
+        synchronized(lock) {
+            if (now - lastBatteryQueryAtMs < BATTERY_QUERY_THROTTLE_MS) return
+            lastBatteryQueryAtMs = now
+        }
+        try {
+            appContext.sendBroadcast(Intent(ACTION_QUERY_CAN_BATTERY_VOLTAGE))
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun handleAidlStateChanged(
+        bound: Boolean,
+        authOk: Boolean,
+        authLabel: String,
+        descriptor: String,
+        lastError: String,
+    ) {
+        val now = System.currentTimeMillis()
+        val sig = "$bound|$authOk|$authLabel|$descriptor|$lastError"
+        var shouldQueryBattery = false
+        synchronized(lock) {
+            aidlBound = bound
+            aidlAuthOk = authOk
+            aidlAuthLabel = authLabel
+            aidlLastError = lastError
+            if (bound && authOk) {
+                canConnected = true
+                if (activeSource.isEmpty() || activeSource.startsWith("settings:")) {
+                    activeSource = "aidl:CanService($authLabel)"
+                }
+                updatedAtMs = now
+                shouldQueryBattery = true
+            } else if (!bound && activeSource.startsWith("aidl:CanService(")) {
+                canConnected = false
+                activeSource = ""
+            }
+            if (sig != lastAidlStateSignature) {
+                lastAidlStateSignature = sig
+                val summary = buildString {
+                    append("bound=").append(bound)
+                    append(", auth=").append(authOk)
+                    if (authLabel.isNotEmpty()) append(", label=").append(authLabel)
+                    if (descriptor.isNotEmpty()) append(", desc=").append(descriptor)
+                    if (lastError.isNotEmpty()) append(", err=").append(lastError)
+                }
+                appendLogLocked(LogEntry(now, "aidl_state", NwdCanServiceClient.CAN_SERVICE_CLS, summary))
+            }
+        }
+        if (shouldQueryBattery) {
+            queryBatteryVoltageIfThrottled()
+        }
+        mainHandler.post { scheduleEmit() }
+    }
+
+    private fun handleAidlPacket(packet: NwdCanServiceClient.DecodedPacket) {
+        val now = System.currentTimeMillis()
+        if (packet.isRawNon6E) {
+            val parsedRzc = parseRzcFrames(packet.rawBytes, "aidl:${packet.channel}")
+            if (!parsedRzc) {
+                val logSig = "raw|${packet.hex}"
+                synchronized(lock) {
+                    canConnected = true
+                    if (activeSource.isEmpty() || activeSource.startsWith("aidl:CanService(")) {
+                        activeSource = "aidl:${packet.channel}"
+                    }
+                    lastFrameHex = packet.hex
+                    updatedAtMs = now
+                    if (logSig != lastAidlSummarySignature) {
+                        lastAidlSummarySignature = logSig
+                        appendLogLocked(
+                            LogEntry(
+                                timestampMs = now,
+                                source = "aidl_${packet.channel}",
+                                action = packet.typeLabel,
+                                summary = packet.summary,
+                                hex = packet.hex,
+                            )
+                        )
+                    }
+                }
+            }
+            mainHandler.post { scheduleEmit() }
+            return
+        }
+
+        synchronized(lock) {
+            canConnected = true
+            activeSource = "aidl:CanService/${packet.typeLabel}"
+            lastFrameHex = packet.hex
+            updatedAtMs = now
+
+            packet.carInfo?.let { info ->
+                info.instantSpeedKmh?.let { spd ->
+                    canSpeedKmh = (spd * 10.0).roundToInt() / 10.0
+                    canSpeedUpdatedAtMs = now
+                }
+                info.rpm?.let { rpm = it }
+                val effectiveMile = info.drivingMileKm ?: info.canDriverMileageKm
+                effectiveMile?.let { mileageKm = (it * 10.0).roundToInt() / 10.0 }
+                info.handbrakeEngaged?.let { handbrakeEngaged = it }
+                info.oilSurplusPercent?.let { fuelLevelPercent = it }
+                info.batteryVoltageInt?.let { intVolt ->
+                    val existing = batteryVoltage
+                    val hasRecentDecimal = existing != null &&
+                        (now - batteryVoltageDecimalAtMs) <= 60_000L &&
+                        floor(existing) == intVolt.toDouble()
+                    if (!hasRecentDecimal) {
+                        batteryVoltage = intVolt.toDouble()
+                    }
+                }
+                val fuel = info.averageFuel ?: info.instantFuel
+                fuel?.let { fuelConsumption = (it * 10.0).roundToInt() / 10.0 }
+            }
+
+            packet.doorInfo?.let { door ->
+                frontLeftDoor = door.frontLeft
+                frontRightDoor = door.frontRight
+                rearLeftDoor = door.rearLeft
+                rearRightDoor = door.rearRight
+                trunkOpen = door.trunk
+                hoodOpen = door.hood
+            }
+
+            val logSig = "${packet.typeLabel}|${packet.summary}"
+            if (logSig != lastAidlSummarySignature) {
+                lastAidlSummarySignature = logSig
+                appendLogLocked(
+                    LogEntry(
+                        timestampMs = now,
+                        source = "aidl_${packet.channel}",
+                        action = packet.typeLabel,
+                        summary = packet.summary,
+                        hex = packet.hex,
+                    )
+                )
+            }
+        }
+        mainHandler.post { scheduleEmit() }
     }
 
     private fun loadCustomActions(): List<String> {
@@ -694,8 +916,9 @@ class CanBusMonitor(context: Context) {
     /**
      * 解析睿志诚（RZC / Raise）标准帧：0x2E [DataType] [Length] [Payload...] [Checksum]
      */
-    private fun parseRzcFrames(data: ByteArray, action: String) {
+    private fun parseRzcFrames(data: ByteArray, action: String): Boolean {
         var idx = 0
+        var parsedAny = false
         while (idx + 4 < data.size) {
             if ((data[idx].toInt() and 0xFF) != 0x2E) {
                 idx += 1
@@ -724,8 +947,10 @@ class CanBusMonitor(context: Context) {
 
             val payload = ByteArray(len) { i -> data[idx + 3 + i] }
             applyRzcPayload(dataType, payload, action)
+            parsedAny = true
             idx = frameEnd + 1
         }
+        return parsedAny
     }
 
     private fun applyRzcPayload(dataType: Int, payload: ByteArray, action: String) {
@@ -780,10 +1005,19 @@ class CanBusMonitor(context: Context) {
                         }
                         parsedDesc = "rzc_0x41_01_doors"
                     } else if (sub == 0x02 && payload.size >= 11) {
-                        // VW RZC 0x41 0x02: rpm(1-2), speed(3-4 /100 or /10), volt(5-6 /100), temp(7-8), mileage(9-11)
+                        // VW RZC 0x41 0x02: rpm(1-2), speed(3-4 /100), volt(5-6 /100), temp(7-8 /10), mileage(9-11), fuel(12)
                         val rawRpm = ((payload[1].toInt() and 0xFF) shl 8) or (payload[2].toInt() and 0xFF)
                         val rawSpeed = ((payload[3].toInt() and 0xFF) shl 8) or (payload[4].toInt() and 0xFF)
                         val rawVolt = ((payload[5].toInt() and 0xFF) shl 8) or (payload[6].toInt() and 0xFF)
+                        val rawTemp = ((payload[7].toInt() and 0xFF) shl 8) or (payload[8].toInt() and 0xFF)
+                        val rawMile = if (payload.size >= 12) {
+                            ((payload[9].toInt() and 0xFF) shl 16) or
+                                ((payload[10].toInt() and 0xFF) shl 8) or
+                                (payload[11].toInt() and 0xFF)
+                        } else {
+                            0
+                        }
+                        val rawFuel = if (payload.size >= 13) (payload[12].toInt() and 0xFF) else 0
                         synchronized(lock) {
                             if (rawRpm in 0..10000) rpm = rawRpm
                             val kmh = rawSpeed / 100.0
@@ -794,6 +1028,19 @@ class CanBusMonitor(context: Context) {
                             val volt = rawVolt / 100.0
                             if (volt in 5.0..20.0) {
                                 batteryVoltage = (volt * 10.0).roundToInt() / 10.0
+                                batteryVoltageDecimalAtMs = now
+                            }
+                            if (rawTemp != 0 && rawTemp != 0xFFFF) {
+                                val tempC = rawTemp.toShort().toInt() / 10.0
+                                if (tempC in -39.5..70.0) {
+                                    outdoorTempC = (tempC * 10.0).roundToInt() / 10.0
+                                }
+                            }
+                            if (rawMile in 1..2000000) {
+                                mileageKm = rawMile.toDouble()
+                            }
+                            if (rawFuel in 1..100) {
+                                fuelLevelPercent = rawFuel
                             }
                         }
                         parsedDesc = "rzc_0x41_02_metrics"
@@ -819,7 +1066,7 @@ class CanBusMonitor(context: Context) {
                 if (payload.isNotEmpty()) {
                     val raw = payload[0].toInt()
                     val temp = raw.toDouble()
-                    if (temp in -40.0..65.0) {
+                    if (temp in -39.0..65.0) {
                         synchronized(lock) { outdoorTempC = temp }
                         parsedDesc = "temp=$temp"
                     }
@@ -850,6 +1097,46 @@ class CanBusMonitor(context: Context) {
         extras: Map<String, Any?>,
         now: Long,
     ): Boolean {
+        if (action == ACTION_STATUSBAR_STRING) {
+            val rawStr = (extras["extra_string"] as? String)?.trim() ?: return false
+            if (rawStr.isEmpty() || rawStr.contains("--")) return false
+            val match = STATUSBAR_TEMP_REGEX.find(rawStr) ?: return false
+            val num = match.groupValues[1].toDoubleOrNull() ?: return false
+            val unit = match.groupValues[2].uppercase(Locale.US)
+            val tempC = if (unit.contains("F")) (num - 32.0) * 5.0 / 9.0 else num
+            if (abs(tempC + 40.0) < 0.05 || tempC !in -39.5..70.0) return false
+            synchronized(lock) {
+                outdoorTempC = (tempC * 10.0).roundToInt() / 10.0
+            }
+            return true
+        }
+
+        if (action == ACTION_CAN_BATTERY_VOLTAGE) {
+            val raw = asInt(extras["extra_voltage_value"]) ?: return false
+            if (raw <= 0 || raw >= 255) return false
+            val volt = when {
+                raw in 50..250 -> raw / 10.0
+                raw in 5..35 -> raw.toDouble()
+                else -> return false
+            }
+            synchronized(lock) {
+                batteryVoltage = (volt * 10.0).roundToInt() / 10.0
+                batteryVoltageDecimalAtMs = now
+            }
+            return true
+        }
+
+        if (action == ACTION_HAND_BREAK_STATE_CHANGE) {
+            val hb = asBool(extras["extra_hand_break_state"])
+                ?: asBool(extras.values.firstOrNull())
+            probeHandler.post { pollHandbrakeSetting() }
+            if (hb != null) {
+                synchronized(lock) { handbrakeEngaged = hb }
+                return true
+            }
+            return false
+        }
+
         if (extras.isEmpty()) {
             // 部分纯通知 Action（如 BACKCAR_ON/OFF）不带 extras
             val lowerAction = action.lowercase(Locale.US)
@@ -990,18 +1277,30 @@ class CanBusMonitor(context: Context) {
             }
 
             // 6. 电瓶电压
-            if (key in listOf("voltage", "battery", "battery_voltage", "batt_volt", "volt", "car_voltage")) {
+            if (key in listOf("voltage", "battery", "battery_voltage", "batt_volt", "volt", "car_voltage", "extra_voltage_value")) {
                 val raw = asDouble(value)
-                if (raw != null && raw > 0) {
+                if (raw != null && raw > 0 && raw < 255) {
                     val v = when {
                         raw > 500.0 -> raw / 1000.0
                         raw > 40.0 -> raw / 10.0
                         else -> raw
                     }
                     if (v in 5.0..36.0) {
-                        synchronized(lock) { batteryVoltage = (v * 10.0).roundToInt() / 10.0 }
+                        synchronized(lock) {
+                            batteryVoltage = (v * 10.0).roundToInt() / 10.0
+                            batteryVoltageDecimalAtMs = now
+                        }
                         matched = true
                     }
+                }
+                continue
+            }
+
+            // 6.5 手刹状态
+            if (key in listOf("handbrake", "hand_break", "extra_hand_break_state", "parking_brake")) {
+                asBool(value)?.let { hb ->
+                    synchronized(lock) { handbrakeEngaged = hb }
+                    matched = true
                 }
                 continue
             }
@@ -1168,20 +1467,30 @@ class CanBusMonitor(context: Context) {
     private fun buildSnapshotMap(): Map<String, Any?> {
         val now = System.currentTimeMillis()
         return synchronized(lock) {
-            val hasFreshCanSpeed = canSpeedKmh != null && (now - canSpeedUpdatedAtMs) <= CAN_SPEED_STALE_MS
+            val canVal = canSpeedKmh
+            val gpsVal = gpsSpeedKmh
+            val hasFreshCanSpeed = canVal != null && (now - canSpeedUpdatedAtMs) <= CAN_SPEED_STALE_MS
             val hasFreshGpsSpeed = gpsFallbackEnabled &&
-                gpsSpeedKmh != null &&
+                gpsVal != null &&
                 (now - gpsSpeedUpdatedAtMs) <= GPS_SPEED_STALE_MS
 
             val effectiveSpeed: Double?
             val speedSource: String
             when {
+                hasFreshCanSpeed && canVal!! > 0.0 -> {
+                    effectiveSpeed = canVal
+                    speedSource = "can"
+                }
+                hasFreshGpsSpeed && gpsVal!! >= 2.0 && (canVal == null || canVal == 0.0) -> {
+                    effectiveSpeed = gpsVal
+                    speedSource = "gps"
+                }
                 hasFreshCanSpeed -> {
-                    effectiveSpeed = canSpeedKmh
+                    effectiveSpeed = canVal
                     speedSource = "can"
                 }
                 hasFreshGpsSpeed -> {
-                    effectiveSpeed = gpsSpeedKmh
+                    effectiveSpeed = gpsVal
                     speedSource = "gps"
                 }
                 else -> {
@@ -1197,6 +1506,7 @@ class CanBusMonitor(context: Context) {
                 "speedSource" to speedSource,
                 "gear" to gear,
                 "isReverse" to isReverse,
+                "handbrakeEngaged" to handbrakeEngaged,
                 "frontLeftDoor" to frontLeftDoor,
                 "frontRightDoor" to frontRightDoor,
                 "rearLeftDoor" to rearLeftDoor,
@@ -1280,9 +1590,17 @@ class CanBusMonitor(context: Context) {
         val sb = StringBuilder()
         sb.append("=== K2001N / 睿志诚 CAN 诊断报告 ===\n")
         sb.append("监听状态: registered=$receiverRegistered, actions=${allActions().size}, received=$receivedBroadcastCount\n")
+        sb.append(
+            "AIDL直连: bound=$aidlBound, auth=$aidlAuthOk" +
+                (if (aidlAuthLabel.isNotEmpty()) "($aidlAuthLabel)" else "") +
+                ", packets=${nwdCanClient.receivedPacketCount}" +
+                (if (nwdCanClient.lastPacketType.isNotEmpty()) ", last=${nwdCanClient.lastPacketType}" else "") +
+                (if (aidlLastError.isNotEmpty()) ", err=$aidlLastError" else "") +
+                "\n"
+        )
         sb.append("CAN连接: $canConnected, activeSource=${activeSource.ifEmpty { "none" }}\n")
         sb.append("GPS兜底: enabled=$gpsFallbackEnabled, permission=${hasLocationPermission()}, active=$gpsListening\n")
-        sb.append("当前快照: speed=${snap["speedKmh"]}(${snap["speedSource"]}), gear=${snap["gear"]}, rev=${snap["isReverse"]}, volt=${snap["batteryVoltage"]}, rpm=${snap["rpm"]}, temp=${snap["outdoorTempC"]}\n")
+        sb.append("当前快照: speed=${snap["speedKmh"]}(${snap["speedSource"]}), gear=${snap["gear"]}, rev=${snap["isReverse"]}, hb=${snap["handbrakeEngaged"]}, volt=${snap["batteryVoltage"]}, rpm=${snap["rpm"]}, temp=${snap["outdoorTempC"]}, mile=${snap["mileageKm"]}\n")
         sb.append("\n[系统 CAN/MCU 包名 (${packages.size})]\n")
         if (packages.isEmpty()) {
             sb.append("(未扫描到已知包名)\n")

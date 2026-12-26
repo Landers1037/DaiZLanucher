@@ -199,7 +199,9 @@ class _HomeVehicleCardState extends State<HomeVehicleCard> with WidgetsBindingOb
           key: ValueKey('$prefix-metric-fuel_consumption'),
           label: _snapshot.fuelConsumption != null
               ? '${_snapshot.fuelConsumption!.toStringAsFixed(1)}L/100'
-              : '--L/100',
+              : (_snapshot.fuelLevelPercent != null
+                  ? '油量${_snapshot.fuelLevelPercent}%'
+                  : '--L/100'),
           radius: innerRadius,
         ),
       if (showMileage)

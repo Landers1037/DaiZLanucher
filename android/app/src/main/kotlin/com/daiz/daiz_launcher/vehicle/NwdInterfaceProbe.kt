@@ -42,7 +42,7 @@ internal class NwdInterfaceProbe(private val context: Context) {
         private const val EXPORT_DIR = "nwd_export"
         private const val GETPROP_CACHE_MS = 8000L
         private const val CONNECTIVITY_CACHE_MS = 15000L
-        private const val SERVICE_BIND_TIMEOUT_MS = 800L
+        private const val SERVICE_BIND_TIMEOUT_MS = 500L
 
         private val CORE_PACKAGES = listOf(
             "com.nwd.kernel",
@@ -489,10 +489,13 @@ internal class NwdInterfaceProbe(private val context: Context) {
 
         val sb = StringBuilder()
 
-        // 2a. Service / AIDL 只读绑定检查
+        // 2a. Service / AIDL 只读绑定检查（优先排布 com.nwd.can.setting 与已导出服务，不再截断）
         val serviceDecls = priorityPackages
             .flatMap { p -> p.decls.filter { it.type == "service" }.map { p.packageName to it } }
-            .take(12)
+            .sortedByDescending { (pkg, decl) ->
+                (if (pkg == "com.nwd.can.setting") 100 else 0) +
+                    (if (decl.effectiveExported) 10 else 0)
+            }
         sb.append("[Service / AIDL 只读绑定探测 (${serviceDecls.size})]\n")
         if (serviceDecls.isEmpty()) {
             sb.append("(核心包中未声明 Service)\n")
