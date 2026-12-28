@@ -1139,13 +1139,81 @@ class _SettingsPageState extends State<SettingsPage> {
             contentPadding: EdgeInsets.zero,
             title: const Text('使用 2D 车辆展示', style: TextStyle(color: Colors.white)),
             subtitle: Text(
-              '开启后主页固定显示流线型 2D 车身与边缘跑马灯，方便在支持 3D 的设备上调试',
+              '开启后主页固定显示 2D 车身轮廓与边缘跑马灯，可在下方切换轿车、SUV、MPV 或跑车',
               style: TextStyle(color: Colors.white.withValues(alpha: 0.62), fontSize: 12),
             ),
             value: s.forceCar2dDisplay,
             activeTrackColor: accent,
             onChanged: (v) => s.setForceCar2dDisplay(v),
           ),
+          const SizedBox(height: 8),
+          const Text(
+            '2D 车辆轮廓',
+            style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '仅作用于主页 2D 展示，与上方 3D 车模选择相互独立',
+            style: TextStyle(color: Colors.white.withValues(alpha: 0.62), fontSize: 12),
+          ),
+          const SizedBox(height: 10),
+          ...HomeCar2dSilhouette.values.map((silhouette) {
+            final selected = silhouette == s.homeCar2dSilhouette;
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: InkWell(
+                key: ValueKey('home-2d-silhouette-${silhouette.key}'),
+                onTap: () => s.setHomeCar2dSilhouette(silhouette),
+                borderRadius: BorderRadius.circular(s.cornerRadius),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: selected
+                        ? accent.withValues(alpha: 0.18)
+                        : Colors.white.withValues(alpha: 0.05),
+                    borderRadius: BorderRadius.circular(s.cornerRadius),
+                    border: Border.all(
+                      color: selected ? accent : Colors.white.withValues(alpha: 0.12),
+                      width: selected ? 1.5 : 1,
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        selected ? Icons.radio_button_checked : Icons.radio_button_off,
+                        color: selected ? accent : Colors.white54,
+                        size: 20,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              silhouette.label,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              silhouette.subtitle,
+                              style: TextStyle(
+                                color: Colors.white.withValues(alpha: 0.62),
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          }),
           const SizedBox(height: 6),
           Row(
             children: [

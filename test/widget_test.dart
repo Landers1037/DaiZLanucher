@@ -27,6 +27,7 @@ void main() {
       expect(controller.homeBottomCardMode, HomeBottomCardMode.quickApps);
       expect(controller.defaultEntryPage, DefaultEntryPage.home);
       expect(controller.homeCarModel, HomeCarModel.tiguan2014);
+      expect(controller.homeCar2dSilhouette, HomeCar2dSilhouette.sedan);
       expect(controller.forceCar2dDisplay, isFalse);
       expect(controller.diagHttpServerEnabled, isFalse);
       expect(controller.dockBadgeText, 'CAR');
@@ -64,6 +65,7 @@ void main() {
       await controller.setHomeBottomCardMode(HomeBottomCardMode.musicCard);
       await controller.setDefaultEntryPage(DefaultEntryPage.apps);
       await controller.setHomeCarModel(HomeCarModel.porsche911Turbo2002);
+      await controller.setHomeCar2dSilhouette(HomeCar2dSilhouette.sports);
       await controller.setForceCar2dDisplay(true);
       await controller.setDiagHttpServerEnabled(true);
       await controller.setDockBadgeText('TIGUAN');
@@ -99,6 +101,7 @@ void main() {
       expect(reloaded.homeBottomCardMode, HomeBottomCardMode.musicCard);
       expect(reloaded.defaultEntryPage, DefaultEntryPage.apps);
       expect(reloaded.homeCarModel, HomeCarModel.porsche911Turbo2002);
+      expect(reloaded.homeCar2dSilhouette, HomeCar2dSilhouette.sports);
       expect(reloaded.forceCar2dDisplay, isTrue);
       expect(reloaded.diagHttpServerEnabled, isTrue);
       expect(reloaded.dockBadgeText, 'TIGUAN');
@@ -167,6 +170,15 @@ void main() {
       expect(builtinReloaded.clockWallpaperPath, isNull);
       expect(builtinReloaded.hasCustomClockWallpaper, isFalse);
       expect(builtinReloaded.isDefaultClockWallpaper, isTrue);
+    });
+
+    test('unknown 2d silhouette key falls back to sedan', () async {
+      SharedPreferences.setMockInitialValues({
+        'home_car_2d_silhouette': 'unknown_body',
+      });
+      final controller = LauncherSettingsController();
+      await controller.load();
+      expect(controller.homeCar2dSilhouette, HomeCar2dSilhouette.sedan);
     });
 
     test('persists custom palette theme color and can switch back to preset', () async {
@@ -717,6 +729,59 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('settings can switch 2d car silhouette independently of 3d model',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+      await controller.setForceCar2dDisplay(true);
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const ValueKey('car-2d-silhouette')), findsOneWidget);
+      expect(controller.homeCar2dSilhouette, HomeCar2dSilhouette.sedan);
+
+      await tester.tap(find.text('设置'));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('home-2d-silhouette-suv')),
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(find.byKey(const ValueKey('home-2d-silhouette-suv')));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('2D 车辆轮廓'), findsOneWidget);
+      expect(find.text('凯迪拉克 XT5'), findsOneWidget);
+      expect(find.text('商务座舱'), findsOneWidget);
+      expect(find.text('经典保时捷 911'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('home-2d-silhouette-suv')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.homeCar2dSilhouette, HomeCar2dSilhouette.suv);
+      expect(controller.homeCarModel, HomeCarModel.tiguan2014);
+
+      await tester.tap(find.byKey(const ValueKey('home-2d-silhouette-mpv')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.homeCar2dSilhouette, HomeCar2dSilhouette.mpv);
+
+      await tester.ensureVisible(find.byKey(const ValueKey('home-2d-silhouette-sports')));
+      await tester.tap(find.byKey(const ValueKey('home-2d-silhouette-sports')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.homeCar2dSilhouette, HomeCar2dSilhouette.sports);
+
+      await tester.tap(find.byKey(const ValueKey('dock-tab-home')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(find.byKey(const ValueKey('car-2d-silhouette')), findsOneWidget);
+      expect(controller.homeCar2dSilhouette, HomeCar2dSilhouette.sports);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('2d silhouette fallback paints a looping body highlight', (tester) async {
       tester.view.physicalSize = const Size(800, 400);
       tester.view.devicePixelRatio = 1.0;
@@ -779,6 +844,36 @@ void main() {
       await tester.pump(const Duration(milliseconds: 700));
       expect(tester.hasRunningAnimations, isTrue);
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('2d silhouette paints sedan suv mpv and sports variants', (tester) async {
+      tester.view.physicalSize = const Size(800, 400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+
+      for (final silhouette in HomeCar2dSilhouette.values) {
+        await controller.setHomeCar2dSilhouette(silhouette);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              backgroundColor: Colors.black,
+              body: Car2dSilhouette(
+                settings: controller,
+                animate: true,
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(find.byKey(const ValueKey('car-2d-silhouette')), findsOneWidget);
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(tester.takeException(), isNull);
+      }
     });
 
     testWidgets('dashboard refreshes media state on resume and when returning to dashboard tab',

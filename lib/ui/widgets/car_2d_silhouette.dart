@@ -64,6 +64,8 @@ class _Car2dSilhouetteState extends State<Car2dSilhouette>
   Widget build(BuildContext context) {
     final accent = widget.settings.theme.accent;
     final enableBloom = widget.settings.performanceTier != PerformanceTier.low;
+    final silhouette = widget.settings.homeCar2dSilhouette;
+    final geometry = _Car2dGeometry.of(silhouette);
 
     return Stack(
       key: const ValueKey('car-2d-silhouette'),
@@ -74,6 +76,8 @@ class _Car2dSilhouetteState extends State<Car2dSilhouette>
             painter: _Car2dStaticBodyPainter(
               accent: accent,
               enableBloom: enableBloom,
+              silhouette: silhouette,
+              geometry: geometry,
             ),
             child: const SizedBox.expand(),
           ),
@@ -87,6 +91,8 @@ class _Car2dSilhouetteState extends State<Car2dSilhouette>
                   painter: _Car2dMarqueePainter(
                     progress: _controller.value,
                     accent: accent,
+                    silhouette: silhouette,
+                    geometry: geometry,
                   ),
                   child: const SizedBox.expand(),
                 );
@@ -98,48 +104,56 @@ class _Car2dSilhouetteState extends State<Car2dSilhouette>
   }
 }
 
-class _Car2dGeometry {
-  static const designSize = Size(800, 148);
+class _Car2dLampSpec {
+  const _Car2dLampSpec({
+    required this.head,
+    required this.tailGlow,
+    required this.tail,
+    required this.rearBloomCenter,
+    this.rearBloomSize = const Size(18, 8),
+  });
 
-  static final Path bodyPath = _smoothClosedPath(_bodyPoints());
-  static final Path upperPath = _smoothOpenPath(_upperPoints());
-  static final Path glassPath = _smoothClosedPath(const [
-    Offset(242, 66),
-    Offset(254, 52),
-    Offset(278, 36),
-    Offset(312, 24),
-    Offset(354, 16),
-    Offset(404, 12),
-    Offset(456, 13),
-    Offset(508, 18),
-    Offset(558, 28),
-    Offset(608, 40),
-    Offset(654, 52),
-    Offset(694, 62),
-    Offset(726, 68),
-    Offset(676, 70),
-    Offset(556, 71),
-    Offset(426, 71),
-    Offset(316, 69),
-    Offset(262, 67),
-  ]);
-  static final Path glassHighlightPath = _smoothOpenPath(const [
-    Offset(242, 62),
-    Offset(256, 48),
-    Offset(278, 34),
-  ]);
-  static final Path beltLinePath = _smoothOpenPath(const [
-    Offset(78, 76),
-    Offset(148, 72),
-    Offset(210, 70),
-    Offset(242, 68),
-    Offset(330, 70),
-    Offset(450, 71),
-    Offset(580, 70),
-    Offset(680, 68),
-    Offset(736, 68),
-  ]);
-  static final List<ui.PathMetric> upperMetrics = upperPath.computeMetrics().toList(growable: false);
+  final Rect head;
+  final Rect tailGlow;
+  final Rect tail;
+  final Offset rearBloomCenter;
+  final Size rearBloomSize;
+}
+
+class _Car2dGeometry {
+  _Car2dGeometry._({
+    required this.bodyPath,
+    required this.upperPath,
+    required this.glassPath,
+    required this.glassHighlightPath,
+    required this.beltLinePath,
+    required this.lamps,
+    required this.fadeStartY,
+    required this.fadeEndY,
+    required this.groundGlowCenter,
+    required this.bodyFillTop,
+    required this.bodyFillBottom,
+  }) : upperMetrics = upperPath.computeMetrics().toList(growable: false);
+
+  static const designSize = Size(800, 200);
+  static final Map<HomeCar2dSilhouette, _Car2dGeometry> _cache = {};
+
+  final Path bodyPath;
+  final Path upperPath;
+  final Path glassPath;
+  final Path glassHighlightPath;
+  final Path beltLinePath;
+  final List<ui.PathMetric> upperMetrics;
+  final _Car2dLampSpec lamps;
+  final double fadeStartY;
+  final double fadeEndY;
+  final Offset groundGlowCenter;
+  final double bodyFillTop;
+  final double bodyFillBottom;
+
+  static _Car2dGeometry of(HomeCar2dSilhouette silhouette) {
+    return _cache.putIfAbsent(silhouette, () => _build(silhouette));
+  }
 
   static void applyViewportTransform(Canvas canvas, Size size) {
     final scale = math.min(
@@ -153,55 +167,115 @@ class _Car2dGeometry {
     canvas.scale(scale);
   }
 
-  static List<Offset> _upperPoints() => const [
-        Offset(22, 94),
-        Offset(32, 86),
-        Offset(46, 79),
-        Offset(70, 75),
-        Offset(102, 73),
-        Offset(142, 71),
-        Offset(186, 70),
-        Offset(220, 69),
-        Offset(236, 66),
-        Offset(246, 58),
-        Offset(260, 46),
-        Offset(280, 34),
-        Offset(308, 24),
-        Offset(344, 17),
-        Offset(386, 13),
-        Offset(430, 13),
-        Offset(476, 16),
-        Offset(522, 22),
-        Offset(566, 31),
-        Offset(608, 41),
-        Offset(648, 51),
-        Offset(686, 60),
-        Offset(718, 65),
-        Offset(744, 67),
-        Offset(762, 67),
-        Offset(774, 66),
-      ];
+  static _Car2dGeometry _build(HomeCar2dSilhouette silhouette) {
+    switch (silhouette) {
+      case HomeCar2dSilhouette.sedan:
+        return _fromPoints(
+          upper: _sedanUpper,
+          lower: _sedanLower,
+          glass: _sedanGlass,
+          glassHighlight: _sedanGlassHighlight,
+          belt: _sedanBelt,
+          lamps: const _Car2dLampSpec(
+            head: Rect.fromLTWH(28, 90, 16, 2.2),
+            tailGlow: Rect.fromLTWH(718, 64, 54, 8),
+            tail: Rect.fromLTWH(726, 66.2, 44, 2.6),
+            rearBloomCenter: Offset(752, 78),
+          ),
+          fadeStartY: 70,
+          fadeEndY: 98,
+          groundGlowCenter: const Offset(400, 118),
+          bodyFillTop: 14,
+          bodyFillBottom: 98,
+        );
+      case HomeCar2dSilhouette.suv:
+        return _fromPoints(
+          upper: _suvUpper,
+          lower: _suvLower,
+          glass: _suvGlass,
+          glassHighlight: _suvGlassHighlight,
+          belt: _suvBelt,
+          lamps: const _Car2dLampSpec(
+            head: Rect.fromLTWH(30, 104, 18, 2.6),
+            tailGlow: Rect.fromLTWH(734, 70, 40, 16),
+            tail: Rect.fromLTWH(742, 74, 24, 8),
+            rearBloomCenter: Offset(760, 92),
+            rearBloomSize: Size(18, 12),
+          ),
+          fadeStartY: 64,
+          fadeEndY: 108,
+          groundGlowCenter: const Offset(400, 132),
+          bodyFillTop: 8,
+          bodyFillBottom: 108,
+        );
+      case HomeCar2dSilhouette.mpv:
+        return _fromPoints(
+          upper: _mpvUpper,
+          lower: _mpvLower,
+          glass: _mpvGlass,
+          glassHighlight: _mpvGlassHighlight,
+          belt: _mpvBelt,
+          lamps: const _Car2dLampSpec(
+            head: Rect.fromLTWH(44, 112, 18, 2.6),
+            tailGlow: Rect.fromLTWH(732, 72, 40, 30),
+            tail: Rect.fromLTWH(742, 80, 22, 16),
+            rearBloomCenter: Offset(756, 108),
+            rearBloomSize: Size(16, 14),
+          ),
+          fadeStartY: 84,
+          fadeEndY: 128,
+          groundGlowCenter: const Offset(400, 150),
+          bodyFillTop: 8,
+          bodyFillBottom: 128,
+        );
+      case HomeCar2dSilhouette.sports:
+        return _fromPoints(
+          upper: _sportsUpper,
+          lower: _sportsLower,
+          glass: _sportsGlass,
+          glassHighlight: _sportsGlassHighlight,
+          belt: _sportsBelt,
+          lamps: const _Car2dLampSpec(
+            head: Rect.fromLTWH(40, 120, 16, 2.2),
+            tailGlow: Rect.fromLTWH(712, 96, 62, 8),
+            tail: Rect.fromLTWH(722, 98.2, 46, 2.6),
+            rearBloomCenter: Offset(758, 112),
+          ),
+          fadeStartY: 98,
+          fadeEndY: 136,
+          groundGlowCenter: const Offset(400, 156),
+          bodyFillTop: 44,
+          bodyFillBottom: 136,
+        );
+    }
+  }
 
-  static List<Offset> _lowerPoints() => const [
-        Offset(774, 66),
-        Offset(774, 73),
-        Offset(766, 79),
-        Offset(748, 83),
-        Offset(700, 85),
-        Offset(560, 86),
-        Offset(420, 87),
-        Offset(280, 88),
-        Offset(170, 90),
-        Offset(108, 93),
-        Offset(68, 98),
-        Offset(42, 104),
-        Offset(28, 100),
-        Offset(22, 94),
-      ];
-
-  static List<Offset> _bodyPoints() {
-    final lower = _lowerPoints();
-    return [..._upperPoints(), ...lower.sublist(1, lower.length - 1)];
+  static _Car2dGeometry _fromPoints({
+    required List<Offset> upper,
+    required List<Offset> lower,
+    required List<Offset> glass,
+    required List<Offset> glassHighlight,
+    required List<Offset> belt,
+    required _Car2dLampSpec lamps,
+    required double fadeStartY,
+    required double fadeEndY,
+    required Offset groundGlowCenter,
+    required double bodyFillTop,
+    required double bodyFillBottom,
+  }) {
+    return _Car2dGeometry._(
+      bodyPath: _smoothClosedPath([...upper, ...lower.sublist(1, lower.length - 1)]),
+      upperPath: _smoothOpenPath(upper),
+      glassPath: _smoothClosedPath(glass),
+      glassHighlightPath: _smoothOpenPath(glassHighlight),
+      beltLinePath: _smoothOpenPath(belt),
+      lamps: lamps,
+      fadeStartY: fadeStartY,
+      fadeEndY: fadeEndY,
+      groundGlowCenter: groundGlowCenter,
+      bodyFillTop: bodyFillTop,
+      bodyFillBottom: bodyFillBottom,
+    );
   }
 
   static Path _smoothOpenPath(List<Offset> points) {
@@ -247,14 +321,350 @@ class _Car2dGeometry {
   }
 }
 
+// 轿车：保留原主页流线侧视坐标。
+const _sedanUpper = <Offset>[
+  Offset(22, 94),
+  Offset(32, 86),
+  Offset(46, 79),
+  Offset(70, 75),
+  Offset(102, 73),
+  Offset(142, 71),
+  Offset(186, 70),
+  Offset(220, 69),
+  Offset(236, 66),
+  Offset(246, 58),
+  Offset(260, 46),
+  Offset(280, 34),
+  Offset(308, 24),
+  Offset(344, 17),
+  Offset(386, 13),
+  Offset(430, 13),
+  Offset(476, 16),
+  Offset(522, 22),
+  Offset(566, 31),
+  Offset(608, 41),
+  Offset(648, 51),
+  Offset(686, 60),
+  Offset(718, 65),
+  Offset(744, 67),
+  Offset(762, 67),
+  Offset(774, 66),
+];
+
+const _sedanLower = <Offset>[
+  Offset(774, 66),
+  Offset(774, 73),
+  Offset(766, 79),
+  Offset(748, 83),
+  Offset(700, 85),
+  Offset(560, 86),
+  Offset(420, 87),
+  Offset(280, 88),
+  Offset(170, 90),
+  Offset(108, 93),
+  Offset(68, 98),
+  Offset(42, 104),
+  Offset(28, 100),
+  Offset(22, 94),
+];
+
+const _sedanGlass = <Offset>[
+  Offset(242, 66),
+  Offset(254, 52),
+  Offset(278, 36),
+  Offset(312, 24),
+  Offset(354, 16),
+  Offset(404, 12),
+  Offset(456, 13),
+  Offset(508, 18),
+  Offset(558, 28),
+  Offset(608, 40),
+  Offset(654, 52),
+  Offset(694, 62),
+  Offset(726, 68),
+  Offset(676, 70),
+  Offset(556, 71),
+  Offset(426, 71),
+  Offset(316, 69),
+  Offset(262, 67),
+];
+
+const _sedanGlassHighlight = <Offset>[
+  Offset(242, 62),
+  Offset(256, 48),
+  Offset(278, 34),
+];
+
+const _sedanBelt = <Offset>[
+  Offset(78, 76),
+  Offset(148, 72),
+  Offset(210, 70),
+  Offset(242, 68),
+  Offset(330, 70),
+  Offset(450, 71),
+  Offset(580, 70),
+  Offset(680, 68),
+  Offset(736, 68),
+];
+
+// SUV：凯迪拉克 XT5，更高车身、更长机盖、更直立的尾门。
+const _suvUpper = <Offset>[
+  Offset(22, 112),
+  Offset(30, 98),
+  Offset(44, 88),
+  Offset(70, 82),
+  Offset(108, 78),
+  Offset(154, 76),
+  Offset(204, 74),
+  Offset(246, 73),
+  Offset(268, 70),
+  Offset(282, 58),
+  Offset(298, 42),
+  Offset(322, 28),
+  Offset(358, 18),
+  Offset(406, 12),
+  Offset(466, 10),
+  Offset(526, 12),
+  Offset(580, 16),
+  Offset(628, 22),
+  Offset(668, 30),
+  Offset(702, 38),
+  Offset(728, 46),
+  Offset(748, 54),
+  Offset(762, 64),
+  Offset(772, 76),
+  Offset(778, 88),
+];
+
+const _suvLower = <Offset>[
+  Offset(778, 88),
+  Offset(778, 98),
+  Offset(768, 106),
+  Offset(748, 110),
+  Offset(690, 112),
+  Offset(530, 113),
+  Offset(370, 114),
+  Offset(220, 115),
+  Offset(130, 116),
+  Offset(80, 118),
+  Offset(46, 122),
+  Offset(28, 118),
+  Offset(22, 112),
+];
+
+const _suvGlass = <Offset>[
+  Offset(276, 66),
+  Offset(290, 48),
+  Offset(312, 32),
+  Offset(346, 20),
+  Offset(396, 14),
+  Offset(456, 12),
+  Offset(516, 14),
+  Offset(570, 20),
+  Offset(616, 28),
+  Offset(656, 36),
+  Offset(690, 44),
+  Offset(718, 52),
+  Offset(740, 60),
+  Offset(700, 64),
+  Offset(580, 65),
+  Offset(450, 65),
+  Offset(340, 66),
+  Offset(292, 66),
+];
+
+const _suvGlassHighlight = <Offset>[
+  Offset(276, 62),
+  Offset(292, 44),
+  Offset(316, 28),
+];
+
+const _suvBelt = <Offset>[
+  Offset(78, 80),
+  Offset(150, 76),
+  Offset(220, 74),
+  Offset(268, 72),
+  Offset(360, 68),
+  Offset(480, 66),
+  Offset(600, 64),
+  Offset(700, 62),
+  Offset(752, 64),
+];
+
+// MPV：典型商务车，短车头、高平车顶、长侧窗、近乎直立尾门。
+const _mpvUpper = <Offset>[
+  Offset(38, 124),
+  Offset(46, 110),
+  Offset(58, 98),
+  Offset(78, 90),
+  Offset(108, 86),
+  Offset(142, 84),
+  Offset(168, 82),
+  Offset(180, 74),
+  Offset(190, 58),
+  Offset(204, 40),
+  Offset(224, 24),
+  Offset(256, 14),
+  Offset(310, 10),
+  Offset(390, 8),
+  Offset(480, 8),
+  Offset(560, 10),
+  Offset(630, 14),
+  Offset(684, 20),
+  Offset(722, 28),
+  Offset(748, 38),
+  Offset(764, 52),
+  Offset(772, 70),
+  Offset(776, 88),
+];
+
+const _mpvLower = <Offset>[
+  Offset(776, 88),
+  Offset(776, 104),
+  Offset(768, 116),
+  Offset(748, 122),
+  Offset(680, 126),
+  Offset(520, 128),
+  Offset(360, 129),
+  Offset(210, 130),
+  Offset(130, 132),
+  Offset(86, 134),
+  Offset(56, 132),
+  Offset(42, 128),
+  Offset(38, 124),
+];
+
+const _mpvGlass = <Offset>[
+  Offset(186, 78),
+  Offset(198, 54),
+  Offset(214, 34),
+  Offset(240, 20),
+  Offset(290, 14),
+  Offset(370, 12),
+  Offset(470, 12),
+  Offset(560, 14),
+  Offset(630, 18),
+  Offset(680, 26),
+  Offset(716, 36),
+  Offset(740, 48),
+  Offset(748, 62),
+  Offset(700, 78),
+  Offset(560, 80),
+  Offset(400, 80),
+  Offset(260, 79),
+  Offset(200, 78),
+];
+
+const _mpvGlassHighlight = <Offset>[
+  Offset(186, 74),
+  Offset(200, 48),
+  Offset(220, 28),
+];
+
+const _mpvBelt = <Offset>[
+  Offset(90, 88),
+  Offset(140, 84),
+  Offset(176, 82),
+  Offset(260, 82),
+  Offset(400, 82),
+  Offset(540, 82),
+  Offset(660, 80),
+  Offset(740, 78),
+];
+
+// 跑车：经典保时捷 911，低趴、座舱后移、溜背快背。
+const _sportsUpper = <Offset>[
+  Offset(36, 126),
+  Offset(46, 116),
+  Offset(62, 108),
+  Offset(90, 102),
+  Offset(132, 99),
+  Offset(182, 97),
+  Offset(236, 96),
+  Offset(286, 95),
+  Offset(318, 92),
+  Offset(338, 82),
+  Offset(360, 68),
+  Offset(390, 56),
+  Offset(428, 48),
+  Offset(474, 44),
+  Offset(522, 46),
+  Offset(568, 54),
+  Offset(612, 64),
+  Offset(654, 74),
+  Offset(694, 84),
+  Offset(730, 92),
+  Offset(758, 98),
+  Offset(774, 102),
+  Offset(782, 106),
+];
+
+const _sportsLower = <Offset>[
+  Offset(782, 106),
+  Offset(782, 114),
+  Offset(772, 122),
+  Offset(750, 128),
+  Offset(690, 132),
+  Offset(530, 134),
+  Offset(370, 135),
+  Offset(220, 136),
+  Offset(140, 138),
+  Offset(88, 140),
+  Offset(54, 142),
+  Offset(40, 136),
+  Offset(36, 126),
+];
+
+const _sportsGlass = <Offset>[
+  Offset(328, 90),
+  Offset(346, 74),
+  Offset(372, 60),
+  Offset(408, 50),
+  Offset(454, 46),
+  Offset(504, 48),
+  Offset(550, 56),
+  Offset(594, 66),
+  Offset(636, 76),
+  Offset(674, 84),
+  Offset(706, 90),
+  Offset(730, 94),
+  Offset(676, 96),
+  Offset(560, 97),
+  Offset(450, 97),
+  Offset(368, 95),
+  Offset(336, 92),
+];
+
+const _sportsGlassHighlight = <Offset>[
+  Offset(328, 86),
+  Offset(348, 70),
+  Offset(376, 56),
+];
+
+const _sportsBelt = <Offset>[
+  Offset(96, 102),
+  Offset(176, 99),
+  Offset(250, 97),
+  Offset(320, 94),
+  Offset(410, 94),
+  Offset(520, 93),
+  Offset(630, 90),
+  Offset(720, 92),
+  Offset(760, 98),
+];
+
 class _Car2dStaticBodyPainter extends CustomPainter {
   _Car2dStaticBodyPainter({
     required this.accent,
     required this.enableBloom,
+    required this.silhouette,
+    required this.geometry,
   });
 
   final Color accent;
   final bool enableBloom;
+  final HomeCar2dSilhouette silhouette;
+  final _Car2dGeometry geometry;
 
   Color get _neon => Color.lerp(accent, const Color(0xFF8B7CFF), 0.70)!;
   Color get _neonCore => Color.lerp(_neon, Colors.white, 0.58)!;
@@ -268,18 +678,23 @@ class _Car2dStaticBodyPainter extends CustomPainter {
 
     _drawGroundGlow(canvas);
     _drawFadedLowerBody(canvas);
-    _drawNeonContour(canvas, _Car2dGeometry.upperPath, intensity: 1.0, coreWidth: 1.65);
+    _drawNeonContour(canvas, geometry.upperPath, intensity: 1.0, coreWidth: 1.65);
     _drawLamps(canvas);
 
     canvas.restore();
   }
 
   void _drawFadedLowerBody(Canvas canvas) {
-    const layerBounds = Rect.fromLTWH(0, 0, 800, 148);
+    final layerBounds = Rect.fromLTWH(
+      0,
+      0,
+      _Car2dGeometry.designSize.width,
+      _Car2dGeometry.designSize.height,
+    );
     canvas.saveLayer(layerBounds, Paint());
-    _drawBody(canvas, _Car2dGeometry.bodyPath);
-    _drawGlass(canvas, _Car2dGeometry.glassPath);
-    _drawBeltLine(canvas, _Car2dGeometry.beltLinePath);
+    _drawBody(canvas, geometry.bodyPath);
+    _drawGlass(canvas, geometry.glassPath);
+    _drawBeltLine(canvas, geometry.beltLinePath);
     _applyBottomFade(canvas, layerBounds);
     canvas.restore();
   }
@@ -291,8 +706,8 @@ class _Car2dStaticBodyPainter extends CustomPainter {
       Paint()
         ..blendMode = BlendMode.dstIn
         ..shader = ui.Gradient.linear(
-          const Offset(400, 70),
-          const Offset(400, 98),
+          Offset(400, geometry.fadeStartY),
+          Offset(400, geometry.fadeEndY),
           const [
             Color(0xFFFFFFFF),
             Color(0xCCFFFFFF),
@@ -308,7 +723,7 @@ class _Car2dStaticBodyPainter extends CustomPainter {
   void _drawGroundGlow(Canvas canvas) {
     final glow = Paint()
       ..shader = ui.Gradient.radial(
-        const Offset(400, 118),
+        geometry.groundGlowCenter,
         280,
         [
           _neon.withValues(alpha: 0.08),
@@ -316,7 +731,7 @@ class _Car2dStaticBodyPainter extends CustomPainter {
         ],
       );
     canvas.drawOval(
-      Rect.fromCenter(center: const Offset(400, 118), width: 640, height: 24),
+      Rect.fromCenter(center: geometry.groundGlowCenter, width: 640, height: 24),
       glow,
     );
   }
@@ -324,8 +739,8 @@ class _Car2dStaticBodyPainter extends CustomPainter {
   void _drawBody(Canvas canvas, Path body) {
     final fill = Paint()
       ..shader = ui.Gradient.linear(
-        const Offset(80, 14),
-        const Offset(80, 98),
+        Offset(80, geometry.bodyFillTop),
+        Offset(80, geometry.bodyFillBottom),
         [
           const Color(0xFF141A28).withValues(alpha: 0.78),
           const Color(0xFF0C1220).withValues(alpha: 0.58),
@@ -340,8 +755,8 @@ class _Car2dStaticBodyPainter extends CustomPainter {
   void _drawGlass(Canvas canvas, Path glass) {
     final paint = Paint()
       ..shader = ui.Gradient.linear(
-        const Offset(300, 22),
-        const Offset(680, 90),
+        Offset(300, geometry.bodyFillTop + 8),
+        Offset(680, geometry.fadeEndY - 8),
         [
           _neon.withValues(alpha: 0.08),
           const Color(0xFF04060A).withValues(alpha: 0.35),
@@ -350,7 +765,7 @@ class _Car2dStaticBodyPainter extends CustomPainter {
     canvas.drawPath(glass, paint);
 
     canvas.drawPath(
-      _Car2dGeometry.glassHighlightPath,
+      geometry.glassHighlightPath,
       Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.6
@@ -419,16 +834,14 @@ class _Car2dStaticBodyPainter extends CustomPainter {
   }
 
   void _drawLamps(Canvas canvas) {
+    final lamps = geometry.lamps;
     final head = Paint()
       ..color = const Color(0xFFFFF4FF).withValues(alpha: 0.90)
       ..maskFilter = enableBloom
           ? const MaskFilter.blur(BlurStyle.normal, 2.2)
           : null;
     canvas.drawRRect(
-      RRect.fromRectAndRadius(
-        const Rect.fromLTWH(28, 90, 16, 2.2),
-        const Radius.circular(2),
-      ),
+      RRect.fromRectAndRadius(lamps.head, const Radius.circular(2)),
       head,
     );
 
@@ -438,10 +851,7 @@ class _Car2dStaticBodyPainter extends CustomPainter {
           ? const MaskFilter.blur(BlurStyle.normal, 7)
           : null;
     canvas.drawRRect(
-      RRect.fromRectAndRadius(
-        const Rect.fromLTWH(718, 64, 54, 8),
-        const Radius.circular(4),
-      ),
+      RRect.fromRectAndRadius(lamps.tailGlow, const Radius.circular(4)),
       tailGlow,
     );
 
@@ -451,10 +861,7 @@ class _Car2dStaticBodyPainter extends CustomPainter {
           ? const MaskFilter.blur(BlurStyle.normal, 1.6)
           : null;
     canvas.drawRRect(
-      RRect.fromRectAndRadius(
-        const Rect.fromLTWH(726, 66.2, 44, 2.6),
-        const Radius.circular(2),
-      ),
+      RRect.fromRectAndRadius(lamps.tail, const Radius.circular(2)),
       tail,
     );
 
@@ -464,14 +871,20 @@ class _Car2dStaticBodyPainter extends CustomPainter {
           ? const MaskFilter.blur(BlurStyle.normal, 6)
           : null;
     canvas.drawOval(
-      Rect.fromCenter(center: const Offset(752, 78), width: 18, height: 8),
+      Rect.fromCenter(
+        center: lamps.rearBloomCenter,
+        width: lamps.rearBloomSize.width,
+        height: lamps.rearBloomSize.height,
+      ),
       rearBloom,
     );
   }
 
   @override
   bool shouldRepaint(covariant _Car2dStaticBodyPainter oldDelegate) {
-    return oldDelegate.accent != accent || oldDelegate.enableBloom != enableBloom;
+    return oldDelegate.accent != accent ||
+        oldDelegate.enableBloom != enableBloom ||
+        oldDelegate.silhouette != silhouette;
   }
 }
 
@@ -479,10 +892,14 @@ class _Car2dMarqueePainter extends CustomPainter {
   _Car2dMarqueePainter({
     required this.progress,
     required this.accent,
+    required this.silhouette,
+    required this.geometry,
   });
 
   final double progress;
   final Color accent;
+  final HomeCar2dSilhouette silhouette;
+  final _Car2dGeometry geometry;
 
   Color get _neon => Color.lerp(accent, const Color(0xFF8B7CFF), 0.70)!;
   Color get _neonCore => Color.lerp(_neon, Colors.white, 0.58)!;
@@ -494,7 +911,7 @@ class _Car2dMarqueePainter extends CustomPainter {
     canvas.save();
     _Car2dGeometry.applyViewportTransform(canvas, size);
 
-    for (final metric in _Car2dGeometry.upperMetrics) {
+    for (final metric in geometry.upperMetrics) {
       final length = metric.length;
       if (length <= 0) continue;
 
@@ -561,6 +978,8 @@ class _Car2dMarqueePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _Car2dMarqueePainter oldDelegate) {
-    return oldDelegate.progress != progress || oldDelegate.accent != accent;
+    return oldDelegate.progress != progress ||
+        oldDelegate.accent != accent ||
+        oldDelegate.silhouette != silhouette;
   }
 }

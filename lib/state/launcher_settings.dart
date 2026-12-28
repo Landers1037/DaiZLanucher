@@ -269,6 +269,26 @@ enum HomeCarModel {
   }
 }
 
+enum HomeCar2dSilhouette {
+  sedan('sedan', '轿车', '当前流线侧视'),
+  suv('suv', 'SUV', '凯迪拉克 XT5'),
+  mpv('mpv', 'MPV', '商务座舱'),
+  sports('sports', '跑车', '经典保时捷 911');
+
+  const HomeCar2dSilhouette(this.key, this.label, this.subtitle);
+
+  final String key;
+  final String label;
+  final String subtitle;
+
+  static HomeCar2dSilhouette fromKey(String? key) {
+    return HomeCar2dSilhouette.values.firstWhere(
+      (e) => e.key == key,
+      orElse: () => HomeCar2dSilhouette.sedan,
+    );
+  }
+}
+
 class ClockBuiltinWallpaper {
   const ClockBuiltinWallpaper(this.key, this.label, this.assetPath);
 
@@ -496,6 +516,7 @@ class LauncherSettingsController extends ChangeNotifier {
   static const _kBgDimOpacity = 'bg_dim_opacity';
   static const _kCustomModelPath = 'custom_model_path';
   static const _kHomeCarModel = 'home_car_model';
+  static const _kHomeCar2dSilhouette = 'home_car_2d_silhouette';
   static const _kForceCar2dDisplay = 'force_car_2d_display';
   static const _kAppLibraryLayout = 'app_library_layout';
   static const _kHomeBottomCardMode = 'home_bottom_card_mode';
@@ -562,6 +583,7 @@ class LauncherSettingsController extends ChangeNotifier {
   double _bgDimOpacity = 0.25;
   String? _customModelPath;
   HomeCarModel _homeCarModel = HomeCarModel.tiguan2014;
+  HomeCar2dSilhouette _homeCar2dSilhouette = HomeCar2dSilhouette.sedan;
   bool _forceCar2dDisplay = false;
   AppLibraryLayoutMode _appLibraryLayout = AppLibraryLayoutMode.verticalScroll;
   HomeBottomCardMode _homeBottomCardMode = HomeBottomCardMode.quickApps;
@@ -632,6 +654,7 @@ class LauncherSettingsController extends ChangeNotifier {
   double get bgDimOpacity => _bgDimOpacity;
   String? get customModelPath => _customModelPath;
   HomeCarModel get homeCarModel => _homeCarModel;
+  HomeCar2dSilhouette get homeCar2dSilhouette => _homeCar2dSilhouette;
   bool get forceCar2dDisplay => _forceCar2dDisplay;
   AppLibraryLayoutMode get appLibraryLayout => _appLibraryLayout;
   HomeBottomCardMode get homeBottomCardMode => _homeBottomCardMode;
@@ -743,6 +766,7 @@ class LauncherSettingsController extends ChangeNotifier {
     _bgDimOpacity = (p.getDouble(_kBgDimOpacity) ?? 0.25).clamp(0.05, 0.75);
     _customModelPath = p.getString(_kCustomModelPath);
     _homeCarModel = HomeCarModel.fromKey(p.getString(_kHomeCarModel));
+    _homeCar2dSilhouette = HomeCar2dSilhouette.fromKey(p.getString(_kHomeCar2dSilhouette));
     _forceCar2dDisplay = p.getBool(_kForceCar2dDisplay) ?? false;
     _appLibraryLayout = AppLibraryLayoutMode.fromKey(p.getString(_kAppLibraryLayout));
     _homeBottomCardMode = HomeBottomCardMode.fromKey(p.getString(_kHomeBottomCardMode));
@@ -979,6 +1003,12 @@ class LauncherSettingsController extends ChangeNotifier {
     _customModelPath = null;
     await _prefs?.setString(_kHomeCarModel, model.key);
     await _prefs?.remove(_kCustomModelPath);
+    notifyListeners();
+  }
+
+  Future<void> setHomeCar2dSilhouette(HomeCar2dSilhouette silhouette) async {
+    _homeCar2dSilhouette = silhouette;
+    await _prefs?.setString(_kHomeCar2dSilhouette, silhouette.key);
     notifyListeners();
   }
 
