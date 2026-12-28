@@ -73,6 +73,7 @@ class _Car2dSilhouetteState extends State<Car2dSilhouette>
       children: [
         RepaintBoundary(
           child: CustomPaint(
+            isComplex: true,
             painter: _Car2dStaticBodyPainter(
               accent: accent,
               enableBloom: enableBloom,
@@ -84,19 +85,15 @@ class _Car2dSilhouetteState extends State<Car2dSilhouette>
         ),
         if (widget.animate)
           RepaintBoundary(
-            child: AnimatedBuilder(
-              animation: _controller,
-              builder: (context, _) {
-                return CustomPaint(
-                  painter: _Car2dMarqueePainter(
-                    progress: _controller.value,
-                    accent: accent,
-                    silhouette: silhouette,
-                    geometry: geometry,
-                  ),
-                  child: const SizedBox.expand(),
-                );
-              },
+            child: CustomPaint(
+              willChange: true,
+              painter: _Car2dMarqueePainter(
+                progress: _controller,
+                accent: accent,
+                silhouette: silhouette,
+                geometry: geometry,
+              ),
+              child: const SizedBox.expand(),
             ),
           ),
       ],
@@ -890,19 +887,41 @@ class _Car2dStaticBodyPainter extends CustomPainter {
 
 class _Car2dMarqueePainter extends CustomPainter {
   _Car2dMarqueePainter({
-    required this.progress,
+    required Animation<double> progress,
     required this.accent,
     required this.silhouette,
     required this.geometry,
-  });
+  })  : _progress = progress,
+        super(repaint: progress) {
+    final neon = Color.lerp(accent, const Color(0xFF8B7CFF), 0.70)!;
+    final neonCore = Color.lerp(neon, Colors.white, 0.58)!;
+    _headGlowColor = neon.withValues(alpha: 0.22);
+    _headCoreColor = neonCore.withValues(alpha: 0.95);
+    _trailGlowColor = neon.withValues(alpha: 0.22 * 0.38);
+    _trailCoreColor = neonCore.withValues(alpha: 0.95 * 0.38);
+    _glowPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 10
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    _corePaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3.6
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+  }
 
-  final double progress;
+  final Animation<double> _progress;
   final Color accent;
   final HomeCar2dSilhouette silhouette;
   final _Car2dGeometry geometry;
 
-  Color get _neon => Color.lerp(accent, const Color(0xFF8B7CFF), 0.70)!;
-  Color get _neonCore => Color.lerp(_neon, Colors.white, 0.58)!;
+  late final Color _headGlowColor;
+  late final Color _headCoreColor;
+  late final Color _trailGlowColor;
+  late final Color _trailCoreColor;
+  late final Paint _glowPaint;
+  late final Paint _corePaint;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -915,15 +934,24 @@ class _Car2dMarqueePainter extends CustomPainter {
       final length = metric.length;
       if (length <= 0) continue;
 
-      final head = progress * length;
-      _drawMarqueeSegment(canvas, metric, head, length, length * 0.16, 1.0);
+      final head = _progress.value * length;
+      _drawMarqueeSegment(
+        canvas,
+        metric,
+        head,
+        length,
+        length * 0.16,
+        _headGlowColor,
+        _headCoreColor,
+      );
       _drawMarqueeSegment(
         canvas,
         metric,
         (head - length * 0.12) % length,
         length,
         length * 0.07,
-        0.38,
+        _trailGlowColor,
+        _trailCoreColor,
       );
     }
 
@@ -936,28 +964,15 @@ class _Car2dMarqueePainter extends CustomPainter {
     double start,
     double length,
     double segmentLength,
-    double intensity,
+    Color glowColor,
+    Color coreColor,
   ) {
     final path = _extractWrappedPath(metric, start, segmentLength, length);
 
-    canvas.drawPath(
-      path,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 10
-        ..strokeCap = StrokeCap.round
-        ..strokeJoin = StrokeJoin.round
-        ..color = _neon.withValues(alpha: 0.22 * intensity),
-    );
-    canvas.drawPath(
-      path,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 3.6
-        ..strokeCap = StrokeCap.round
-        ..strokeJoin = StrokeJoin.round
-        ..color = _neonCore.withValues(alpha: 0.95 * intensity),
-    );
+    _glowPaint.color = glowColor;
+    canvas.drawPath(path, _glowPaint);
+    _corePaint.color = coreColor;
+    canvas.drawPath(path, _corePaint);
   }
 
   Path _extractWrappedPath(
@@ -978,7 +993,7 @@ class _Car2dMarqueePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _Car2dMarqueePainter oldDelegate) {
-    return oldDelegate.progress != progress ||
+    return oldDelegate._progress != _progress ||
         oldDelegate.accent != accent ||
         oldDelegate.silhouette != silhouette;
   }
