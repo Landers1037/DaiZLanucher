@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:daiz_launcher/state/launcher_settings.dart';
+import 'package:daiz_launcher/ui/widgets/launcher_ui.dart';
 import 'package:daiz_launcher/ui/widgets/music_spectrum_bar.dart';
 import 'package:daiz_launcher/ui/widgets/vinyl_turntable_cover.dart';
 
@@ -23,7 +24,7 @@ Future<ThemePaletteSelection?> showThemeColorPickerDialog({
   required Color surfaceColor,
   required double cornerRadius,
 }) {
-  return showDialog<ThemePaletteSelection>(
+  return showLauncherDialog<ThemePaletteSelection>(
     context: context,
     builder: (_) => ThemeColorPickerDialog(
       initialAccent: initialAccent,
@@ -602,7 +603,7 @@ Future<TurntableColorSelection?> showTurntableColorPickerDialog({
   required Color surfaceColor,
   required double cornerRadius,
 }) {
-  return showDialog<TurntableColorSelection>(
+  return showLauncherDialog<TurntableColorSelection>(
     context: context,
     builder: (_) => TurntableColorPickerDialog(
       initialDiscColor: initialDiscColor,
@@ -918,7 +919,7 @@ Future<SpectrumColorSelection?> showSpectrumColorPickerDialog({
   required Color surfaceColor,
   required double cornerRadius,
 }) {
-  return showDialog<SpectrumColorSelection>(
+  return showLauncherDialog<SpectrumColorSelection>(
     context: context,
     builder: (_) => SpectrumColorPickerDialog(
       initialMode: initialMode,

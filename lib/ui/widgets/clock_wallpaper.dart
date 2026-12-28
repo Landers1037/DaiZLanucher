@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:daiz_launcher/state/launcher_settings.dart';
+import 'package:daiz_launcher/ui/widgets/launcher_ui.dart';
 
 /// 桌面左侧时钟组件壁纸：优先自定义图，否则使用当前内置壁纸，并以 cover 铺满。
 class ClockWallpaperBackdrop extends StatelessWidget {
@@ -207,7 +208,7 @@ Future<void> showClockWallpaperPickerDialog({
   required LauncherSettingsController settings,
   required Future<void> Function() onPickLocalImage,
 }) {
-  return showDialog<void>(
+  return showLauncherDialog<void>(
     context: context,
     builder: (dialogContext) => _ClockWallpaperPickerDialog(
       settings: settings,

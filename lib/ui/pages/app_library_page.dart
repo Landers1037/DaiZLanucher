@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:daiz_launcher/services/native_bridge.dart';
 import 'package:daiz_launcher/state/launcher_settings.dart';
 import 'package:daiz_launcher/ui/widgets/car_surface_card.dart';
+import 'package:daiz_launcher/ui/widgets/launcher_ui.dart';
 import 'package:daiz_launcher/ui/widgets/launcher_background.dart';
 
 class AppLibraryPage extends StatefulWidget {
@@ -75,7 +76,7 @@ class _AppLibraryPageState extends State<AppLibraryPage> {
   Future<void> _openApp(InstalledAppItem item) async {
     final ok = await _systemBridge.launchApp(item.packageName);
     if (!ok && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
+      showLauncherSnackBar(context,
         SnackBar(content: Text('无法打开 ${item.label}')),
       );
     }

@@ -4,6 +4,7 @@ import 'package:daiz_launcher/services/native_bridge.dart';
 import 'package:daiz_launcher/services/weather_service.dart';
 import 'package:daiz_launcher/state/launcher_settings.dart';
 import 'package:daiz_launcher/ui/widgets/car_surface_card.dart';
+import 'package:daiz_launcher/ui/widgets/launcher_ui.dart';
 import 'package:daiz_launcher/ui/widgets/clock_wallpaper.dart';
 import 'package:daiz_launcher/ui/widgets/home_vehicle_card.dart';
 import 'package:daiz_launcher/ui/widgets/music_spectrum_bar.dart';
@@ -329,7 +330,7 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
     if (path == null || !mounted) return;
     await widget.settings.setClockWallpaperPath(path);
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
+    showLauncherSnackBar(context,
       const SnackBar(content: Text('已更新左侧时钟壁纸')),
     );
   }

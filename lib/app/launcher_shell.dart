@@ -8,6 +8,7 @@ import 'package:daiz_launcher/ui/pages/app_library_page.dart';
 import 'package:daiz_launcher/ui/pages/dashboard_page.dart';
 import 'package:daiz_launcher/ui/pages/home_3d_page.dart';
 import 'package:daiz_launcher/ui/pages/settings_page.dart';
+import 'package:daiz_launcher/ui/widgets/launcher_ui.dart';
 import 'package:daiz_launcher/ui/widgets/left_dock.dart';
 
 class LauncherShell extends StatefulWidget {
@@ -249,7 +250,7 @@ class _LauncherShellState extends State<LauncherShell> with WidgetsBindingObserv
   Future<void> _openSystemSettings() async {
     final ok = await _systemBridge.openSystemSettings();
     if (!ok && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
+      showLauncherSnackBar(context,
         const SnackBar(content: Text('无法打开系统设置')),
       );
     }

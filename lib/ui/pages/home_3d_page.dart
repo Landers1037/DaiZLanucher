@@ -8,6 +8,7 @@ import 'package:daiz_launcher/ui/widgets/car_surface_card.dart';
 import 'package:daiz_launcher/ui/widgets/home_music_card.dart';
 import 'package:daiz_launcher/ui/widgets/home_vehicle_card.dart';
 import 'package:daiz_launcher/ui/widgets/launcher_background.dart';
+import 'package:daiz_launcher/ui/widgets/launcher_ui.dart';
 
 class Home3dPage extends StatefulWidget {
   const Home3dPage({
@@ -123,7 +124,7 @@ class _Home3dPageState extends State<Home3dPage> with WidgetsBindingObserver {
   Future<void> _openWifiSettings() async {
     final ok = await _systemBridge.openWifiSettings();
     if (!ok && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
+      showLauncherSnackBar(context,
         const SnackBar(content: Text('无法打开系统 WiFi 设置')),
       );
     }
@@ -147,7 +148,7 @@ class _Home3dPageState extends State<Home3dPage> with WidgetsBindingObserver {
       if (await _systemBridge.launchApp(pkg)) return;
     }
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
+    showLauncherSnackBar(context,
       SnackBar(content: Text('未检测到已安装的$label')),
     );
   }

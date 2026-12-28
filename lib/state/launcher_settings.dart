@@ -3,7 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:daiz_launcher/services/native_bridge.dart';
 
 enum PerformanceTier {
-  low('low', '低档（2GB 极速）', '关闭模糊与高耗特效，静止0帧，离页即释放3D内存', 20 * 1024 * 1024),
+  low('low', '低档（2GB 极速）', '关闭模糊、点击反馈与弹窗过渡，静止0帧，离页即释放3D内存', 20 * 1024 * 1024),
   medium('medium', '中档（均衡推荐）', '适度分辨率缩放与按需渲染，兼顾流畅度与内存', 35 * 1024 * 1024),
   high('high', '高档（高画质）', '原生分辨率+抗锯齿与细腻玻璃拟态效果', 60 * 1024 * 1024);
 
@@ -864,6 +864,7 @@ class LauncherSettingsController extends ChangeNotifier {
       _dashboardVehicleItemVisibility[item] ?? true;
 
   bool get enableBlurEffects => _performanceTier == PerformanceTier.high;
+  bool get reduceUiMotion => _performanceTier == PerformanceTier.low;
 
   Future<void> load([SharedPreferences? injectedPrefs]) async {
     _prefs = injectedPrefs ?? await SharedPreferences.getInstance();

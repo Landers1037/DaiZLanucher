@@ -7,6 +7,7 @@ import 'package:daiz_launcher/services/native_bridge.dart';
 import 'package:daiz_launcher/services/weather_service.dart';
 import 'package:daiz_launcher/state/launcher_settings.dart';
 import 'package:daiz_launcher/ui/widgets/car_2d_silhouette.dart';
+import 'package:daiz_launcher/ui/widgets/launcher_ui.dart';
 import 'package:daiz_launcher/ui/widgets/music_spectrum_bar.dart';
 import 'package:daiz_launcher/ui/widgets/vinyl_turntable_cover.dart';
 
@@ -44,6 +45,7 @@ void main() {
       expect(controller.cornerRadius, 18.0);
       expect(controller.showWeather, isTrue);
       expect(controller.performanceTier, PerformanceTier.medium);
+      expect(controller.reduceUiMotion, isFalse);
       expect(controller.appLibraryLayout, AppLibraryLayoutMode.verticalScroll);
       expect(controller.homeBottomCardMode, HomeBottomCardMode.quickApps);
       expect(controller.defaultEntryPage, DefaultEntryPage.home);
@@ -118,6 +120,7 @@ void main() {
       expect(reloaded.weatherCity, '成都');
       expect(reloaded.performanceTier, PerformanceTier.low);
       expect(reloaded.enableBlurEffects, isFalse);
+      expect(reloaded.reduceUiMotion, isTrue);
       expect(reloaded.homeBgPreset, BackgroundPreset.deepNight);
       expect(reloaded.appsBgPreset, BackgroundPreset.emeraldForest);
       expect(reloaded.appLibraryLayout, AppLibraryLayoutMode.horizontalPaged);
@@ -3265,6 +3268,97 @@ void main() {
 
       await openSettingsTab(tester, 'settings-tab-diag');
       expect(find.text('媒体诊断与播控通道（酷我车机）'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('low performance tier disables press feedback, switch motion, and popup transitions',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.byKey(const ValueKey('dock-tab-settings')));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.byType(Switch), findsWidgets);
+      expect(find.byType(LauncherInstantSwitch), findsNothing);
+      final mediumTheme = Theme.of(tester.element(find.byType(Scaffold).first));
+      expect(mediumTheme.splashFactory, isNot(same(NoSplash.splashFactory)));
+
+      await controller.setPerformanceTier(PerformanceTier.low);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(controller.reduceUiMotion, isTrue);
+
+      final lowTheme = Theme.of(tester.element(find.byType(Scaffold).first));
+      expect(lowTheme.splashFactory, same(NoSplash.splashFactory));
+      expect(lowTheme.splashColor, Colors.transparent);
+      expect(lowTheme.highlightColor, Colors.transparent);
+      expect(find.byType(Switch), findsNothing);
+      expect(find.byType(LauncherInstantSwitch), findsWidgets);
+
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('theme-custom-color')),
+        180,
+        scrollable: settingsPageScrollable(),
+      );
+      await tester.ensureVisible(find.byKey(const ValueKey('theme-custom-color')));
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('theme-custom-color')));
+      await tester.pump();
+      expect(find.text('色盘自定义主题'), findsOneWidget);
+      final dialogRoute = ModalRoute.of(
+        tester.element(find.text('色盘自定义主题')),
+      )!;
+      expect(dialogRoute.animation!.status, AnimationStatus.completed);
+      expect(dialogRoute.animation!.value, 1.0);
+      await tester.tap(find.text('取消'));
+      await tester.pump();
+      expect(find.text('色盘自定义主题'), findsNothing);
+
+      expect(controller.use24Hour, isTrue);
+      await tester.scrollUntilVisible(
+        find.text('使用 24 小时制时钟'),
+        180,
+        scrollable: settingsPageScrollable(),
+      );
+      await tester.ensureVisible(find.text('使用 24 小时制时钟'));
+      await tester.pump();
+      await tester.tap(find.text('使用 24 小时制时钟'));
+      await tester.pump();
+      expect(controller.use24Hour, isFalse);
+      final hourTile = find.ancestor(
+        of: find.text('使用 24 小时制时钟'),
+        matching: find.byType(LauncherSwitchListTile),
+      );
+      final instantSwitch = tester.widget<LauncherInstantSwitch>(
+        find.descendant(
+          of: hourTile,
+          matching: find.byType(LauncherInstantSwitch),
+        ),
+      );
+      expect(instantSwitch.value, isFalse);
+
+      await tester.scrollUntilVisible(
+        find.text('立即释放图片缓存'),
+        180,
+        scrollable: settingsPageScrollable(),
+      );
+      await tester.ensureVisible(find.text('立即释放图片缓存'));
+      await tester.pump();
+      await tester.tap(find.text('立即释放图片缓存'));
+      await tester.pump();
+      expect(find.text('已清理图片内存缓存'), findsOneWidget);
+      final snackBar = tester.widget<SnackBar>(find.byType(SnackBar));
+      expect(snackBar.animation?.status, AnimationStatus.completed);
+      expect(snackBar.animation?.value, 1.0);
       expect(tester.takeException(), isNull);
     });
   });

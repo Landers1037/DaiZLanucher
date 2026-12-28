@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:daiz_launcher/services/native_bridge.dart';
 import 'package:daiz_launcher/state/launcher_settings.dart';
+import 'package:daiz_launcher/ui/widgets/launcher_ui.dart';
 import 'package:daiz_launcher/ui/widgets/music_spectrum_bar.dart';
 import 'package:daiz_launcher/ui/widgets/vinyl_turntable_cover.dart';
 
@@ -210,7 +211,7 @@ class _HomeMusicCardState extends State<HomeMusicCard> with WidgetsBindingObserv
   Future<void> _openPlayer() async {
     final ok = await _mediaBridge.openPlayer();
     if (!ok && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
+      showLauncherSnackBar(context,
         const SnackBar(content: Text('无法打开当前音乐应用')),
       );
     }

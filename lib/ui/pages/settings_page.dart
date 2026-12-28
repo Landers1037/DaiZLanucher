@@ -5,6 +5,7 @@ import 'package:daiz_launcher/services/native_bridge.dart';
 import 'package:daiz_launcher/services/weather_service.dart';
 import 'package:daiz_launcher/state/launcher_settings.dart';
 import 'package:daiz_launcher/ui/widgets/car_surface_card.dart';
+import 'package:daiz_launcher/ui/widgets/launcher_ui.dart';
 import 'package:daiz_launcher/ui/widgets/clock_wallpaper.dart';
 import 'package:daiz_launcher/ui/widgets/music_spectrum_bar.dart';
 import 'package:daiz_launcher/ui/widgets/theme_color_picker.dart';
@@ -183,7 +184,7 @@ class _SettingsPageState extends State<SettingsPage> {
     setState(() => _hasLocationPermission = granted);
     await _loadVehicleDiagnostics();
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
+    showLauncherSnackBar(context,
       SnackBar(
         content: Text(
           granted ? '已授予定位权限，GPS 车速兜底已就绪' : '未授予定位权限，将仅依赖 CAN 车速',
@@ -209,7 +210,7 @@ class _SettingsPageState extends State<SettingsPage> {
         if (!status.running) {
           await widget.settings.setDiagHttpServerEnabled(false);
           if (!mounted) return;
-          ScaffoldMessenger.of(context).showSnackBar(
+          showLauncherSnackBar(context,
             SnackBar(
               content: Text(
                 status.error.isNotEmpty ? status.error : 'HTTP 传输服务启动失败',
@@ -233,7 +234,7 @@ class _SettingsPageState extends State<SettingsPage> {
     if (urls.isEmpty) return;
     await Clipboard.setData(ClipboardData(text: urls.first));
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
+    showLauncherSnackBar(context,
       SnackBar(content: Text('已复制访问地址：${urls.first}')),
     );
   }
@@ -254,14 +255,14 @@ class _SettingsPageState extends State<SettingsPage> {
     await _vehicleBridge.setCustomActions(widget.settings.customCanActions);
     await _loadVehicleDiagnostics();
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
+    showLauncherSnackBar(context,
       const SnackBar(content: Text('已更新自定义 CAN 广播监听列表')),
     );
   }
 
   Future<void> _showVehicleDiagnosticsDialog() async {
     if (!mounted) return;
-    await showDialog<void>(
+    await showLauncherDialog<void>(
       context: context,
       builder: (_) => _VehicleDiagnosticsDialog(
         vehicleBridge: _vehicleBridge,
@@ -276,7 +277,7 @@ class _SettingsPageState extends State<SettingsPage> {
     final granted = await _mediaBridge.requestAudioPermission();
     if (!mounted) return;
     setState(() => _hasAudioPermission = granted);
-    ScaffoldMessenger.of(context).showSnackBar(
+    showLauncherSnackBar(context,
       SnackBar(
         content: Text(
           granted ? '已授权音频频谱采集' : '未授权时将使用模拟律动频谱',
@@ -308,7 +309,7 @@ class _SettingsPageState extends State<SettingsPage> {
     );
     await _loadMediaDiagnostics();
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
+    showLauncherSnackBar(context,
       const SnackBar(content: Text('已保存封面扩展字段配置')),
     );
   }
@@ -316,7 +317,7 @@ class _SettingsPageState extends State<SettingsPage> {
   Future<void> _showMediaDiagnosticsDialog() async {
     await _loadMediaDiagnostics();
     if (!mounted) return;
-    await showDialog<void>(
+    await showLauncherDialog<void>(
       context: context,
       builder: (_) => _MediaDiagnosticsDialog(
         mediaBridge: _mediaBridge,
@@ -350,7 +351,7 @@ class _SettingsPageState extends State<SettingsPage> {
     if (path == null || !mounted) return;
     await widget.settings.setClockWallpaperPath(path);
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
+    showLauncherSnackBar(context,
       const SnackBar(content: Text('已更新左侧时钟壁纸')),
     );
   }
@@ -360,14 +361,14 @@ class _SettingsPageState extends State<SettingsPage> {
     if (path == null || !mounted) return;
     await widget.settings.setCustomModelPath(path);
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
+      showLauncherSnackBar(context,
         const SnackBar(content: Text('已导入自定义 .glb 车模，切回主页即可查看')),
       );
     }
   }
 
   Future<void> _showDockBadgeDialog() async {
-    final result = await showDialog<String>(
+    final result = await showLauncherDialog<String>(
       context: context,
       builder: (_) => _DockBadgeDialog(
         initialText: widget.settings.dockBadgeText,
@@ -430,7 +431,7 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> _showCityPickerDialog() async {
-    final selected = await showDialog<CityPreset>(
+    final selected = await showLauncherDialog<CityPreset>(
       context: context,
       builder: (_) => _CityPickerDialog(
         currentCity: widget.settings.weatherCity,
@@ -751,7 +752,7 @@ class _SettingsPageState extends State<SettingsPage> {
             onChanged: (v) => s.setCornerRadius(v, persist: false),
             onChangeEnd: (v) => s.setCornerRadius(v),
           ),
-          SwitchListTile.adaptive(
+          LauncherSwitchListTile(
             contentPadding: EdgeInsets.zero,
             title: const Text('使用 24 小时制时钟', style: TextStyle(color: Colors.white)),
             value: s.use24Hour,
@@ -795,7 +796,7 @@ class _SettingsPageState extends State<SettingsPage> {
         children: [
           _SectionTitle(icon: Icons.wb_sunny_outlined, title: '天气设置', accent: accent),
           const SizedBox(height: 8),
-          SwitchListTile.adaptive(
+          LauncherSwitchListTile(
             contentPadding: EdgeInsets.zero,
             title: const Text('在主页与桌面显示天气', style: TextStyle(color: Colors.white)),
             value: s.showWeather,
@@ -843,7 +844,7 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             ],
           ),
-          SwitchListTile.adaptive(
+          LauncherSwitchListTile(
             contentPadding: EdgeInsets.zero,
             title: const Text('使用华氏度 (°F)', style: TextStyle(color: Colors.white)),
             value: s.useFahrenheit,
@@ -1013,7 +1014,7 @@ class _SettingsPageState extends State<SettingsPage> {
             );
           }),
           if (s.performanceTier == PerformanceTier.high)
-            SwitchListTile.adaptive(
+            LauncherSwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('高档模式开启 3D 车模慢速自动巡航旋转', style: TextStyle(color: Colors.white)),
               value: s.autoRotate3d,
@@ -1027,7 +1028,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 PaintingBinding.instance.imageCache.clear();
                 PaintingBinding.instance.imageCache.clearLiveImages();
                 _loadMemory();
-                ScaffoldMessenger.of(context).showSnackBar(
+                showLauncherSnackBar(context,
                   const SnackBar(content: Text('已清理图片内存缓存')),
                 );
               },
@@ -1110,7 +1111,7 @@ class _SettingsPageState extends State<SettingsPage> {
           const SizedBox(height: 16),
           _ClockFontControls(settings: s, accent: accent),
           const SizedBox(height: 12),
-          SwitchListTile.adaptive(
+          LauncherSwitchListTile(
             key: const ValueKey('dashboard-clock-vehicle-switch'),
             contentPadding: EdgeInsets.zero,
             title: const Text('桌面时钟卡片下方展示车辆信息', style: TextStyle(color: Colors.white)),
@@ -1216,7 +1217,7 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             );
           }),
-          SwitchListTile.adaptive(
+          LauncherSwitchListTile(
             contentPadding: EdgeInsets.zero,
             title: const Text('使用 2D 车辆展示', style: TextStyle(color: Colors.white)),
             subtitle: Text(
@@ -1875,7 +1876,7 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             ),
             const SizedBox(height: 8),
-            SwitchListTile.adaptive(
+            LauncherSwitchListTile(
               key: const ValueKey('spectrum-cover-switch'),
               contentPadding: EdgeInsets.zero,
               title: const Text(
@@ -2573,7 +2574,7 @@ class _SettingsPageState extends State<SettingsPage> {
             style: TextStyle(color: Colors.white.withValues(alpha: 0.68), fontSize: 12.5),
           ),
           const SizedBox(height: 6),
-          SwitchListTile.adaptive(
+          LauncherSwitchListTile(
             key: const ValueKey('gps-speed-fallback-switch'),
             contentPadding: EdgeInsets.zero,
             title: const Text('GPS 车速兜底', style: TextStyle(color: Colors.white)),
@@ -2587,7 +2588,7 @@ class _SettingsPageState extends State<SettingsPage> {
             activeTrackColor: accent,
             onChanged: _toggleGpsSpeedFallback,
           ),
-          SwitchListTile.adaptive(
+          LauncherSwitchListTile(
             key: const ValueKey('diag-http-server-switch'),
             contentPadding: EdgeInsets.zero,
             title: const Text('HTTP 传输服务', style: TextStyle(color: Colors.white)),
@@ -3849,7 +3850,7 @@ class _MediaDiagnosticsDialogState extends State<_MediaDiagnosticsDialog> {
     if (report == null || report.isEmpty) return;
     await Clipboard.setData(ClipboardData(text: report));
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
+    showLauncherSnackBar(context,
       const SnackBar(content: Text('已复制媒体诊断信息')),
     );
   }
@@ -4621,7 +4622,7 @@ class _VehicleDiagnosticsDialogState extends State<_VehicleDiagnosticsDialog> {
     if (report.isEmpty) return;
     await Clipboard.setData(ClipboardData(text: report));
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
+    showLauncherSnackBar(context,
       const SnackBar(content: Text('已复制 K2001N CAN 诊断报告')),
     );
   }
