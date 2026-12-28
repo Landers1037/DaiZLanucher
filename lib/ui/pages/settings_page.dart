@@ -40,8 +40,10 @@ class _SettingsPageState extends State<SettingsPage> {
   SystemMemoryInfo? _memoryInfo;
   MediaDiagnostics? _mediaDiagnostics;
   VehicleDiagnostics? _vehicleDiagnostics;
+  DiagHttpServerStatus? _diagHttpStatus;
   bool _hasAudioPermission = false;
   bool _hasLocationPermission = false;
+  bool _diagHttpBusy = false;
 
   @override
   void initState() {
@@ -96,6 +98,7 @@ class _SettingsPageState extends State<SettingsPage> {
             DateTime.now().difference(lastVehicle) >= const Duration(seconds: 10)) {
           _loadVehicleDiagnostics();
         }
+        _loadDiagHttpStatus();
       });
     });
   }
@@ -146,6 +149,52 @@ class _SettingsPageState extends State<SettingsPage> {
           granted ? '已授予定位权限，GPS 车速兜底已就绪' : '未授予定位权限，将仅依赖 CAN 车速',
         ),
       ),
+    );
+  }
+
+  Future<void> _loadDiagHttpStatus() async {
+    final status = await _vehicleBridge.getDiagHttpServerStatus();
+    if (mounted) setState(() => _diagHttpStatus = status);
+  }
+
+  Future<void> _toggleDiagHttpServer(bool enabled) async {
+    if (_diagHttpBusy) return;
+    setState(() => _diagHttpBusy = true);
+    try {
+      if (enabled) {
+        await widget.settings.setDiagHttpServerEnabled(true);
+        final status = await _vehicleBridge.startDiagHttpServer();
+        if (!mounted) return;
+        setState(() => _diagHttpStatus = status);
+        if (!status.running) {
+          await widget.settings.setDiagHttpServerEnabled(false);
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                status.error.isNotEmpty ? status.error : 'HTTP 传输服务启动失败',
+              ),
+            ),
+          );
+        }
+      } else {
+        await widget.settings.setDiagHttpServerEnabled(false);
+        final status = await _vehicleBridge.stopDiagHttpServer();
+        if (!mounted) return;
+        setState(() => _diagHttpStatus = status);
+      }
+    } finally {
+      if (mounted) setState(() => _diagHttpBusy = false);
+    }
+  }
+
+  Future<void> _copyDiagHttpUrl() async {
+    final urls = _diagHttpStatus?.urls ?? const <String>[];
+    if (urls.isEmpty) return;
+    await Clipboard.setData(ClipboardData(text: urls.first));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('已复制访问地址：${urls.first}')),
     );
   }
 
@@ -2334,6 +2383,21 @@ class _SettingsPageState extends State<SettingsPage> {
             activeTrackColor: accent,
             onChanged: _toggleGpsSpeedFallback,
           ),
+          SwitchListTile.adaptive(
+            key: const ValueKey('diag-http-server-switch'),
+            contentPadding: EdgeInsets.zero,
+            title: const Text('HTTP 传输服务', style: TextStyle(color: Colors.white)),
+            subtitle: Text(
+              s.diagHttpServerEnabled
+                  ? '已开启：同一局域网可用浏览器下载 CAN 诊断数据包'
+                  : '开启后可用同一局域网浏览器下载 CAN 诊断包，无需 USB 传数据',
+              style: TextStyle(color: Colors.white.withValues(alpha: 0.62), fontSize: 12),
+            ),
+            value: s.diagHttpServerEnabled,
+            activeTrackColor: accent,
+            onChanged: _diagHttpBusy ? null : _toggleDiagHttpServer,
+          ),
+          if (s.diagHttpServerEnabled) _buildDiagHttpStatusPanel(accent, innerRadius),
           Row(
             children: [
               Text(
@@ -2479,6 +2543,91 @@ class _SettingsPageState extends State<SettingsPage> {
             ],
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildDiagHttpStatusPanel(
+    Color accent,
+    double innerRadius,
+  ) {
+    final status = _diagHttpStatus;
+    final urls = status?.urls ?? const <String>[];
+    final rootPath = status?.rootPath ?? '';
+    final error = status?.error ?? '';
+    final running = status?.running ?? false;
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.05),
+          borderRadius: BorderRadius.circular(innerRadius),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              running ? 'HTTP 服务已启动' : (_diagHttpBusy ? '正在启动 HTTP 服务…' : 'HTTP 服务未运行'),
+              style: TextStyle(
+                color: running ? const Color(0xFF34D399) : Colors.white,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 6),
+            if (urls.isEmpty)
+              Text(
+                '未检测到局域网地址，请先连接 WiFi 或热点后再用手机/电脑访问',
+                style: TextStyle(color: Colors.white.withValues(alpha: 0.72), fontSize: 12.5),
+              )
+            else
+              ...urls.map(
+                (url) => Padding(
+                  padding: const EdgeInsets.only(bottom: 4),
+                  child: SelectableText(
+                    url,
+                    key: ValueKey('diag-http-url-$url'),
+                    style: TextStyle(color: accent, fontSize: 13.5, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ),
+            if (rootPath.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(
+                '服务目录：$rootPath',
+                style: TextStyle(color: Colors.white.withValues(alpha: 0.68), fontSize: 12),
+              ),
+            ],
+            const SizedBox(height: 4),
+            Text(
+              '请先在「CAN 诊断详情」中导出分析包，再用浏览器打开上方地址下载。',
+              style: TextStyle(color: Colors.white.withValues(alpha: 0.68), fontSize: 12),
+            ),
+            if (error.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(
+                error,
+                style: const TextStyle(color: Color(0xFFFBBF24), fontSize: 12),
+              ),
+            ],
+            if (urls.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Align(
+                alignment: Alignment.centerRight,
+                child: FilledButton.tonalIcon(
+                  key: const ValueKey('copy-diag-http-url'),
+                  onPressed: _copyDiagHttpUrl,
+                  icon: const Icon(Icons.copy_rounded, size: 16),
+                  label: const Text('复制地址'),
+                ),
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }

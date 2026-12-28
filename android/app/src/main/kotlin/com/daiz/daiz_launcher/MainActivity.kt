@@ -10,6 +10,7 @@ import com.daiz.daiz_launcher.apps.AppLibraryManager
 import com.daiz.daiz_launcher.filament.Car3dRenderer
 import com.daiz.daiz_launcher.media.AudioSpectrumMonitor
 import com.daiz.daiz_launcher.media.CarMediaNotificationService
+import com.daiz.daiz_launcher.network.DiagHttpFileServer
 import com.daiz.daiz_launcher.network.WifiStatusMonitor
 import com.daiz.daiz_launcher.vehicle.CanBusMonitor
 import io.flutter.embedding.android.FlutterActivity
@@ -32,6 +33,7 @@ class MainActivity : FlutterActivity() {
     private lateinit var wifiStatusMonitor: WifiStatusMonitor
     private lateinit var audioSpectrumMonitor: AudioSpectrumMonitor
     private lateinit var canBusMonitor: CanBusMonitor
+    private lateinit var diagHttpFileServer: DiagHttpFileServer
     private val ioExecutor = Executors.newSingleThreadExecutor()
 
     private var pendingWallpaperResult: MethodChannel.Result? = null
@@ -47,6 +49,7 @@ class MainActivity : FlutterActivity() {
         wifiStatusMonitor = WifiStatusMonitor(applicationContext)
         audioSpectrumMonitor = AudioSpectrumMonitor(applicationContext)
         canBusMonitor = CanBusMonitor(applicationContext)
+        diagHttpFileServer = DiagHttpFileServer(applicationContext)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -62,6 +65,9 @@ class MainActivity : FlutterActivity() {
         }
         if (!::canBusMonitor.isInitialized) {
             canBusMonitor = CanBusMonitor(applicationContext)
+        }
+        if (!::diagHttpFileServer.isInitialized) {
+            diagHttpFileServer = DiagHttpFileServer(applicationContext)
         }
 
         val messenger = flutterEngine.dartExecutor.binaryMessenger
@@ -380,6 +386,21 @@ class MainActivity : FlutterActivity() {
                 "hasLocationPermission" -> {
                     result.success(canBusMonitor.hasLocationPermission())
                 }
+                "startDiagHttpServer" -> {
+                    ioExecutor.execute {
+                        val status = diagHttpFileServer.start()
+                        runOnUiThread { result.success(status) }
+                    }
+                }
+                "stopDiagHttpServer" -> {
+                    ioExecutor.execute {
+                        val status = diagHttpFileServer.stop()
+                        runOnUiThread { result.success(status) }
+                    }
+                }
+                "getDiagHttpServerStatus" -> {
+                    result.success(diagHttpFileServer.status())
+                }
                 "requestLocationPermission" -> {
                     if (canBusMonitor.hasLocationPermission()) {
                         canBusMonitor.onLocationPermissionUpdated()
@@ -530,6 +551,9 @@ class MainActivity : FlutterActivity() {
         pendingLocationPermissionResult = null
         if (::canBusMonitor.isInitialized) {
             canBusMonitor.dispose()
+        }
+        if (::diagHttpFileServer.isInitialized) {
+            diagHttpFileServer.stop()
         }
         if (::wifiStatusMonitor.isInitialized) {
             wifiStatusMonitor.setListener(null)

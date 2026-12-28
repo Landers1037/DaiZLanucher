@@ -1081,6 +1081,45 @@ class VehicleDiagnostics {
   final String probeText;
 }
 
+class DiagHttpServerStatus {
+  const DiagHttpServerStatus({
+    required this.running,
+    required this.port,
+    required this.urls,
+    required this.rootPath,
+    required this.error,
+  });
+
+  final bool running;
+  final int port;
+  final List<String> urls;
+  final String rootPath;
+  final String error;
+
+  factory DiagHttpServerStatus.fromMap(Map<dynamic, dynamic> map) {
+    final rawUrls = map['urls'];
+    return DiagHttpServerStatus(
+      running: map['running'] as bool? ?? false,
+      port: (map['port'] as num?)?.toInt() ?? 8765,
+      urls: rawUrls is List
+          ? rawUrls.map((e) => e.toString()).where((e) => e.isNotEmpty).toList()
+          : const [],
+      rootPath: map['rootPath'] as String? ?? '',
+      error: map['error'] as String? ?? '',
+    );
+  }
+
+  factory DiagHttpServerStatus.unavailable([String error = '']) {
+    return DiagHttpServerStatus(
+      running: false,
+      port: 8765,
+      urls: const [],
+      rootPath: '',
+      error: error,
+    );
+  }
+}
+
 class VehicleBridge {
   static const _method = MethodChannel('daiz_launcher/vehicle');
   static const _events = EventChannel('daiz_launcher/vehicle_stream');
@@ -1174,5 +1213,31 @@ class VehicleBridge {
   Future<bool> requestLocationPermission() async {
     SystemBridge.markInternalActivity();
     return (await _invokeSafely<bool>(_method, 'requestLocationPermission')) ?? false;
+  }
+
+  Future<DiagHttpServerStatus> startDiagHttpServer() async {
+    return _invokeDiagHttpStatus('startDiagHttpServer');
+  }
+
+  Future<DiagHttpServerStatus> stopDiagHttpServer() async {
+    return _invokeDiagHttpStatus('stopDiagHttpServer');
+  }
+
+  Future<DiagHttpServerStatus> getDiagHttpServerStatus() async {
+    return _invokeDiagHttpStatus('getDiagHttpServerStatus');
+  }
+
+  Future<DiagHttpServerStatus> _invokeDiagHttpStatus(String method) async {
+    try {
+      final res = await _method.invokeMapMethod<dynamic, dynamic>(method);
+      if (res == null) {
+        return DiagHttpServerStatus.unavailable('当前平台不支持 HTTP 传输服务');
+      }
+      return DiagHttpServerStatus.fromMap(res);
+    } on MissingPluginException {
+      return DiagHttpServerStatus.unavailable('当前平台不支持 HTTP 传输服务');
+    } on PlatformException catch (e) {
+      return DiagHttpServerStatus.unavailable(e.message ?? e.code);
+    }
   }
 }

@@ -28,6 +28,7 @@ void main() {
       expect(controller.defaultEntryPage, DefaultEntryPage.home);
       expect(controller.homeCarModel, HomeCarModel.tiguan2014);
       expect(controller.forceCar2dDisplay, isFalse);
+      expect(controller.diagHttpServerEnabled, isFalse);
       expect(controller.dockBadgeText, 'CAR');
       expect(controller.clockWallpaperPath, isNull);
       expect(controller.hasCustomClockWallpaper, isFalse);
@@ -64,6 +65,7 @@ void main() {
       await controller.setDefaultEntryPage(DefaultEntryPage.apps);
       await controller.setHomeCarModel(HomeCarModel.porsche911Turbo2002);
       await controller.setForceCar2dDisplay(true);
+      await controller.setDiagHttpServerEnabled(true);
       await controller.setDockBadgeText('TIGUAN');
       await controller.setClockWallpaperPath('/tmp/clock_wallpaper.jpg');
       await controller.setClockFontSize(80);
@@ -98,6 +100,7 @@ void main() {
       expect(reloaded.defaultEntryPage, DefaultEntryPage.apps);
       expect(reloaded.homeCarModel, HomeCarModel.porsche911Turbo2002);
       expect(reloaded.forceCar2dDisplay, isTrue);
+      expect(reloaded.diagHttpServerEnabled, isTrue);
       expect(reloaded.dockBadgeText, 'TIGUAN');
       expect(reloaded.clockWallpaperPath, '/tmp/clock_wallpaper.jpg');
       expect(reloaded.hasCustomClockWallpaper, isTrue);
@@ -2908,6 +2911,93 @@ void main() {
       await tester.pumpWidget(DaiZLauncherApp(settings: controller));
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.byKey(const ValueKey('dashboard-vehicle-card')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('settings can toggle CAN diagnostic HTTP transfer service', (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      const vehicleChannel = MethodChannel('daiz_launcher/vehicle');
+      var httpRunning = false;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(vehicleChannel, (call) async {
+        if (call.method == 'getSnapshot') {
+          return <String, Object?>{
+            'canConnected': false,
+            'speedSource': 'none',
+          };
+        }
+        if (call.method == 'setGpsFallbackEnabled') return true;
+        if (call.method == 'setCustomActions') return true;
+        if (call.method == 'hasLocationPermission') return false;
+        if (call.method == 'startDiagHttpServer') {
+          httpRunning = true;
+          return <String, Object?>{
+            'running': true,
+            'port': 8765,
+            'urls': ['http://192.168.43.1:8765'],
+            'rootPath': '/storage/emulated/0/Android/data/com.daiz.daiz_launcher/files/nwd_export',
+            'error': '',
+          };
+        }
+        if (call.method == 'stopDiagHttpServer') {
+          httpRunning = false;
+          return <String, Object?>{
+            'running': false,
+            'port': 8765,
+            'urls': <String>[],
+            'rootPath': '/storage/emulated/0/Android/data/com.daiz.daiz_launcher/files/nwd_export',
+            'error': '',
+          };
+        }
+        if (call.method == 'getDiagHttpServerStatus') {
+          return <String, Object?>{
+            'running': httpRunning,
+            'port': 8765,
+            'urls': httpRunning ? ['http://192.168.43.1:8765'] : <String>[],
+            'rootPath': '/storage/emulated/0/Android/data/com.daiz.daiz_launcher/files/nwd_export',
+            'error': '',
+          };
+        }
+        return null;
+      });
+      addTearDown(() {
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(vehicleChannel, null);
+      });
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.byKey(const ValueKey('dock-tab-settings')));
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('diag-http-server-switch')),
+        350,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(find.byKey(const ValueKey('diag-http-server-switch')));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('HTTP 传输服务'), findsOneWidget);
+      expect(controller.diagHttpServerEnabled, isFalse);
+
+      await tester.tap(find.byKey(const ValueKey('diag-http-server-switch')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.diagHttpServerEnabled, isTrue);
+      expect(httpRunning, isTrue);
+      expect(find.text('http://192.168.43.1:8765'), findsOneWidget);
+      expect(find.byKey(const ValueKey('copy-diag-http-url')), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('diag-http-server-switch')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.diagHttpServerEnabled, isFalse);
+      expect(httpRunning, isFalse);
+      expect(find.text('http://192.168.43.1:8765'), findsNothing);
       expect(tester.takeException(), isNull);
     });
   });

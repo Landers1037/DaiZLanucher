@@ -38,6 +38,7 @@ class _LauncherShellState extends State<LauncherShell> with WidgetsBindingObserv
   late final WeatherService _weatherService = widget.weatherService ?? WeatherService();
   final SystemBridge _systemBridge = SystemBridge();
   final Car3dBridge _car3dBridge = Car3dBridge();
+  final VehicleBridge _vehicleBridge = VehicleBridge();
 
   late LauncherTab _activeTab;
   late final ValueNotifier<LauncherTab> _activeTabNotifier;
@@ -161,12 +162,18 @@ class _LauncherShellState extends State<LauncherShell> with WidgetsBindingObserv
 
     WidgetsBinding.instance.addObserver(this);
     SystemBridge.setLauncherReturnHandler(_onReturnedToLauncher);
+    _restoreDiagHttpServerIfNeeded();
     _initWeather();
     _weatherTimer = Timer.periodic(const Duration(minutes: 30), (_) {
       if (widget.settings.showWeather && _appForeground) {
         _refreshWeather();
       }
     });
+  }
+
+  Future<void> _restoreDiagHttpServerIfNeeded() async {
+    if (!widget.settings.diagHttpServerEnabled) return;
+    await _vehicleBridge.startDiagHttpServer();
   }
 
   Future<void> _initWeather() async {
