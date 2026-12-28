@@ -28,6 +28,7 @@ void main() {
       expect(controller.defaultEntryPage, DefaultEntryPage.home);
       expect(controller.homeCarModel, HomeCarModel.tiguan2014);
       expect(controller.homeCar2dSilhouette, HomeCar2dSilhouette.sedan);
+      expect(controller.homeCar2dPalette, HomeCar2dPalette.followTheme);
       expect(controller.forceCar2dDisplay, isFalse);
       expect(controller.diagHttpServerEnabled, isFalse);
       expect(controller.dockBadgeText, 'CAR');
@@ -66,6 +67,7 @@ void main() {
       await controller.setDefaultEntryPage(DefaultEntryPage.apps);
       await controller.setHomeCarModel(HomeCarModel.porsche911Turbo2002);
       await controller.setHomeCar2dSilhouette(HomeCar2dSilhouette.sports);
+      await controller.setHomeCar2dPalette(HomeCar2dPalette.crimsonSport);
       await controller.setForceCar2dDisplay(true);
       await controller.setDiagHttpServerEnabled(true);
       await controller.setDockBadgeText('TIGUAN');
@@ -102,6 +104,7 @@ void main() {
       expect(reloaded.defaultEntryPage, DefaultEntryPage.apps);
       expect(reloaded.homeCarModel, HomeCarModel.porsche911Turbo2002);
       expect(reloaded.homeCar2dSilhouette, HomeCar2dSilhouette.sports);
+      expect(reloaded.homeCar2dPalette, HomeCar2dPalette.crimsonSport);
       expect(reloaded.forceCar2dDisplay, isTrue);
       expect(reloaded.diagHttpServerEnabled, isTrue);
       expect(reloaded.dockBadgeText, 'TIGUAN');
@@ -179,6 +182,15 @@ void main() {
       final controller = LauncherSettingsController();
       await controller.load();
       expect(controller.homeCar2dSilhouette, HomeCar2dSilhouette.sedan);
+    });
+
+    test('unknown 2d palette key falls back to follow theme', () async {
+      SharedPreferences.setMockInitialValues({
+        'home_car_2d_palette': 'unknown_palette',
+      });
+      final controller = LauncherSettingsController();
+      await controller.load();
+      expect(controller.homeCar2dPalette, HomeCar2dPalette.followTheme);
     });
 
     test('persists custom palette theme color and can switch back to preset', () async {
@@ -782,6 +794,54 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('settings can switch 2d silhouette palette independently of theme',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+      await controller.setForceCar2dDisplay(true);
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.homeCar2dPalette, HomeCar2dPalette.followTheme);
+
+      await tester.tap(find.text('设置'));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('home-2d-palette-ice_blue')),
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(find.byKey(const ValueKey('home-2d-palette-ice_blue')));
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('2D 轮廓配色'), findsOneWidget);
+      expect(find.byKey(const ValueKey('home-2d-palette-follow_theme')), findsOneWidget);
+      expect(find.text('冰晶蔚蓝'), findsOneWidget);
+      expect(find.text('皓月银白'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('home-2d-palette-ice_blue')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.homeCar2dPalette, HomeCar2dPalette.iceBlue);
+      expect(controller.themePreset, LauncherThemePreset.hyperBlue);
+
+      await tester.ensureVisible(find.byKey(const ValueKey('home-2d-palette-amber_gold')));
+      await tester.tap(find.byKey(const ValueKey('home-2d-palette-amber_gold')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.homeCar2dPalette, HomeCar2dPalette.amberGold);
+
+      await tester.tap(find.byKey(const ValueKey('dock-tab-home')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(find.byKey(const ValueKey('car-2d-silhouette')), findsOneWidget);
+      expect(controller.homeCar2dPalette, HomeCar2dPalette.amberGold);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('2d silhouette fallback paints a looping body highlight', (tester) async {
       tester.view.physicalSize = const Size(800, 400);
       tester.view.devicePixelRatio = 1.0;
@@ -872,6 +932,25 @@ void main() {
         await tester.pump();
         expect(find.byKey(const ValueKey('car-2d-silhouette')), findsOneWidget);
         await tester.pump(const Duration(milliseconds: 200));
+        expect(tester.takeException(), isNull);
+      }
+
+      for (final palette in HomeCar2dPalette.values) {
+        await controller.setHomeCar2dPalette(palette);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              backgroundColor: Colors.black,
+              body: Car2dSilhouette(
+                settings: controller,
+                animate: true,
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(find.byKey(const ValueKey('car-2d-silhouette')), findsOneWidget);
+        await tester.pump(const Duration(milliseconds: 120));
         expect(tester.takeException(), isNull);
       }
     });

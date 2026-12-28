@@ -289,6 +289,127 @@ enum HomeCar2dSilhouette {
   }
 }
 
+class HomeCar2dPaletteColors {
+  const HomeCar2dPaletteColors({
+    required this.neon,
+    required this.neonCore,
+    required this.headLamp,
+    required this.tailGlow,
+    required this.tail,
+  });
+
+  final Color neon;
+  final Color neonCore;
+  final Color headLamp;
+  final Color tailGlow;
+  final Color tail;
+}
+
+enum HomeCar2dPalette {
+  followTheme('follow_theme', '跟随主题'),
+  neonCyanPurple(
+    'neon_cyan_purple',
+    '霓虹青紫',
+    neon: Color(0xFF7290FD),
+    neonCore: Color(0xFFC4D0FE),
+    headLamp: Color(0xFFFFF4FF),
+    tailGlow: Color(0xFFFF4FD8),
+    tail: Color(0xFFFF7AE8),
+  ),
+  iceBlue(
+    'ice_blue',
+    '冰晶蔚蓝',
+    neon: Color(0xFF38BDF8),
+    neonCore: Color(0xFFBAE6FD),
+    headLamp: Color(0xFFF0F9FF),
+    tailGlow: Color(0xFF0EA5E9),
+    tail: Color(0xFF7DD3FC),
+  ),
+  amberGold(
+    'amber_gold',
+    '熔金琥珀',
+    neon: Color(0xFFFBBF24),
+    neonCore: Color(0xFFFDE68A),
+    headLamp: Color(0xFFFFF7E6),
+    tailGlow: Color(0xFFFB923C),
+    tail: Color(0xFFFDBA74),
+  ),
+  crimsonSport(
+    'crimson_sport',
+    '赛道赤红',
+    neon: Color(0xFFFB7185),
+    neonCore: Color(0xFFFECDD3),
+    headLamp: Color(0xFFFFF1F2),
+    tailGlow: Color(0xFFE11D48),
+    tail: Color(0xFFFB7185),
+  ),
+  auroraGreen(
+    'aurora_green',
+    '极光翠绿',
+    neon: Color(0xFF2DD4BF),
+    neonCore: Color(0xFF99F6E4),
+    headLamp: Color(0xFFECFDF5),
+    tailGlow: Color(0xFF34D399),
+    tail: Color(0xFF6EE7B7),
+  ),
+  moonSilver(
+    'moon_silver',
+    '皓月银白',
+    neon: Color(0xFFE2E8F0),
+    neonCore: Color(0xFFF8FAFC),
+    headLamp: Color(0xFFFFFFFF),
+    tailGlow: Color(0xFFC4B5FD),
+    tail: Color(0xFFDDD6FE),
+  );
+
+  const HomeCar2dPalette(
+    this.key,
+    this.label, {
+    this.neon,
+    this.neonCore,
+    this.headLamp,
+    this.tailGlow,
+    this.tail,
+  });
+
+  final String key;
+  final String label;
+  final Color? neon;
+  final Color? neonCore;
+  final Color? headLamp;
+  final Color? tailGlow;
+  final Color? tail;
+
+  Color previewColor(Color accent) => resolve(accent).neon;
+
+  HomeCar2dPaletteColors resolve(Color accent) {
+    if (this == HomeCar2dPalette.followTheme) {
+      final mixed = Color.lerp(accent, const Color(0xFF8B7CFF), 0.70)!;
+      return HomeCar2dPaletteColors(
+        neon: mixed,
+        neonCore: Color.lerp(mixed, Colors.white, 0.58)!,
+        headLamp: const Color(0xFFFFF4FF),
+        tailGlow: const Color(0xFFFF4FD8),
+        tail: const Color(0xFFFF7AE8),
+      );
+    }
+    return HomeCar2dPaletteColors(
+      neon: neon!,
+      neonCore: neonCore!,
+      headLamp: headLamp!,
+      tailGlow: tailGlow!,
+      tail: tail!,
+    );
+  }
+
+  static HomeCar2dPalette fromKey(String? key) {
+    return HomeCar2dPalette.values.firstWhere(
+      (e) => e.key == key,
+      orElse: () => HomeCar2dPalette.followTheme,
+    );
+  }
+}
+
 class ClockBuiltinWallpaper {
   const ClockBuiltinWallpaper(this.key, this.label, this.assetPath);
 
@@ -517,6 +638,7 @@ class LauncherSettingsController extends ChangeNotifier {
   static const _kCustomModelPath = 'custom_model_path';
   static const _kHomeCarModel = 'home_car_model';
   static const _kHomeCar2dSilhouette = 'home_car_2d_silhouette';
+  static const _kHomeCar2dPalette = 'home_car_2d_palette';
   static const _kForceCar2dDisplay = 'force_car_2d_display';
   static const _kAppLibraryLayout = 'app_library_layout';
   static const _kHomeBottomCardMode = 'home_bottom_card_mode';
@@ -584,6 +706,7 @@ class LauncherSettingsController extends ChangeNotifier {
   String? _customModelPath;
   HomeCarModel _homeCarModel = HomeCarModel.tiguan2014;
   HomeCar2dSilhouette _homeCar2dSilhouette = HomeCar2dSilhouette.sedan;
+  HomeCar2dPalette _homeCar2dPalette = HomeCar2dPalette.followTheme;
   bool _forceCar2dDisplay = false;
   AppLibraryLayoutMode _appLibraryLayout = AppLibraryLayoutMode.verticalScroll;
   HomeBottomCardMode _homeBottomCardMode = HomeBottomCardMode.quickApps;
@@ -655,6 +778,7 @@ class LauncherSettingsController extends ChangeNotifier {
   String? get customModelPath => _customModelPath;
   HomeCarModel get homeCarModel => _homeCarModel;
   HomeCar2dSilhouette get homeCar2dSilhouette => _homeCar2dSilhouette;
+  HomeCar2dPalette get homeCar2dPalette => _homeCar2dPalette;
   bool get forceCar2dDisplay => _forceCar2dDisplay;
   AppLibraryLayoutMode get appLibraryLayout => _appLibraryLayout;
   HomeBottomCardMode get homeBottomCardMode => _homeBottomCardMode;
@@ -767,6 +891,7 @@ class LauncherSettingsController extends ChangeNotifier {
     _customModelPath = p.getString(_kCustomModelPath);
     _homeCarModel = HomeCarModel.fromKey(p.getString(_kHomeCarModel));
     _homeCar2dSilhouette = HomeCar2dSilhouette.fromKey(p.getString(_kHomeCar2dSilhouette));
+    _homeCar2dPalette = HomeCar2dPalette.fromKey(p.getString(_kHomeCar2dPalette));
     _forceCar2dDisplay = p.getBool(_kForceCar2dDisplay) ?? false;
     _appLibraryLayout = AppLibraryLayoutMode.fromKey(p.getString(_kAppLibraryLayout));
     _homeBottomCardMode = HomeBottomCardMode.fromKey(p.getString(_kHomeBottomCardMode));
@@ -1009,6 +1134,12 @@ class LauncherSettingsController extends ChangeNotifier {
   Future<void> setHomeCar2dSilhouette(HomeCar2dSilhouette silhouette) async {
     _homeCar2dSilhouette = silhouette;
     await _prefs?.setString(_kHomeCar2dSilhouette, silhouette.key);
+    notifyListeners();
+  }
+
+  Future<void> setHomeCar2dPalette(HomeCar2dPalette palette) async {
+    _homeCar2dPalette = palette;
+    await _prefs?.setString(_kHomeCar2dPalette, palette.key);
     notifyListeners();
   }
 

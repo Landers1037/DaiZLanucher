@@ -1214,6 +1214,61 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             );
           }),
+          const SizedBox(height: 8),
+          const Text(
+            '2D 轮廓配色',
+            style: TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '默认跟随全局主题；选择固定预置后，轮廓、跑马灯和前后灯不再随主题变化',
+            style: TextStyle(color: Colors.white.withValues(alpha: 0.62), fontSize: 12),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: HomeCar2dPalette.values.map((palette) {
+              final selected = palette == s.homeCar2dPalette;
+              final chipColor = palette.previewColor(accent);
+              return InkWell(
+                key: ValueKey('home-2d-palette-${palette.key}'),
+                onTap: () => s.setHomeCar2dPalette(palette),
+                borderRadius: BorderRadius.circular(s.cornerRadius),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: selected
+                        ? chipColor.withValues(alpha: 0.22)
+                        : Colors.white.withValues(alpha: 0.06),
+                    borderRadius: BorderRadius.circular(s.cornerRadius),
+                    border: Border.all(
+                      color: selected ? chipColor : Colors.white.withValues(alpha: 0.12),
+                      width: selected ? 1.5 : 1,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 16,
+                        height: 16,
+                        decoration: BoxDecoration(
+                          color: chipColor,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        palette.label,
+                        style: const TextStyle(color: Colors.white, fontSize: 13.5),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
           const SizedBox(height: 6),
           Row(
             children: [

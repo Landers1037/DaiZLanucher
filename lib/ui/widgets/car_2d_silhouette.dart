@@ -65,6 +65,8 @@ class _Car2dSilhouetteState extends State<Car2dSilhouette>
     final accent = widget.settings.theme.accent;
     final enableBloom = widget.settings.performanceTier != PerformanceTier.low;
     final silhouette = widget.settings.homeCar2dSilhouette;
+    final palette = widget.settings.homeCar2dPalette;
+    final colors = palette.resolve(accent);
     final geometry = _Car2dGeometry.of(silhouette);
 
     return Stack(
@@ -76,6 +78,8 @@ class _Car2dSilhouetteState extends State<Car2dSilhouette>
             isComplex: true,
             painter: _Car2dStaticBodyPainter(
               accent: accent,
+              palette: palette,
+              colors: colors,
               enableBloom: enableBloom,
               silhouette: silhouette,
               geometry: geometry,
@@ -90,6 +94,8 @@ class _Car2dSilhouetteState extends State<Car2dSilhouette>
               painter: _Car2dMarqueePainter(
                 progress: _controller,
                 accent: accent,
+                palette: palette,
+                colors: colors,
                 silhouette: silhouette,
                 geometry: geometry,
               ),
@@ -653,18 +659,22 @@ const _sportsBelt = <Offset>[
 class _Car2dStaticBodyPainter extends CustomPainter {
   _Car2dStaticBodyPainter({
     required this.accent,
+    required this.palette,
+    required this.colors,
     required this.enableBloom,
     required this.silhouette,
     required this.geometry,
   });
 
   final Color accent;
+  final HomeCar2dPalette palette;
+  final HomeCar2dPaletteColors colors;
   final bool enableBloom;
   final HomeCar2dSilhouette silhouette;
   final _Car2dGeometry geometry;
 
-  Color get _neon => Color.lerp(accent, const Color(0xFF8B7CFF), 0.70)!;
-  Color get _neonCore => Color.lerp(_neon, Colors.white, 0.58)!;
+  Color get _neon => colors.neon;
+  Color get _neonCore => colors.neonCore;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -833,7 +843,7 @@ class _Car2dStaticBodyPainter extends CustomPainter {
   void _drawLamps(Canvas canvas) {
     final lamps = geometry.lamps;
     final head = Paint()
-      ..color = const Color(0xFFFFF4FF).withValues(alpha: 0.90)
+      ..color = colors.headLamp.withValues(alpha: 0.90)
       ..maskFilter = enableBloom
           ? const MaskFilter.blur(BlurStyle.normal, 2.2)
           : null;
@@ -843,7 +853,7 @@ class _Car2dStaticBodyPainter extends CustomPainter {
     );
 
     final tailGlow = Paint()
-      ..color = const Color(0xFFFF4FD8).withValues(alpha: 0.55)
+      ..color = colors.tailGlow.withValues(alpha: 0.55)
       ..maskFilter = enableBloom
           ? const MaskFilter.blur(BlurStyle.normal, 7)
           : null;
@@ -853,7 +863,7 @@ class _Car2dStaticBodyPainter extends CustomPainter {
     );
 
     final tail = Paint()
-      ..color = const Color(0xFFFF7AE8).withValues(alpha: 0.96)
+      ..color = colors.tail.withValues(alpha: 0.96)
       ..maskFilter = enableBloom
           ? const MaskFilter.blur(BlurStyle.normal, 1.6)
           : null;
@@ -879,9 +889,10 @@ class _Car2dStaticBodyPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _Car2dStaticBodyPainter oldDelegate) {
-    return oldDelegate.accent != accent ||
+    return oldDelegate.palette != palette ||
         oldDelegate.enableBloom != enableBloom ||
-        oldDelegate.silhouette != silhouette;
+        oldDelegate.silhouette != silhouette ||
+        (palette == HomeCar2dPalette.followTheme && oldDelegate.accent != accent);
   }
 }
 
@@ -889,16 +900,16 @@ class _Car2dMarqueePainter extends CustomPainter {
   _Car2dMarqueePainter({
     required Animation<double> progress,
     required this.accent,
+    required this.palette,
+    required this.colors,
     required this.silhouette,
     required this.geometry,
   })  : _progress = progress,
         super(repaint: progress) {
-    final neon = Color.lerp(accent, const Color(0xFF8B7CFF), 0.70)!;
-    final neonCore = Color.lerp(neon, Colors.white, 0.58)!;
-    _headGlowColor = neon.withValues(alpha: 0.22);
-    _headCoreColor = neonCore.withValues(alpha: 0.95);
-    _trailGlowColor = neon.withValues(alpha: 0.22 * 0.38);
-    _trailCoreColor = neonCore.withValues(alpha: 0.95 * 0.38);
+    _headGlowColor = colors.neon.withValues(alpha: 0.22);
+    _headCoreColor = colors.neonCore.withValues(alpha: 0.95);
+    _trailGlowColor = colors.neon.withValues(alpha: 0.22 * 0.38);
+    _trailCoreColor = colors.neonCore.withValues(alpha: 0.95 * 0.38);
     _glowPaint = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 10
@@ -913,6 +924,8 @@ class _Car2dMarqueePainter extends CustomPainter {
 
   final Animation<double> _progress;
   final Color accent;
+  final HomeCar2dPalette palette;
+  final HomeCar2dPaletteColors colors;
   final HomeCar2dSilhouette silhouette;
   final _Car2dGeometry geometry;
 
@@ -994,7 +1007,8 @@ class _Car2dMarqueePainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _Car2dMarqueePainter oldDelegate) {
     return oldDelegate._progress != _progress ||
-        oldDelegate.accent != accent ||
-        oldDelegate.silhouette != silhouette;
+        oldDelegate.palette != palette ||
+        oldDelegate.silhouette != silhouette ||
+        (palette == HomeCar2dPalette.followTheme && oldDelegate.accent != accent);
   }
 }
