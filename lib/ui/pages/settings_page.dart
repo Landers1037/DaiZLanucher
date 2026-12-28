@@ -28,12 +28,27 @@ class SettingsPage extends StatefulWidget {
   State<SettingsPage> createState() => _SettingsPageState();
 }
 
+enum _SettingsTab {
+  basic('settings-tab-basic', '基础设置'),
+  appearance('settings-tab-appearance', '外观时钟'),
+  home('settings-tab-home', '主页车辆'),
+  music('settings-tab-music', '音乐封面'),
+  diag('settings-tab-diag', '诊断调试');
+
+  const _SettingsTab(this.keyName, this.label);
+
+  final String keyName;
+  final String label;
+}
+
 class _SettingsPageState extends State<SettingsPage> {
   final SystemBridge _systemBridge = SystemBridge();
   final MediaBridge _mediaBridge = MediaBridge();
   final VehicleBridge _vehicleBridge = VehicleBridge();
   late final TextEditingController _customExtraKeysController;
   late final TextEditingController _customCanActionsController;
+  late final List<ScrollController> _tabScrollControllers;
+  final Map<_SettingsTab, double> _tabScrollOffsets = {};
   Timer? _deferredInfoTimer;
   DateTime? _lastDiagnosticsLoadedAt;
   DateTime? _lastVehicleDiagLoadedAt;
@@ -44,6 +59,7 @@ class _SettingsPageState extends State<SettingsPage> {
   bool _hasAudioPermission = false;
   bool _hasLocationPermission = false;
   bool _diagHttpBusy = false;
+  _SettingsTab _activeTab = _SettingsTab.basic;
 
   @override
   void initState() {
@@ -53,6 +69,10 @@ class _SettingsPageState extends State<SettingsPage> {
     );
     _customCanActionsController = TextEditingController(
       text: widget.settings.customCanActionsText,
+    );
+    _tabScrollControllers = List<ScrollController>.generate(
+      _SettingsTab.values.length,
+      (_) => ScrollController(),
     );
     if (widget.isVisible) {
       _scheduleDeferredInfoLoad();
@@ -64,7 +84,27 @@ class _SettingsPageState extends State<SettingsPage> {
     _deferredInfoTimer?.cancel();
     _customExtraKeysController.dispose();
     _customCanActionsController.dispose();
+    for (final controller in _tabScrollControllers) {
+      controller.dispose();
+    }
     super.dispose();
+  }
+
+  void _selectSettingsTab(_SettingsTab tab) {
+    if (_activeTab == tab) return;
+    final currentController = _tabScrollControllers[_activeTab.index];
+    if (currentController.hasClients) {
+      _tabScrollOffsets[_activeTab] = currentController.offset;
+    }
+    setState(() => _activeTab = tab);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final nextController = _tabScrollControllers[tab.index];
+      if (!nextController.hasClients) return;
+      final saved = _tabScrollOffsets[tab] ?? 0;
+      final maxExtent = nextController.position.maxScrollExtent;
+      nextController.jumpTo(saved.clamp(0.0, maxExtent));
+    });
   }
 
   @override
@@ -405,70 +445,111 @@ class _SettingsPageState extends State<SettingsPage> {
     widget.onCityChanged();
   }
 
+  List<WidgetBuilder> _itemsForTab(
+    _SettingsTab tab,
+    LauncherSettingsController s,
+    Color accent,
+  ) {
+    switch (tab) {
+      case _SettingsTab.basic:
+        return [
+          (_) => _buildDefaultEntryCard(s, accent),
+          (_) => _buildThemeAndCornerCard(s, accent),
+          (_) => _buildWeatherCard(s, accent),
+          (_) => _buildAppLibraryLayoutCard(s, accent),
+          (_) => _buildPerformanceCard(s, accent),
+        ];
+      case _SettingsTab.appearance:
+        return [
+          (_) => _buildBackgroundSettingsCard(s, accent),
+          (_) => _buildClockWallpaperSettingsCard(s, accent),
+        ];
+      case _SettingsTab.home:
+        return [
+          (_) => _buildHomeCarModelSettingsCard(s, accent),
+        ];
+      case _SettingsTab.music:
+        return [
+          (_) => _buildArtworkSettingsCard(s, accent),
+        ];
+      case _SettingsTab.diag:
+        return [
+          (_) => _buildMediaDiagnosticsCard(s, accent),
+          (_) => _buildVehicleDiagnosticsCard(s, accent),
+        ];
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = widget.settings;
     final preset = s.theme;
     final accent = preset.accent;
-
-    final items = <WidgetBuilder>[
-      (_) => _buildHeader(s, accent),
-      (_) => _buildDefaultEntryCard(s, accent),
-      (_) => _buildThemeAndCornerCard(s, accent),
-      (_) => _buildWeatherCard(s, accent),
-      (_) => _buildAppLibraryLayoutCard(s, accent),
-      (_) => _buildPerformanceCard(s, accent),
-      (_) => _buildBackgroundSettingsCard(s, accent),
-      (_) => _buildClockWallpaperSettingsCard(s, accent),
-      (_) => _buildHomeCarModelSettingsCard(s, accent),
-      (_) => _buildArtworkSettingsCard(s, accent),
-      (_) => _buildMediaDiagnosticsCard(s, accent),
-      (_) => _buildVehicleDiagnosticsCard(s, accent),
-    ];
+    final items = _itemsForTab(_activeTab, s, accent);
 
     return Container(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(s.cornerRadius),
         color: preset.surfaceBase,
       ),
-      child: ListView.separated(
-        padding: const EdgeInsets.all(18),
-        itemCount: items.length,
-        separatorBuilder: (_, _) => const SizedBox(height: 14),
-        itemBuilder: (context, index) => _KeepAliveSettingsItem(
-          builder: items[index],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildHeader(LauncherSettingsController s, Color accent) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 2),
-      child: Row(
+      child: Column(
         children: [
-          const Text(
-            '桌面设置',
-            style: TextStyle(
-              color: Colors.white,
-              fontSize: 24,
-              fontWeight: FontWeight.w700,
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 18, 18, 0),
+            child: Column(
+              children: [
+                _buildHeader(s, accent),
+                const SizedBox(height: 14),
+                _SettingsTabBar(
+                  activeTab: _activeTab,
+                  accent: accent,
+                  radius: s.cornerRadius,
+                  onSelect: _selectSettingsTab,
+                ),
+              ],
             ),
           ),
-          const Spacer(),
-          OutlinedButton.icon(
-            onPressed: () => _systemBridge.openHomeSettings(),
-            icon: Icon(Icons.home_outlined, size: 18, color: accent),
-            label: Text('设为系统默认桌面', style: TextStyle(color: accent)),
-            style: OutlinedButton.styleFrom(
-              side: BorderSide(color: accent.withValues(alpha: 0.5)),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(s.cornerRadius),
+          Expanded(
+            child: ListView.separated(
+              key: ValueKey('settings-tab-scroll-${_activeTab.keyName}'),
+              controller: _tabScrollControllers[_activeTab.index],
+              padding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
+              itemCount: items.length,
+              separatorBuilder: (_, _) => const SizedBox(height: 14),
+              itemBuilder: (context, index) => RepaintBoundary(
+                child: items[index](context),
               ),
             ),
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildHeader(LauncherSettingsController s, Color accent) {
+    return Row(
+      children: [
+        const Text(
+          '桌面设置',
+          style: TextStyle(
+            color: Colors.white,
+            fontSize: 24,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        const Spacer(),
+        OutlinedButton.icon(
+          onPressed: () => _systemBridge.openHomeSettings(),
+          icon: Icon(Icons.home_outlined, size: 18, color: accent),
+          label: Text('设为系统默认桌面', style: TextStyle(color: accent)),
+          style: OutlinedButton.styleFrom(
+            side: BorderSide(color: accent.withValues(alpha: 0.5)),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(s.cornerRadius),
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -2756,24 +2837,294 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 }
 
-class _KeepAliveSettingsItem extends StatefulWidget {
-  const _KeepAliveSettingsItem({required this.builder});
+class _SettingsTabBar extends StatefulWidget {
+  const _SettingsTabBar({
+    required this.activeTab,
+    required this.accent,
+    required this.radius,
+    required this.onSelect,
+  });
 
-  final WidgetBuilder builder;
+  final _SettingsTab activeTab;
+  final Color accent;
+  final double radius;
+  final ValueChanged<_SettingsTab> onSelect;
 
   @override
-  State<_KeepAliveSettingsItem> createState() => _KeepAliveSettingsItemState();
+  State<_SettingsTabBar> createState() => _SettingsTabBarState();
 }
 
-class _KeepAliveSettingsItemState extends State<_KeepAliveSettingsItem>
-    with AutomaticKeepAliveClientMixin {
+class _SettingsTabBarState extends State<_SettingsTabBar> {
+  static const double _minTabWidth = 104;
+  static const double _tabGap = 8;
+  static const double _arrowSize = 40;
+  static const double _arrowGap = 8;
+
+  final ScrollController _controller = ScrollController();
+  bool _overflow = false;
+  bool _canScrollLeft = false;
+  bool _canScrollRight = false;
+
+  double get _tabsMinWidth =>
+      _SettingsTab.values.length * _minTabWidth +
+      (_SettingsTab.values.length - 1) * _tabGap;
+
   @override
-  bool get wantKeepAlive => true;
+  void initState() {
+    super.initState();
+    _controller.addListener(_syncArrowState);
+  }
+
+  @override
+  void didUpdateWidget(covariant _SettingsTabBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.activeTab != widget.activeTab) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _ensureActiveTabVisible());
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.removeListener(_syncArrowState);
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _syncArrowState() {
+    if (!_controller.hasClients) return;
+    final position = _controller.position;
+    final canLeft = position.pixels > 1;
+    final canRight = position.pixels < position.maxScrollExtent - 1;
+    if (canLeft == _canScrollLeft && canRight == _canScrollRight) return;
+    setState(() {
+      _canScrollLeft = canLeft;
+      _canScrollRight = canRight;
+    });
+  }
+
+  void _scheduleArrowSync({bool revealActiveTab = false}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _syncArrowState();
+      if (revealActiveTab) {
+        _ensureActiveTabVisible();
+      }
+    });
+  }
+
+  Future<void> _scrollBy(double delta) async {
+    if (!_controller.hasClients) return;
+    final target = (_controller.offset + delta).clamp(
+      0.0,
+      _controller.position.maxScrollExtent,
+    );
+    await _controller.animateTo(
+      target,
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOut,
+    );
+  }
+
+  void _ensureActiveTabVisible() {
+    if (!_overflow || !_controller.hasClients) return;
+    final index = widget.activeTab.index;
+    final start = index * (_minTabWidth + _tabGap);
+    final end = start + _minTabWidth;
+    final viewStart = _controller.offset;
+    final viewEnd = viewStart + _controller.position.viewportDimension;
+    if (start < viewStart) {
+      _controller.jumpTo(start.clamp(0.0, _controller.position.maxScrollExtent));
+    } else if (end > viewEnd) {
+      _controller.jumpTo(
+        (end - _controller.position.viewportDimension)
+            .clamp(0.0, _controller.position.maxScrollExtent),
+      );
+    }
+  }
+
+  Widget _buildTabButton(_SettingsTab tab) {
+    return _SettingsTabButton(
+      key: ValueKey(tab.keyName),
+      tab: tab,
+      selected: widget.activeTab == tab,
+      accent: widget.accent,
+      radius: widget.radius,
+      onTap: () => widget.onSelect(tab),
+    );
+  }
+
+  Widget _buildExpandedTabs() {
+    return Row(
+      children: [
+        for (var i = 0; i < _SettingsTab.values.length; i++) ...[
+          if (i > 0) const SizedBox(width: _tabGap),
+          Expanded(child: _buildTabButton(_SettingsTab.values[i])),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildOverflowTabs() {
+    return Row(
+      children: [
+        _SettingsTabArrow(
+          key: const ValueKey('settings-tab-arrow-left'),
+          icon: Icons.chevron_left_rounded,
+          enabled: _canScrollLeft,
+          accent: widget.accent,
+          radius: widget.radius,
+          onTap: () => _scrollBy(-(_minTabWidth + _tabGap) * 2),
+        ),
+        const SizedBox(width: _arrowGap),
+        Expanded(
+          child: SingleChildScrollView(
+            key: const ValueKey('settings-tab-bar-scroll'),
+            controller: _controller,
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (var i = 0; i < _SettingsTab.values.length; i++) ...[
+                  if (i > 0) const SizedBox(width: _tabGap),
+                  SizedBox(
+                    width: _minTabWidth,
+                    child: _buildTabButton(_SettingsTab.values[i]),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(width: _arrowGap),
+        _SettingsTabArrow(
+          key: const ValueKey('settings-tab-arrow-right'),
+          icon: Icons.chevron_right_rounded,
+          enabled: _canScrollRight,
+          accent: widget.accent,
+          radius: widget.radius,
+          onTap: () => _scrollBy((_minTabWidth + _tabGap) * 2),
+        ),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    super.build(context);
-    return RepaintBoundary(child: widget.builder(context));
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final overflow = constraints.maxWidth < _tabsMinWidth;
+        final becameOverflow = overflow && !_overflow;
+        if (becameOverflow) {
+          _canScrollLeft = false;
+          _canScrollRight = true;
+        }
+        _overflow = overflow;
+        if (overflow) {
+          _scheduleArrowSync(revealActiveTab: becameOverflow);
+        } else {
+          _canScrollLeft = false;
+          _canScrollRight = false;
+        }
+        return overflow ? _buildOverflowTabs() : _buildExpandedTabs();
+      },
+    );
+  }
+}
+
+class _SettingsTabArrow extends StatelessWidget {
+  const _SettingsTabArrow({
+    super.key,
+    required this.icon,
+    required this.enabled,
+    required this.accent,
+    required this.radius,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final bool enabled;
+  final Color accent;
+  final double radius;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Opacity(
+      opacity: enabled ? 1 : 0.35,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: enabled ? onTap : null,
+          borderRadius: BorderRadius.circular(radius),
+          child: Ink(
+            width: _SettingsTabBarState._arrowSize,
+            height: 44,
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.06),
+              borderRadius: BorderRadius.circular(radius),
+              border: Border.all(
+                color: enabled
+                    ? accent.withValues(alpha: 0.55)
+                    : Colors.white.withValues(alpha: 0.12),
+              ),
+            ),
+            child: Icon(icon, color: enabled ? accent : Colors.white54, size: 26),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SettingsTabButton extends StatelessWidget {
+  const _SettingsTabButton({
+    super.key,
+    required this.tab,
+    required this.selected,
+    required this.accent,
+    required this.radius,
+    required this.onTap,
+  });
+
+  final _SettingsTab tab;
+  final bool selected;
+  final Color accent;
+  final double radius;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(radius),
+        child: Ink(
+          height: 44,
+          decoration: BoxDecoration(
+            color: selected
+                ? accent.withValues(alpha: 0.22)
+                : Colors.white.withValues(alpha: 0.06),
+            borderRadius: BorderRadius.circular(radius),
+            border: Border.all(
+              color: selected ? accent : Colors.white.withValues(alpha: 0.12),
+              width: selected ? 1.5 : 1,
+            ),
+          ),
+          child: Center(
+            child: Text(
+              tab.label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: selected ? Colors.white : Colors.white.withValues(alpha: 0.78),
+                fontSize: 13.5,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 

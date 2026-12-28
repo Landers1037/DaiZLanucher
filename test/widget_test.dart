@@ -10,6 +10,27 @@ import 'package:daiz_launcher/ui/widgets/car_2d_silhouette.dart';
 import 'package:daiz_launcher/ui/widgets/music_spectrum_bar.dart';
 import 'package:daiz_launcher/ui/widgets/vinyl_turntable_cover.dart';
 
+Finder settingsPageScrollable() {
+  return find
+      .descendant(
+        of: find.byWidgetPredicate((widget) {
+          final key = widget.key;
+          return key is ValueKey<String> && key.value.startsWith('settings-tab-scroll-');
+        }),
+        matching: find.byType(Scrollable),
+      )
+      .first;
+}
+
+Future<void> openSettingsTab(WidgetTester tester, String tabKey) async {
+  final tabFinder = find.byKey(ValueKey(tabKey));
+  await tester.ensureVisible(tabFinder);
+  await tester.pump();
+  await tester.tap(tabFinder);
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 100));
+}
+
 void main() {
   group('LauncherSettingsController tests', () {
     test('loads defaults and persists settings changes', () async {
@@ -321,10 +342,12 @@ void main() {
       await tester.tap(find.text('设置'));
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.text('桌面设置'), findsOneWidget);
+      expect(find.byKey(const ValueKey('settings-tab-basic')), findsOneWidget);
+      await openSettingsTab(tester, 'settings-tab-appearance');
       await tester.scrollUntilVisible(
         find.text('桌面左侧时钟壁纸'),
         300,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: settingsPageScrollable(),
       );
       expect(find.text('桌面左侧时钟壁纸'), findsOneWidget);
       expect(find.text('海边依偎'), findsWidgets);
@@ -354,6 +377,11 @@ void main() {
 
       await tester.tap(find.text('设置'));
       await tester.pump(const Duration(milliseconds: 100));
+      await tester.scrollUntilVisible(
+        find.text('色盘自定义'),
+        180,
+        scrollable: settingsPageScrollable(),
+      );
       expect(find.text('色盘自定义'), findsOneWidget);
 
       await tester.tap(find.byKey(const ValueKey('theme-custom-color')));
@@ -401,7 +429,7 @@ void main() {
       await tester.scrollUntilVisible(
         find.byKey(const ValueKey('theme-custom-color')),
         180,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: settingsPageScrollable(),
       );
       await tester.ensureVisible(find.byKey(const ValueKey('theme-custom-color')));
       await tester.pump(const Duration(milliseconds: 100));
@@ -435,10 +463,11 @@ void main() {
 
       await tester.tap(find.text('设置'));
       await tester.pump(const Duration(milliseconds: 100));
+      await openSettingsTab(tester, 'settings-tab-appearance');
       await tester.scrollUntilVisible(
         find.text('时钟字体大小'),
         300,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: settingsPageScrollable(),
       );
       expect(find.text('时钟字体大小'), findsOneWidget);
       expect(find.text('时钟字体粗细'), findsOneWidget);
@@ -530,7 +559,7 @@ void main() {
       await tester.scrollUntilVisible(
         find.text('横向分页切换'),
         250,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: settingsPageScrollable(),
       );
       await tester.tap(find.text('横向分页切换'));
       await tester.pump(const Duration(milliseconds: 100));
@@ -564,10 +593,11 @@ void main() {
 
       await tester.tap(find.text('设置'));
       await tester.pump(const Duration(milliseconds: 100));
+      await openSettingsTab(tester, 'settings-tab-home');
       await tester.scrollUntilVisible(
         find.text('2002 保时捷 911 Turbo (996)'),
         300,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: settingsPageScrollable(),
       );
       await tester.ensureVisible(find.text('2002 保时捷 911 Turbo (996)'));
       await tester.pump(const Duration(milliseconds: 300));
@@ -597,6 +627,11 @@ void main() {
 
       await tester.tap(find.text('设置'));
       await tester.pump(const Duration(milliseconds: 100));
+      await tester.scrollUntilVisible(
+        find.text('自定义文本'),
+        180,
+        scrollable: settingsPageScrollable(),
+      );
       await tester.ensureVisible(find.text('自定义文本'));
       await tester.pump(const Duration(milliseconds: 200));
       await tester.tap(find.text('自定义文本'));
@@ -719,10 +754,11 @@ void main() {
 
       await tester.tap(find.text('设置'));
       await tester.pump(const Duration(milliseconds: 100));
+      await openSettingsTab(tester, 'settings-tab-home');
       await tester.scrollUntilVisible(
         find.text('使用 2D 车辆展示'),
         300,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: settingsPageScrollable(),
       );
       await tester.ensureVisible(find.text('使用 2D 车辆展示'));
       await tester.pump(const Duration(milliseconds: 200));
@@ -760,10 +796,11 @@ void main() {
 
       await tester.tap(find.text('设置'));
       await tester.pump(const Duration(milliseconds: 100));
+      await openSettingsTab(tester, 'settings-tab-home');
       await tester.scrollUntilVisible(
         find.byKey(const ValueKey('home-2d-silhouette-suv')),
         300,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: settingsPageScrollable(),
       );
       await tester.ensureVisible(find.byKey(const ValueKey('home-2d-silhouette-suv')));
       await tester.pump(const Duration(milliseconds: 200));
@@ -812,10 +849,11 @@ void main() {
 
       await tester.tap(find.text('设置'));
       await tester.pump(const Duration(milliseconds: 100));
+      await openSettingsTab(tester, 'settings-tab-home');
       await tester.scrollUntilVisible(
         find.byKey(const ValueKey('home-2d-palette-ice_blue')),
         300,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: settingsPageScrollable(),
       );
       await tester.ensureVisible(find.byKey(const ValueKey('home-2d-palette-ice_blue')));
       await tester.pump(const Duration(milliseconds: 200));
@@ -1132,10 +1170,12 @@ void main() {
 
       await tester.tap(find.text('设置'));
       await tester.pump(const Duration(milliseconds: 100));
+      await openSettingsTab(tester, 'settings-tab-diag');
+      await tester.pump(const Duration(milliseconds: 350));
       await tester.scrollUntilVisible(
         find.byKey(const ValueKey('open-media-diagnostics')),
         350,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: settingsPageScrollable(),
       );
       expect(find.text('媒体诊断与播控通道（酷我车机）'), findsOneWidget);
       expect(find.text('已记住有效通道：酷我车载广播'), findsOneWidget);
@@ -1503,10 +1543,11 @@ void main() {
 
       await tester.tap(find.text('设置'));
       await tester.pump(const Duration(milliseconds: 100));
+      await openSettingsTab(tester, 'settings-tab-music');
       await tester.scrollUntilVisible(
         find.text('音乐播放器与封面设置'),
         350,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: settingsPageScrollable(),
       );
       await tester.ensureVisible(find.byKey(const ValueKey('turntable-size-large')));
       await tester.pump(const Duration(milliseconds: 100));
@@ -1568,10 +1609,11 @@ void main() {
 
       await tester.tap(find.text('设置'));
       await tester.pump(const Duration(milliseconds: 100));
+      await openSettingsTab(tester, 'settings-tab-music');
       await tester.scrollUntilVisible(
         find.byKey(const ValueKey('turntable-custom-color')),
         350,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: settingsPageScrollable(),
       );
       await tester.ensureVisible(find.byKey(const ValueKey('turntable-color-pearl_white')));
       await tester.pump(const Duration(milliseconds: 100));
@@ -1789,7 +1831,7 @@ void main() {
       await tester.scrollUntilVisible(
         find.byKey(const ValueKey('corner-radius-slider')),
         250,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: settingsPageScrollable(),
       );
       await tester.ensureVisible(find.byKey(const ValueKey('corner-radius-slider')));
       await tester.pump();
@@ -1808,10 +1850,11 @@ void main() {
       expect(prefsDuringCornerDrag.getDouble('corner_radius'), closeTo(controller.cornerRadius, 0.01));
 
       // 2. 拖动背景暗度滑块
+      await openSettingsTab(tester, 'settings-tab-appearance');
       await tester.scrollUntilVisible(
         find.byKey(const ValueKey('bg-dim-slider')),
         300,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: settingsPageScrollable(),
       );
       await tester.ensureVisible(find.byKey(const ValueKey('bg-dim-slider')));
       await tester.pump();
@@ -1885,10 +1928,11 @@ void main() {
 
       await tester.tap(find.byKey(const ValueKey('dock-tab-settings')));
       await tester.pump(const Duration(milliseconds: 100));
+      await openSettingsTab(tester, 'settings-tab-appearance');
       await tester.scrollUntilVisible(
         find.text('主页时间字体大小'),
         300,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: settingsPageScrollable(),
       );
       expect(find.text('主页时间字体大小'), findsOneWidget);
       expect(find.text('主页时间字体粗细'), findsOneWidget);
@@ -2047,10 +2091,11 @@ void main() {
 
       await tester.tap(find.text('设置'));
       await tester.pump(const Duration(milliseconds: 100));
+      await openSettingsTab(tester, 'settings-tab-music');
       await tester.scrollUntilVisible(
         find.byKey(const ValueKey('player-style-spectrum')),
         350,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: settingsPageScrollable(),
       );
       await tester.ensureVisible(find.byKey(const ValueKey('player-style-spectrum')));
       await tester.pump(const Duration(milliseconds: 100));
@@ -2380,11 +2425,12 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       await tester.tap(find.text('设置'));
       await tester.pump(const Duration(milliseconds: 100));
+      await openSettingsTab(tester, 'settings-tab-music');
 
       await tester.scrollUntilVisible(
         find.byKey(const ValueKey('vinyl-artwork-vinyl_disc')),
         350,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: settingsPageScrollable(),
       );
       await tester.ensureVisible(find.byKey(const ValueKey('vinyl-artwork-vinyl_disc')));
       await tester.pump(const Duration(milliseconds: 100));
@@ -2404,7 +2450,7 @@ void main() {
       await tester.scrollUntilVisible(
         find.byKey(const ValueKey('spectrum-cover-switch')),
         200,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: settingsPageScrollable(),
       );
       await tester.ensureVisible(find.byKey(const ValueKey('spectrum-cover-switch')));
       await tester.pump(const Duration(milliseconds: 100));
@@ -2429,10 +2475,11 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       await tester.tap(find.text('设置'));
       await tester.pump(const Duration(milliseconds: 100));
+      await openSettingsTab(tester, 'settings-tab-music');
       await tester.scrollUntilVisible(
         find.byKey(const ValueKey('player-style-spectrum')),
         350,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: settingsPageScrollable(),
       );
       await tester.ensureVisible(find.byKey(const ValueKey('player-style-spectrum')));
       await tester.pump(const Duration(milliseconds: 100));
@@ -2559,10 +2606,11 @@ void main() {
 
       await tester.tap(find.byKey(const ValueKey('dock-tab-settings')));
       await tester.pump(const Duration(milliseconds: 100));
+      await openSettingsTab(tester, 'settings-tab-home');
       await tester.scrollUntilVisible(
         find.text('主页卡片设置'),
         300,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: settingsPageScrollable(),
       );
       await tester.ensureVisible(find.byKey(const ValueKey('home-card-mode-music_card')));
       await tester.pump(const Duration(milliseconds: 100));
@@ -2628,6 +2676,7 @@ void main() {
 
       await tester.tap(find.byKey(const ValueKey('dock-tab-settings')));
       await tester.pump(const Duration(milliseconds: 100));
+      await openSettingsTab(tester, 'settings-tab-home');
       await tester.ensureVisible(find.byKey(const ValueKey('home-card-mode-quick_apps')));
       await tester.pump(const Duration(milliseconds: 100));
       await tester.tap(find.byKey(const ValueKey('home-card-mode-quick_apps')));
@@ -2768,10 +2817,11 @@ void main() {
       // 到设置页切换为「车辆信息卡片」
       await tester.tap(find.byKey(const ValueKey('dock-tab-settings')));
       await tester.pump(const Duration(milliseconds: 100));
+      await openSettingsTab(tester, 'settings-tab-home');
       await tester.scrollUntilVisible(
         find.byKey(const ValueKey('home-card-mode-vehicle_card')),
         300,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: settingsPageScrollable(),
       );
       await tester.ensureVisible(find.byKey(const ValueKey('home-card-mode-vehicle_card')));
       await tester.pump(const Duration(milliseconds: 100));
@@ -2822,10 +2872,11 @@ void main() {
       // 回到设置页关闭部分车辆显示项（车速、转速、行驶里程），验证主页同步隐藏对应项
       await tester.tap(find.byKey(const ValueKey('dock-tab-settings')));
       await tester.pump(const Duration(milliseconds: 350));
+      await openSettingsTab(tester, 'settings-tab-home');
       await tester.scrollUntilVisible(
         find.byKey(const ValueKey('vehicle-card-items-panel')),
         250,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: settingsPageScrollable(),
       );
       await tester.ensureVisible(find.byKey(const ValueKey('vehicle-item-tile-speed')));
       await tester.pump(const Duration(milliseconds: 100));
@@ -2862,6 +2913,7 @@ void main() {
 
       await tester.tap(find.byKey(const ValueKey('dock-tab-settings')));
       await tester.pump(const Duration(milliseconds: 350));
+      await openSettingsTab(tester, 'settings-tab-home');
       await tester.ensureVisible(find.byKey(const ValueKey('vehicle-items-reset')));
       await tester.pump(const Duration(milliseconds: 100));
       await tester.tap(find.byKey(const ValueKey('vehicle-items-reset')));
@@ -2871,10 +2923,11 @@ void main() {
       expect(controller.vehicleShowMileage, isTrue);
 
       // 回到设置页验证 CAN 诊断面板与自定义 Action 保存
+      await openSettingsTab(tester, 'settings-tab-diag');
       await tester.scrollUntilVisible(
         find.byKey(const ValueKey('open-vehicle-diagnostics')),
         350,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: settingsPageScrollable(),
       );
       await tester.ensureVisible(find.byKey(const ValueKey('custom-can-actions-input')));
       await tester.pump(const Duration(milliseconds: 100));
@@ -3009,10 +3062,11 @@ void main() {
       // 到设置页「时钟壁纸与字体」开启桌面时钟下方车辆信息卡片
       await tester.tap(find.byKey(const ValueKey('dock-tab-settings')));
       await tester.pump(const Duration(milliseconds: 100));
+      await openSettingsTab(tester, 'settings-tab-appearance');
       await tester.scrollUntilVisible(
         find.byKey(const ValueKey('dashboard-clock-vehicle-switch')),
         280,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: settingsPageScrollable(),
       );
       await tester.ensureVisible(find.byKey(const ValueKey('dashboard-clock-vehicle-switch')));
       await tester.pump(const Duration(milliseconds: 100));
@@ -3149,10 +3203,11 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       await tester.tap(find.byKey(const ValueKey('dock-tab-settings')));
       await tester.pump(const Duration(milliseconds: 350));
+      await openSettingsTab(tester, 'settings-tab-diag');
       await tester.scrollUntilVisible(
         find.byKey(const ValueKey('diag-http-server-switch')),
         350,
-        scrollable: find.byType(Scrollable).first,
+        scrollable: settingsPageScrollable(),
       );
       await tester.ensureVisible(find.byKey(const ValueKey('diag-http-server-switch')));
       await tester.pump(const Duration(milliseconds: 100));
@@ -3172,6 +3227,44 @@ void main() {
       expect(controller.diagHttpServerEnabled, isFalse);
       expect(httpRunning, isFalse);
       expect(find.text('http://192.168.43.1:8765'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('settings tabs stay expanded on wide screens and show arrows when narrow',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.byKey(const ValueKey('dock-tab-settings')));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.byKey(const ValueKey('settings-tab-basic')), findsOneWidget);
+      expect(find.byKey(const ValueKey('settings-tab-diag')), findsOneWidget);
+      expect(find.byKey(const ValueKey('settings-tab-arrow-left')), findsNothing);
+      expect(find.byKey(const ValueKey('settings-tab-arrow-right')), findsNothing);
+
+      tester.view.physicalSize = const Size(640, 400);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.byKey(const ValueKey('settings-tab-arrow-left')), findsOneWidget);
+      expect(find.byKey(const ValueKey('settings-tab-arrow-right')), findsOneWidget);
+      expect(find.text('基础设置'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('settings-tab-arrow-right')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+
+      await openSettingsTab(tester, 'settings-tab-diag');
+      expect(find.text('媒体诊断与播控通道（酷我车机）'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   });
