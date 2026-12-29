@@ -1,3 +1,5 @@
 -keep class com.google.android.filament.** { *; }
 -keep class com.daiz.daiz_launcher.** { *; }
+-keep class com.ryanheise.audioservice.** { *; }
 -dontwarn com.google.android.filament.**
+-dontwarn com.ryanheise.audioservice.**

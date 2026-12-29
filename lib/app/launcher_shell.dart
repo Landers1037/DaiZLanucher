@@ -1,10 +1,13 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:daiz_launcher/music/builtin_music_nav.dart';
+import 'package:daiz_launcher/services/builtin_music_player.dart';
 import 'package:daiz_launcher/services/native_bridge.dart';
 import 'package:daiz_launcher/services/weather_service.dart';
 import 'package:daiz_launcher/state/launcher_settings.dart';
 import 'package:daiz_launcher/ui/pages/app_library_page.dart';
+import 'package:daiz_launcher/ui/pages/builtin_music_player_page.dart';
 import 'package:daiz_launcher/ui/pages/dashboard_page.dart';
 import 'package:daiz_launcher/ui/pages/home_3d_page.dart';
 import 'package:daiz_launcher/ui/pages/settings_page.dart';
@@ -52,6 +55,9 @@ class _LauncherShellState extends State<LauncherShell> with WidgetsBindingObserv
   bool _appForeground = true;
   bool _leftForeground = false;
   Timer? _weatherTimer;
+  MusicSource _lastMusicSource = MusicSource.kuwo;
+  String _lastProxyKey = LxDownloadProxy.ghProxyOrg.key;
+  final MediaBridge _mediaBridge = MediaBridge();
 
   LauncherTab _tabForDefaultEntry([DefaultEntryPage? page]) {
     switch (page ?? widget.settings.defaultEntryPage) {
@@ -162,6 +168,13 @@ class _LauncherShellState extends State<LauncherShell> with WidgetsBindingObserv
     ];
 
     WidgetsBinding.instance.addObserver(this);
+    _lastMusicSource = widget.settings.musicSource;
+    _lastProxyKey = widget.settings.lxDownloadProxy.key;
+    widget.settings.addListener(_onSettingsChanged);
+    if (widget.settings.useBuiltinMusic) {
+      unawaited(BuiltinMusicPlayer.instance.ensureReady(widget.settings));
+    }
+    BuiltinMusicNav.visible.addListener(_onBuiltinPlayerVisibility);
     SystemBridge.setLauncherReturnHandler(_onReturnedToLauncher);
     _restoreDiagHttpServerIfNeeded();
     _initWeather();
@@ -234,9 +247,37 @@ class _LauncherShellState extends State<LauncherShell> with WidgetsBindingObserv
     }
   }
 
+  void _onBuiltinPlayerVisibility() {
+    if (mounted) setState(() {});
+  }
+
+  void _onSettingsChanged() {
+    final next = widget.settings.musicSource;
+    if (next != _lastMusicSource) {
+      final previous = _lastMusicSource;
+      _lastMusicSource = next;
+      if (next == MusicSource.builtin) {
+        unawaited(_pauseKuwoIfPlaying());
+        unawaited(BuiltinMusicPlayer.instance.ensureReady(widget.settings));
+      } else if (previous == MusicSource.builtin) {
+        BuiltinMusicNav.close();
+        unawaited(BuiltinMusicPlayer.instance.pause());
+      }
+    }
+    final proxyKey = widget.settings.lxDownloadProxy.key;
+    if (proxyKey != _lastProxyKey) {
+      _lastProxyKey = proxyKey;
+      if (widget.settings.useBuiltinMusic) {
+        unawaited(BuiltinMusicPlayer.instance.reloadSource(widget.settings));
+      }
+    }
+  }
+
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    widget.settings.removeListener(_onSettingsChanged);
+    BuiltinMusicNav.visible.removeListener(_onBuiltinPlayerVisibility);
     SystemBridge.setLauncherReturnHandler(null);
     _weatherTimer?.cancel();
     _activeTabNotifier.dispose();
@@ -256,11 +297,22 @@ class _LauncherShellState extends State<LauncherShell> with WidgetsBindingObserv
     }
   }
 
+  Future<void> _pauseKuwoIfPlaying() async {
+    final state = await _mediaBridge.getMediaState();
+    if (state.isPlaying) {
+      await _mediaBridge.playPause();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
+        if (BuiltinMusicNav.visible.value) {
+          BuiltinMusicNav.close();
+          return;
+        }
         final defaultTab = _tabForDefaultEntry();
         if (!didPop && _activeTab != defaultTab) {
           _selectTab(defaultTab);
@@ -268,32 +320,40 @@ class _LauncherShellState extends State<LauncherShell> with WidgetsBindingObserv
       },
       child: Scaffold(
         backgroundColor: Colors.black,
-        body: SafeArea(
-          child: Row(
-            children: [
-              ListenableBuilder(
-                listenable: Listenable.merge([widget.settings, _activeTabNotifier]),
-                builder: (context, _) => LeftDock(
-                  settings: widget.settings,
-                  activeTab: _activeTabNotifier.value,
-                  onSelectTab: _selectTab,
-                  onOpenSystemSettings: _openSystemSettings,
-                ),
-              ),
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(4, 12, 12, 12),
-                  child: ValueListenableBuilder<LauncherTab>(
-                    valueListenable: _activeTabNotifier,
-                    builder: (context, activeTab, _) => IndexedStack(
-                      index: activeTab.index,
-                      children: _cachedTabPages,
+        body: Stack(
+          children: [
+            SafeArea(
+              child: Row(
+                children: [
+                  ListenableBuilder(
+                    listenable: Listenable.merge([widget.settings, _activeTabNotifier]),
+                    builder: (context, _) => LeftDock(
+                      settings: widget.settings,
+                      activeTab: _activeTabNotifier.value,
+                      onSelectTab: _selectTab,
+                      onOpenSystemSettings: _openSystemSettings,
                     ),
                   ),
-                ),
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(4, 12, 12, 12),
+                      child: ValueListenableBuilder<LauncherTab>(
+                        valueListenable: _activeTabNotifier,
+                        builder: (context, activeTab, _) => IndexedStack(
+                          index: activeTab.index,
+                          children: _cachedTabPages,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
-            ],
-          ),
+            ),
+            if (BuiltinMusicNav.visible.value)
+              Positioned.fill(
+                child: BuiltinMusicPlayerPage(settings: widget.settings),
+              ),
+          ],
         ),
       ),
     );

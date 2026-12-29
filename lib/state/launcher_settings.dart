@@ -251,6 +251,11 @@ class HomeQuickApp {
   bool get isKuwoFallback => packageName == kuwoPackage;
   bool get isBuiltin => isDashboard || isAmapFallback || isKuwoFallback;
 
+  String displayLabel(MusicSource source) {
+    if (isKuwoFallback && source == MusicSource.builtin) return '内置音乐';
+    return label;
+  }
+
   Map<String, String> toJson() => {
         'packageName': packageName,
         'label': label,
@@ -523,6 +528,60 @@ enum BackgroundPreset {
   }
 }
 
+enum MusicSource {
+  kuwo('kuwo', '车机酷我音乐', '打开并控制车机已安装的酷我音乐'),
+  builtin('builtin', '内置音乐', '使用车机内置播放器搜索并播放音乐');
+
+  const MusicSource(this.key, this.label, this.description);
+
+  final String key;
+  final String label;
+  final String description;
+
+  static MusicSource fromKey(String? key) {
+    return MusicSource.values.firstWhere(
+      (e) => e.key == key,
+      orElse: () => MusicSource.kuwo,
+    );
+  }
+}
+
+enum LxDownloadProxy {
+  ghProxyOrg(
+    'gh_proxy_org',
+    'gh-proxy.org',
+    'https://gh-proxy.org/',
+  ),
+  ghpCi(
+    'ghp_ci',
+    'ghp.ci',
+    'https://ghp.ci/',
+  ),
+  ghproxyNet(
+    'ghproxy_net',
+    'ghproxy.net',
+    'https://ghproxy.net/',
+  );
+
+  const LxDownloadProxy(this.key, this.label, this.prefix);
+
+  final String key;
+  final String label;
+  final String prefix;
+
+  static const rawLatestJsUrl =
+      'https://raw.githubusercontent.com/pdone/lx-music-source/main/allinone/latest.js';
+
+  String get latestJsUrl => '$prefix$rawLatestJsUrl';
+
+  static LxDownloadProxy fromKey(String? key) {
+    return LxDownloadProxy.values.firstWhere(
+      (e) => e.key == key,
+      orElse: () => LxDownloadProxy.ghProxyOrg,
+    );
+  }
+}
+
 enum MusicPlayerStyle {
   vinyl('vinyl', '唱片', '保留唱片机与专辑封面的经典播放器样式'),
   spectrum('spectrum', '音乐频谱', '在播放进度上方展示随音乐律动的频谱条');
@@ -725,6 +784,8 @@ class LauncherSettingsController extends ChangeNotifier {
   static const _kUseCustomTurntableColor = 'use_custom_turntable_color';
   static const _kCustomTurntableDiscColor = 'custom_turntable_disc_color';
   static const _kCustomTurntableBaseColor = 'custom_turntable_base_color';
+  static const _kMusicSource = 'music_source';
+  static const _kLxDownloadProxy = 'lx_download_proxy';
   static const _kMusicPlayerStyle = 'music_player_style';
   static const _kVinylArtworkStyle = 'vinyl_artwork_style';
   static const _kShowSpectrumCover = 'show_spectrum_cover';
@@ -796,6 +857,8 @@ class LauncherSettingsController extends ChangeNotifier {
   bool _useCustomTurntableColor = false;
   Color _customTurntableDiscColor = VinylTurntablePreset.pearlWhite.discColor;
   Color? _customTurntableBaseColor;
+  MusicSource _musicSource = MusicSource.kuwo;
+  LxDownloadProxy _lxDownloadProxy = LxDownloadProxy.ghProxyOrg;
   MusicPlayerStyle _musicPlayerStyle = MusicPlayerStyle.vinyl;
   VinylArtworkDisplayStyle _vinylArtworkStyle = VinylArtworkDisplayStyle.standard;
   bool _showSpectrumCover = false;
@@ -907,6 +970,9 @@ class LauncherSettingsController extends ChangeNotifier {
       ? (_customTurntableBaseColor ?? deriveTurntableBaseColor(_customTurntableDiscColor))
       : _turntableColorPreset.baseColor;
   Color? get customTurntableBaseColor => _customTurntableBaseColor;
+  MusicSource get musicSource => _musicSource;
+  bool get useBuiltinMusic => _musicSource == MusicSource.builtin;
+  LxDownloadProxy get lxDownloadProxy => _lxDownloadProxy;
   MusicPlayerStyle get musicPlayerStyle => _musicPlayerStyle;
   VinylArtworkDisplayStyle get vinylArtworkStyle => _vinylArtworkStyle;
   bool get showSpectrumCover => _showSpectrumCover;
@@ -1018,6 +1084,8 @@ class LauncherSettingsController extends ChangeNotifier {
     _customTurntableBaseColor = _optionalColorFromStorage(
       p.getString(_kCustomTurntableBaseColor),
     );
+    _musicSource = MusicSource.fromKey(p.getString(_kMusicSource));
+    _lxDownloadProxy = LxDownloadProxy.fromKey(p.getString(_kLxDownloadProxy));
     _musicPlayerStyle = MusicPlayerStyle.fromKey(p.getString(_kMusicPlayerStyle));
     _vinylArtworkStyle = VinylArtworkDisplayStyle.fromKey(p.getString(_kVinylArtworkStyle));
     _showSpectrumCover = p.getBool(_kShowSpectrumCover) ?? false;
@@ -1456,6 +1524,18 @@ class LauncherSettingsController extends ChangeNotifier {
     );
     await _writeOptionalColor(_kCustomTurntableBaseColor, _customTurntableBaseColor);
     await _prefs?.setBool(_kUseCustomTurntableColor, true);
+    notifyListeners();
+  }
+
+  Future<void> setMusicSource(MusicSource source) async {
+    _musicSource = source;
+    await _prefs?.setString(_kMusicSource, source.key);
+    notifyListeners();
+  }
+
+  Future<void> setLxDownloadProxy(LxDownloadProxy proxy) async {
+    _lxDownloadProxy = proxy;
+    await _prefs?.setString(_kLxDownloadProxy, proxy.key);
     notifyListeners();
   }
 

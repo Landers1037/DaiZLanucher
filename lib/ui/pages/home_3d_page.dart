@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:daiz_launcher/music/builtin_music_nav.dart';
 import 'package:daiz_launcher/services/native_bridge.dart';
 import 'package:daiz_launcher/services/weather_service.dart';
 import 'package:daiz_launcher/state/launcher_settings.dart';
@@ -195,6 +196,10 @@ class _Home3dPageState extends State<Home3dPage> with WidgetsBindingObserver {
       return;
     }
     if (app.isKuwoFallback) {
+      if (widget.settings.useBuiltinMusic) {
+        BuiltinMusicNav.open();
+        return;
+      }
       await _launchFirstAvailable(
         const ['cn.kuwo.kwmusiccas', 'cn.kuwo.kwmusiccar', 'cn.kuwo.player', 'cn.kuwo.music'],
         app.label,
@@ -319,7 +324,7 @@ class _Home3dPageState extends State<Home3dPage> with WidgetsBindingObserver {
             settings: settings,
             icon: _quickAppIcon(app),
             iconPath: app.isBuiltin ? null : _appIconPaths[app.packageName],
-            label: app.label,
+            label: app.displayLabel(settings.musicSource),
             accentHighlight: app.isDashboard,
             onTap: () => _openQuickApp(app),
           ),

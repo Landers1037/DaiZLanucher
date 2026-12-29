@@ -1,6 +1,11 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:daiz_launcher/music/builtin_media_state.dart';
+import 'package:daiz_launcher/music/builtin_music_nav.dart';
+import 'package:daiz_launcher/music/music_cover.dart';
+import 'package:daiz_launcher/services/builtin_music_player.dart';
 import 'package:daiz_launcher/services/native_bridge.dart';
 import 'package:daiz_launcher/state/launcher_settings.dart';
 import 'package:daiz_launcher/ui/widgets/launcher_ui.dart';
@@ -39,6 +44,10 @@ class _HomeMusicCardState extends State<HomeMusicCard> with WidgetsBindingObserv
   DateTime? _optimisticUntil;
   bool _spectrumCaptureActive = false;
   int _spectrumCaptureEpoch = 0;
+  String _builtinCoverUrl = '';
+  Uint8List? _builtinCoverBytes;
+
+  bool get _useBuiltinMusic => widget.settings.useBuiltinMusic;
 
   bool get _effectiveIsPlaying {
     final until = _optimisticUntil;
@@ -58,6 +67,7 @@ class _HomeMusicCardState extends State<HomeMusicCard> with WidgetsBindingObserv
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     widget.settings.addListener(_onSettingsChanged);
+    BuiltinMusicPlayer.instance.addListener(_onBuiltinPlayerChanged);
     _initMedia();
     _syncPollTimer();
     _syncSpectrumCapture();
@@ -66,6 +76,46 @@ class _HomeMusicCardState extends State<HomeMusicCard> with WidgetsBindingObserv
   void _onSettingsChanged() {
     _syncArtworkConfigIfNeeded();
     _syncSpectrumCapture();
+    if (_useBuiltinMusic) {
+      unawaited(BuiltinMusicPlayer.instance.ensureReady(widget.settings));
+      _applyBuiltinSnapshot();
+    } else {
+      unawaited(_refreshMediaState());
+    }
+    if (mounted && widget.isVisible) setState(() {});
+  }
+
+  void _onBuiltinPlayerChanged() {
+    if (!_useBuiltinMusic || !mounted) return;
+    if (!widget.isVisible) {
+      _applyBuiltinSnapshot();
+      return;
+    }
+    setState(_applyBuiltinSnapshot);
+  }
+
+  void _applyBuiltinSnapshot() {
+    final snapshot = BuiltinMusicPlayer.instance.snapshot;
+    final coverUrl = snapshot.song?.coverUrl ?? '';
+    if (coverUrl != _builtinCoverUrl) {
+      _builtinCoverUrl = coverUrl;
+      _builtinCoverBytes = null;
+      unawaited(_loadBuiltinCover(coverUrl));
+    }
+    _applyMediaState(
+      mediaStateFromBuiltinSnapshot(snapshot, artworkBytes: _builtinCoverBytes),
+    );
+  }
+
+  Future<void> _loadBuiltinCover(String url) async {
+    final bytes = await loadMusicCoverBytes(url);
+    if (!mounted || url != _builtinCoverUrl) return;
+    _builtinCoverBytes = bytes;
+    if (!widget.isVisible) {
+      _applyBuiltinSnapshot();
+      return;
+    }
+    setState(_applyBuiltinSnapshot);
   }
 
   Future<void> _syncArtworkConfigIfNeeded() async {
@@ -86,7 +136,7 @@ class _HomeMusicCardState extends State<HomeMusicCard> with WidgetsBindingObserv
       await _refreshMediaState();
     }
     _mediaSub = _mediaBridge.stream.listen((state) {
-      if (!mounted) return;
+      if (!mounted || _useBuiltinMusic) return;
       if (!widget.isVisible) {
         _applyMediaState(state);
         return;
@@ -115,6 +165,15 @@ class _HomeMusicCardState extends State<HomeMusicCard> with WidgetsBindingObserv
   }
 
   Future<void> _refreshMediaState() async {
+    if (_useBuiltinMusic) {
+      if (!mounted) return;
+      if (!widget.isVisible) {
+        _applyBuiltinSnapshot();
+        return;
+      }
+      setState(_applyBuiltinSnapshot);
+      return;
+    }
     final latest = await _mediaBridge.getMediaState();
     if (!mounted) return;
     if (!widget.isVisible) {
@@ -178,6 +237,10 @@ class _HomeMusicCardState extends State<HomeMusicCard> with WidgetsBindingObserv
   }
 
   Future<void> _handlePlayPauseTap() async {
+    if (_useBuiltinMusic) {
+      await BuiltinMusicPlayer.instance.playPause();
+      return;
+    }
     final targetPlaying = !_effectiveIsPlaying;
     setState(() {
       _optimisticIsPlaying = targetPlaying;
@@ -199,6 +262,14 @@ class _HomeMusicCardState extends State<HomeMusicCard> with WidgetsBindingObserv
   }
 
   Future<void> _handleSkipTap({required bool next}) async {
+    if (_useBuiltinMusic) {
+      if (next) {
+        await BuiltinMusicPlayer.instance.playNext();
+      } else {
+        await BuiltinMusicPlayer.instance.playPrevious();
+      }
+      return;
+    }
     _scheduleCommandFollowUpRefresh(
       firstDelay: const Duration(milliseconds: 400),
       secondDelay: const Duration(milliseconds: 1000),
@@ -211,6 +282,10 @@ class _HomeMusicCardState extends State<HomeMusicCard> with WidgetsBindingObserv
   }
 
   Future<void> _openPlayer() async {
+    if (_useBuiltinMusic) {
+      BuiltinMusicNav.open();
+      return;
+    }
     final ok = await _mediaBridge.openPlayer();
     if (!ok && mounted) {
       showLauncherSnackBar(context,
@@ -263,6 +338,7 @@ class _HomeMusicCardState extends State<HomeMusicCard> with WidgetsBindingObserv
   @override
   void dispose() {
     widget.settings.removeListener(_onSettingsChanged);
+    BuiltinMusicPlayer.instance.removeListener(_onBuiltinPlayerChanged);
     WidgetsBinding.instance.removeObserver(this);
     _pollTimer?.cancel();
     _deferredRefreshTimer?.cancel();
@@ -277,6 +353,7 @@ class _HomeMusicCardState extends State<HomeMusicCard> with WidgetsBindingObserv
 
   String _titleText() {
     if (_media.title.isNotEmpty) return _media.title;
+    if (_useBuiltinMusic) return '内置音乐';
     return _effectiveIsPlaying ? '正在播放' : '等待音乐播放';
   }
 
@@ -312,7 +389,6 @@ class _HomeMusicCardState extends State<HomeMusicCard> with WidgetsBindingObserv
             border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
           ),
           child: Row(
-            mainAxisSize: MainAxisSize.min,
             children: [
               InkWell(
                 key: const ValueKey('home-music-card-open'),
@@ -326,8 +402,7 @@ class _HomeMusicCardState extends State<HomeMusicCard> with WidgetsBindingObserv
                 ),
               ),
               const SizedBox(width: 10),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 188),
+              Expanded(
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   mainAxisSize: MainAxisSize.min,

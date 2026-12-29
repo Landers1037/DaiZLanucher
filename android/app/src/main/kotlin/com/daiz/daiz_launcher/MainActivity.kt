@@ -13,13 +13,21 @@ import com.daiz.daiz_launcher.media.CarMediaNotificationService
 import com.daiz.daiz_launcher.network.DiagHttpFileServer
 import com.daiz.daiz_launcher.network.WifiStatusMonitor
 import com.daiz.daiz_launcher.vehicle.CanBusMonitor
-import io.flutter.embedding.android.FlutterActivity
+import com.ryanheise.audioservice.AudioServiceActivity
+import com.ryanheise.audioservice.AudioServicePlugin
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import java.util.concurrent.Executors
 
-class MainActivity : FlutterActivity() {
+class MainActivity : AudioServiceActivity() {
+    override fun getCachedEngineId(): String {
+        AudioServicePlugin.getFlutterEngine(this)
+        return AudioServicePlugin.getFlutterEngineId()
+    }
+
+    override fun shouldDestroyEngineWithHost(): Boolean = false
+
 
     companion object {
         private const val REQ_PICK_WALLPAPER = 4101

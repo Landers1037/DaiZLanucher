@@ -1,8 +1,18 @@
+import 'dart:io';
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:daiz_launcher/main.dart';
+import 'package:daiz_launcher/music/builtin_music_nav.dart';
+import 'package:daiz_launcher/music/music_models.dart';
+import 'package:daiz_launcher/music/music_play_mode.dart';
+import 'package:daiz_launcher/services/music_cache_store.dart';
+import 'package:daiz_launcher/services/music_history_store.dart';
+import 'package:daiz_launcher/services/music_playlist_store.dart';
+import 'package:daiz_launcher/services/music_url_resolver.dart';
 import 'package:daiz_launcher/services/native_bridge.dart';
 import 'package:daiz_launcher/services/weather_service.dart';
 import 'package:daiz_launcher/state/launcher_settings.dart';
@@ -77,6 +87,9 @@ void main() {
       expect(controller.turntableColorPreset, VinylTurntablePreset.pearlWhite);
       expect(controller.useCustomTurntableColor, isFalse);
       expect(controller.turntableDiscColor, VinylTurntablePreset.pearlWhite.discColor);
+      expect(controller.musicSource, MusicSource.kuwo);
+      expect(controller.useBuiltinMusic, isFalse);
+      expect(controller.lxDownloadProxy, LxDownloadProxy.ghProxyOrg);
       expect(controller.musicPlayerStyle, MusicPlayerStyle.vinyl);
       expect(controller.vinylArtworkStyle, VinylArtworkDisplayStyle.standard);
       expect(controller.showSpectrumCover, isFalse);
@@ -119,6 +132,8 @@ void main() {
       await controller.setVinylArtworkStyle(VinylArtworkDisplayStyle.fullscreen);
       await controller.setShowSpectrumCover(true);
       await controller.setSpectrumColorPreset(SpectrumColorPreset.neonCyanPurple);
+      await controller.setMusicSource(MusicSource.builtin);
+      await controller.setLxDownloadProxy(LxDownloadProxy.ghpCi);
 
       final reloaded = LauncherSettingsController();
       await reloaded.load();
@@ -161,6 +176,9 @@ void main() {
       expect(reloaded.turntableCoverSize, TurntableCoverSize.large);
       expect(reloaded.turntableColorPreset, VinylTurntablePreset.obsidianBlack);
       expect(reloaded.useCustomTurntableColor, isFalse);
+      expect(reloaded.musicSource, MusicSource.builtin);
+      expect(reloaded.useBuiltinMusic, isTrue);
+      expect(reloaded.lxDownloadProxy, LxDownloadProxy.ghpCi);
       expect(reloaded.musicPlayerStyle, MusicPlayerStyle.spectrum);
       expect(reloaded.vinylArtworkStyle, VinylArtworkDisplayStyle.fullscreen);
       expect(reloaded.showSpectrumCover, isTrue);
@@ -398,6 +416,7 @@ void main() {
       await tester.tap(find.text('桌面'));
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.text('媒体播放 · 待机'), findsOneWidget);
+      expect(find.text('打开酷我'), findsOneWidget);
       expect(find.byTooltip('配置时钟壁纸'), findsOneWidget);
       expect(find.byKey(const ValueKey('clock-wallpaper-default')), findsWidgets);
 
@@ -3838,6 +3857,267 @@ void main() {
       expect(snackBar.animation?.status, AnimationStatus.completed);
       expect(snackBar.animation?.value, 1.0);
       expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('Builtin music source tests', () {
+    tearDown(() {
+      BuiltinMusicNav.close();
+    });
+
+    test('playlist store always keeps 喜欢 and can create custom playlists', () async {
+      final dir = await Directory.systemTemp.createTemp('builtin_music_playlist');
+      addTearDown(() async {
+        if (await dir.exists()) await dir.delete(recursive: true);
+      });
+      final store = MusicPlaylistStore(
+        storageFile: File('${dir.path}${Platform.pathSeparator}playlists.json'),
+      );
+      await store.load();
+      expect(store.playlists, isNotEmpty);
+      expect(store.liked.id, MusicPlaylist.likedId);
+      expect(store.liked.name, '喜欢');
+      expect(store.hasCustomPlaylists, isFalse);
+
+      const song = MusicSong(
+        source: 'kw',
+        id: '1',
+        name: '晴天',
+        singer: '周杰伦',
+      );
+      await store.toggleLiked(song);
+      expect(store.isLiked(song), isTrue);
+
+      await store.createPlaylist('驾车');
+      expect(store.hasCustomPlaylists, isTrue);
+      expect(store.playlists.any((item) => item.name == '驾车'), isTrue);
+    });
+
+    test('history store keeps recent songs and last playback session', () async {
+      final dir = await Directory.systemTemp.createTemp('builtin_music_history');
+      addTearDown(() async {
+        if (await dir.exists()) await dir.delete(recursive: true);
+      });
+      final store = MusicHistoryStore(
+        recentFile: File('${dir.path}${Platform.pathSeparator}recent.json'),
+        sessionFile: File('${dir.path}${Platform.pathSeparator}session.json'),
+      );
+      await store.load();
+      const first = MusicSong(source: 'kw', id: '1', name: '晴天', singer: '周杰伦');
+      const second = MusicSong(source: 'wy', id: '2', name: '七里香', singer: '周杰伦');
+      await store.addRecent(first);
+      await store.addRecent(second);
+      await store.addRecent(first);
+      await store.saveSession(
+        const MusicPlaybackSession(
+          current: first,
+          queue: [first, second],
+          queueIndex: 0,
+          positionMs: 32000,
+          durationMs: 269000,
+        ),
+      );
+
+      final reloaded = MusicHistoryStore(
+        recentFile: File('${dir.path}${Platform.pathSeparator}recent.json'),
+        sessionFile: File('${dir.path}${Platform.pathSeparator}session.json'),
+      );
+      await reloaded.load();
+      expect(reloaded.recent.map((song) => song.name).toList(), ['晴天', '七里香']);
+      expect(reloaded.session.current?.name, '晴天');
+      expect(reloaded.session.positionMs, 32000);
+      expect(reloaded.session.queue.length, 2);
+    });
+
+    test('url resolver rejects known kuwo placeholder clips', () {
+      final resolver = MusicUrlResolver();
+      expect(
+        resolver.isLikelyStub(totalBytes: 181521, durationMs: 269000),
+        isTrue,
+      );
+      expect(
+        resolver.isLikelyStub(totalBytes: 101273, durationMs: 175000),
+        isTrue,
+      );
+      expect(
+        resolver.isLikelyStub(totalBytes: 2809795, durationMs: 175000),
+        isFalse,
+      );
+    });
+
+    test('cache store evicts oldest files after exceeding the size limit', () async {
+      final dir = await Directory.systemTemp.createTemp('builtin_music_cache');
+      addTearDown(() async {
+        if (await dir.exists()) await dir.delete(recursive: true);
+      });
+      final store = MusicCacheStore(maxBytes: 12, rootDirectory: dir);
+      final older = File('${dir.path}${Platform.pathSeparator}old.audio');
+      final newer = File('${dir.path}${Platform.pathSeparator}new.audio');
+      await older.writeAsBytes(List<int>.filled(8, 1));
+      await newer.writeAsBytes(List<int>.filled(8, 2));
+      await older.setLastModified(DateTime.now().subtract(const Duration(minutes: 5)));
+      await newer.setLastModified(DateTime.now());
+      store.markPlaying(newer.path);
+
+      await store.evictIfNeeded();
+
+      expect(await older.exists(), isFalse);
+      expect(await newer.exists(), isTrue);
+      expect(await store.currentBytes(), lessThanOrEqualTo(12));
+    });
+
+    test('play mode cycles sequential shuffle and repeat one', () {
+      expect(BuiltinPlayMode.sequential.next, BuiltinPlayMode.shuffle);
+      expect(BuiltinPlayMode.shuffle.next, BuiltinPlayMode.repeatOne);
+      expect(BuiltinPlayMode.repeatOne.next, BuiltinPlayMode.sequential);
+      expect(BuiltinPlayMode.fromStorage('shuffle'), BuiltinPlayMode.shuffle);
+      expect(BuiltinPlayMode.fromStorage('unknown'), BuiltinPlayMode.sequential);
+      expect(nextSequentialIndex(2, 3), 0);
+      expect(previousSequentialIndex(0, 3), 2);
+    });
+
+    test('shuffle cursor walks every song before reshuffling', () {
+      final cursor = BuiltinShuffleCursor();
+      cursor.rebuild(length: 4, currentIndex: 1, random: Random(7));
+      expect(cursor.order.first, 1);
+      expect(cursor.order.toSet(), {0, 1, 2, 3});
+
+      final seen = <int>{1};
+      var current = 1;
+      for (var i = 0; i < 3; i++) {
+        current = cursor.next(length: 4, currentIndex: current, random: Random(7));
+        seen.add(current);
+      }
+      expect(seen, {0, 1, 2, 3});
+      final previous = cursor.previous(length: 4, currentIndex: current, random: Random(7));
+      expect(previous, isNot(current));
+    });
+
+    test('cache store finds existing files saved with audio extensions', () async {
+      final dir = await Directory.systemTemp.createTemp('builtin_music_cache_ext');
+      addTearDown(() async {
+        if (await dir.exists()) await dir.delete(recursive: true);
+      });
+      const song = MusicSong(source: 'wy', id: '28403111', name: 'Demons', singer: 'Imagine Dragons');
+      final store = MusicCacheStore(rootDirectory: dir);
+      final file = await store.cacheFile(song, '128k', ext: 'mp3');
+      await file.writeAsBytes(List<int>.filled(16, 1));
+
+      final found = await store.existingFile(song, '128k');
+      expect(found, isNotNull);
+      expect(found!.path.endsWith('.mp3'), isTrue);
+    });
+
+    testWidgets('builtin music source switches dashboard and home open entry',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      const mediaChannel = MethodChannel('daiz_launcher/media');
+      var openPlayerCalls = 0;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(mediaChannel, (call) async {
+        if (call.method == 'getMediaState') {
+          return <String, Object?>{
+            'hasPermission': true,
+            'connected': false,
+            'hasActiveMedia': false,
+            'isKuwo': false,
+            'packageName': '',
+            'appName': '',
+            'title': '',
+            'artist': '',
+            'album': '',
+            'lyricHint': '',
+            'isPlaying': false,
+            'durationMs': 0,
+            'positionMs': 0,
+            'artworkBase64': null,
+          };
+        }
+        if (call.method == 'setArtworkFetchConfig') return true;
+        if (call.method == 'openPlayer') {
+          openPlayerCalls += 1;
+          return true;
+        }
+        if (call.method == 'playPause') return true;
+        if (call.method == 'startSpectrumCapture') return false;
+        if (call.method == 'stopSpectrumCapture') return true;
+        return null;
+      });
+      addTearDown(() {
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(mediaChannel, null);
+      });
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+      await controller.setHomeCardVisible(HomeBottomCardMode.musicCard, true);
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('酷我音乐'), findsWidgets);
+
+      await tester.tap(find.byKey(const ValueKey('dock-tab-dashboard')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('打开酷我'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('dock-tab-settings')));
+      await tester.pump(const Duration(milliseconds: 100));
+      await openSettingsTab(tester, 'settings-tab-basic');
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('music-source-builtin')),
+        240,
+        scrollable: settingsPageScrollable(),
+      );
+      await tester.tap(find.byKey(const ValueKey('music-source-builtin')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.musicSource, MusicSource.builtin);
+      expect(find.byKey(const ValueKey('lx-download-proxy-gh_proxy_org')), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('lx-download-proxy-ghproxy_net')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.lxDownloadProxy, LxDownloadProxy.ghproxyNet);
+
+      await tester.tap(find.byKey(const ValueKey('dock-tab-dashboard')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('打开音乐'), findsOneWidget);
+      expect(find.text('打开酷我'), findsNothing);
+      expect(find.text('内置音乐 · 待机'), findsOneWidget);
+
+      await tester.tap(find.text('打开音乐'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(openPlayerCalls, 0);
+      expect(find.byKey(const ValueKey('builtin-music-close')), findsOneWidget);
+      expect(find.text('搜索网易云 / QQ / 酷我'), findsOneWidget);
+      expect(find.text('最近播放'), findsOneWidget);
+      expect(find.byKey(const ValueKey('builtin-music-play-mode')), findsOneWidget);
+      expect(find.byTooltip('顺序播放'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('builtin-music-play-mode')));
+      await tester.pump();
+      expect(find.byTooltip('随机播放'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('builtin-music-play-mode')));
+      await tester.pump();
+      expect(find.byTooltip('循环单首'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('builtin-music-play-mode')));
+      await tester.pump();
+      expect(find.byTooltip('顺序播放'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('builtin-music-close')));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('builtin-music-close')), findsNothing);
+
+      await tester.tap(find.byKey(const ValueKey('dock-tab-home')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('内置音乐'), findsWidgets);
+      await tester.tap(find.byKey(const ValueKey('home-music-card-open')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(openPlayerCalls, 0);
+      expect(find.byKey(const ValueKey('builtin-music-search-field')), findsOneWidget);
     });
   });
 }

@@ -1,5 +1,10 @@
 import 'dart:async';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:daiz_launcher/music/builtin_media_state.dart';
+import 'package:daiz_launcher/music/builtin_music_nav.dart';
+import 'package:daiz_launcher/music/music_cover.dart';
+import 'package:daiz_launcher/services/builtin_music_player.dart';
 import 'package:daiz_launcher/services/native_bridge.dart';
 import 'package:daiz_launcher/services/weather_service.dart';
 import 'package:daiz_launcher/state/launcher_settings.dart';
@@ -54,12 +59,17 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
   DateTime? _optimisticUntil;
   bool _spectrumCaptureActive = false;
   int _spectrumCaptureEpoch = 0;
+  String _builtinCoverUrl = '';
+  Uint8List? _builtinCoverBytes;
+
+  bool get _useBuiltinMusic => widget.settings.useBuiltinMusic;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     widget.settings.addListener(_onSettingsChanged);
+    BuiltinMusicPlayer.instance.addListener(_onBuiltinPlayerChanged);
     _initMedia();
     _syncClockTimer();
     _syncSpectrumCapture();
@@ -137,6 +147,46 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
   void _onSettingsChanged() {
     _syncArtworkConfigIfNeeded();
     _syncSpectrumCapture();
+    if (_useBuiltinMusic) {
+      unawaited(BuiltinMusicPlayer.instance.ensureReady(widget.settings));
+      _applyBuiltinSnapshot();
+    } else {
+      unawaited(_refreshMediaState());
+    }
+    if (mounted && widget.isVisible) setState(() {});
+  }
+
+  void _onBuiltinPlayerChanged() {
+    if (!_useBuiltinMusic || !mounted) return;
+    if (!widget.isVisible) {
+      _applyBuiltinSnapshot();
+      return;
+    }
+    setState(_applyBuiltinSnapshot);
+  }
+
+  void _applyBuiltinSnapshot() {
+    final snapshot = BuiltinMusicPlayer.instance.snapshot;
+    final coverUrl = snapshot.song?.coverUrl ?? '';
+    if (coverUrl != _builtinCoverUrl) {
+      _builtinCoverUrl = coverUrl;
+      _builtinCoverBytes = null;
+      unawaited(_loadBuiltinCover(coverUrl));
+    }
+    _applyMediaState(
+      mediaStateFromBuiltinSnapshot(snapshot, artworkBytes: _builtinCoverBytes),
+    );
+  }
+
+  Future<void> _loadBuiltinCover(String url) async {
+    final bytes = await loadMusicCoverBytes(url);
+    if (!mounted || url != _builtinCoverUrl) return;
+    _builtinCoverBytes = bytes;
+    if (!widget.isVisible) {
+      _applyBuiltinSnapshot();
+      return;
+    }
+    setState(_applyBuiltinSnapshot);
   }
 
   bool get _shouldCaptureSpectrum =>
@@ -181,7 +231,7 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
       await _refreshMediaState();
     }
     _mediaSub = _mediaBridge.stream.listen((state) {
-      if (!mounted) return;
+      if (!mounted || _useBuiltinMusic) return;
       if (!widget.isVisible) {
         _applyMediaState(state);
         return;
@@ -193,6 +243,15 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
   }
 
   Future<void> _refreshMediaState() async {
+    if (_useBuiltinMusic) {
+      if (!mounted) return;
+      if (!widget.isVisible) {
+        _applyBuiltinSnapshot();
+        return;
+      }
+      setState(_applyBuiltinSnapshot);
+      return;
+    }
     final latest = await _mediaBridge.getMediaState();
     if (!mounted) return;
     if (!widget.isVisible) {
@@ -223,6 +282,10 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
   }
 
   Future<void> _handlePlayPauseTap() async {
+    if (_useBuiltinMusic) {
+      await BuiltinMusicPlayer.instance.playPause();
+      return;
+    }
     final targetPlaying = !_effectiveIsPlaying;
     setState(() {
       _optimisticIsPlaying = targetPlaying;
@@ -244,6 +307,14 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
   }
 
   Future<void> _handleSkipTap({required bool next}) async {
+    if (_useBuiltinMusic) {
+      if (next) {
+        await BuiltinMusicPlayer.instance.playNext();
+      } else {
+        await BuiltinMusicPlayer.instance.playPrevious();
+      }
+      return;
+    }
     _scheduleCommandFollowUpRefresh(
       firstDelay: const Duration(milliseconds: 400),
       secondDelay: const Duration(milliseconds: 1000),
@@ -312,6 +383,7 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
   @override
   void dispose() {
     widget.settings.removeListener(_onSettingsChanged);
+    BuiltinMusicPlayer.instance.removeListener(_onBuiltinPlayerChanged);
     WidgetsBinding.instance.removeObserver(this);
     _permissionRefreshTimer?.cancel();
     _deferredRefreshTimer?.cancel();
@@ -699,7 +771,7 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                 decoration: BoxDecoration(
-                  color: (_media.isKuwo ? accent : Colors.white).withValues(alpha: 0.16),
+                  color: ((_useBuiltinMusic || _media.isKuwo) ? accent : Colors.white).withValues(alpha: 0.16),
                   borderRadius: BorderRadius.circular(20),
                 ),
                 child: Row(
@@ -708,17 +780,19 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
                     Icon(
                       Icons.graphic_eq_rounded,
                       size: 16,
-                      color: _media.isKuwo ? accent : Colors.white70,
+                      color: (_useBuiltinMusic || _media.isKuwo) ? accent : Colors.white70,
                     ),
                     const SizedBox(width: 6),
                     Text(
-                      _media.hasActiveMedia
-                          ? (_media.isKuwo
-                              ? '酷我音乐'
-                              : (_media.appName.isNotEmpty ? _media.appName : '媒体播放'))
-                          : '媒体播放 · 待机',
+                      _useBuiltinMusic
+                          ? (_media.hasActiveMedia ? '内置音乐' : '内置音乐 · 待机')
+                          : (_media.hasActiveMedia
+                              ? (_media.isKuwo
+                                  ? '酷我音乐'
+                                  : (_media.appName.isNotEmpty ? _media.appName : '媒体播放'))
+                              : '媒体播放 · 待机'),
                       style: TextStyle(
-                        color: _media.isKuwo ? accent : Colors.white,
+                        color: (_useBuiltinMusic || _media.isKuwo) ? accent : Colors.white,
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
                       ),
@@ -732,14 +806,23 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
                   visualDensity: VisualDensity.compact,
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 ),
-                onPressed: () => _mediaBridge.openPlayer(),
+                onPressed: () {
+                  if (_useBuiltinMusic) {
+                    BuiltinMusicNav.open();
+                  } else {
+                    _mediaBridge.openPlayer();
+                  }
+                },
                 icon: Icon(Icons.open_in_new_rounded, size: 16, color: accent),
-                label: Text('打开酷我', style: TextStyle(color: accent, fontSize: 13)),
+                label: Text(
+                  _useBuiltinMusic ? '打开音乐' : '打开酷我',
+                  style: TextStyle(color: accent, fontSize: 13),
+                ),
               ),
             ],
           ),
 
-          if (!_media.hasPermission) ...[
+          if (!_useBuiltinMusic && !_media.hasPermission) ...[
             const SizedBox(height: 8),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),

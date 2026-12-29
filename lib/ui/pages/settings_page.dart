@@ -457,6 +457,7 @@ class _SettingsPageState extends State<SettingsPage> {
       case _SettingsTab.basic:
         return [
           (_) => _buildDefaultEntryCard(s, accent),
+          (_) => _buildMusicSourceCard(s, accent),
           (_) => _buildThemeAndCornerCard(s, accent),
           (_) => _buildWeatherCard(s, accent),
           (_) => _buildAppLibraryLayoutCard(s, accent),
@@ -621,6 +622,135 @@ class _SettingsPageState extends State<SettingsPage> {
               );
             }).toList(),
           ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMusicSourceCard(LauncherSettingsController s, Color accent) {
+    return CarSurfaceCard(
+      settings: s,
+      enableBlur: false,
+      clipBehavior: Clip.none,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _SectionTitle(icon: Icons.library_music_rounded, title: '音乐来源', accent: accent),
+          const SizedBox(height: 8),
+          Text(
+            '默认使用车机酷我音乐。选择内置音乐后，打开入口、主页和桌面播控都会切到内置播放器。',
+            style: TextStyle(color: Colors.white.withValues(alpha: 0.68), fontSize: 12.5),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: MusicSource.values.map((source) {
+              final selected = source == s.musicSource;
+              final isLast = source == MusicSource.values.last;
+              return Expanded(
+                child: Padding(
+                  padding: EdgeInsets.only(right: isLast ? 0 : 10),
+                  child: InkWell(
+                    key: ValueKey('music-source-${source.key}'),
+                    onTap: () => s.setMusicSource(source),
+                    borderRadius: BorderRadius.circular(s.cornerRadius),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                      decoration: BoxDecoration(
+                        color: selected
+                            ? accent.withValues(alpha: 0.18)
+                            : Colors.white.withValues(alpha: 0.05),
+                        borderRadius: BorderRadius.circular(s.cornerRadius),
+                        border: Border.all(
+                          color: selected ? accent : Colors.white.withValues(alpha: 0.12),
+                          width: selected ? 1.5 : 1,
+                        ),
+                      ),
+                      child: Column(
+                        children: [
+                          Icon(
+                            source == MusicSource.kuwo
+                                ? Icons.album_rounded
+                                : Icons.library_music_rounded,
+                            color: selected ? accent : Colors.white60,
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            source.label,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                              fontSize: 14,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            source.description,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: Colors.white.withValues(alpha: 0.62),
+                              fontSize: 11.5,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+          if (s.useBuiltinMusic) ...[
+            const SizedBox(height: 16),
+            const Text(
+              '音源下载代理',
+              style: TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              '用于下载 LX 整合音源脚本。当前代理不可用时，可改选另外两个。',
+              style: TextStyle(color: Colors.white.withValues(alpha: 0.68), fontSize: 12.5),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: LxDownloadProxy.values.map((proxy) {
+                final selected = proxy == s.lxDownloadProxy;
+                final isLast = proxy == LxDownloadProxy.values.last;
+                return Expanded(
+                  child: Padding(
+                    padding: EdgeInsets.only(right: isLast ? 0 : 10),
+                    child: InkWell(
+                      key: ValueKey('lx-download-proxy-${proxy.key}'),
+                      onTap: () => s.setLxDownloadProxy(proxy),
+                      borderRadius: BorderRadius.circular(s.cornerRadius),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+                        decoration: BoxDecoration(
+                          color: selected
+                              ? accent.withValues(alpha: 0.18)
+                              : Colors.white.withValues(alpha: 0.05),
+                          borderRadius: BorderRadius.circular(s.cornerRadius),
+                          border: Border.all(
+                            color: selected ? accent : Colors.white.withValues(alpha: 0.12),
+                            width: selected ? 1.5 : 1,
+                          ),
+                        ),
+                        child: Text(
+                          proxy.label,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                            fontSize: 13,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+          ],
         ],
       ),
     );

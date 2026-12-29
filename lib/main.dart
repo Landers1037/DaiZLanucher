@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:daiz_launcher/app/launcher_shell.dart';
+import 'package:daiz_launcher/services/builtin_music_player.dart';
 import 'package:daiz_launcher/state/launcher_settings.dart';
 import 'package:daiz_launcher/ui/widgets/launcher_ui.dart';
 
@@ -10,6 +11,7 @@ Future<void> main() async {
 
   final settings = LauncherSettingsController();
   await settings.load();
+  await initBuiltinAudioService();
 
   runApp(DaiZLauncherApp(settings: settings));
 }
