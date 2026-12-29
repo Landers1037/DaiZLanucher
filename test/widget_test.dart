@@ -3295,6 +3295,32 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('home music and vehicle cards stay bottom aligned with wifi on compact screen',
+        (tester) async {
+      tester.view.physicalSize = const Size(800, 400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+      await controller.setHomeCardVisible(HomeBottomCardMode.quickApps, false);
+      await controller.setHomeCardVisible(HomeBottomCardMode.musicCard, true);
+      await controller.setHomeCardVisible(HomeBottomCardMode.vehicleCard, true);
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final wifi = tester.getRect(find.byKey(const ValueKey('home-wifi-status')));
+      final music = tester.getRect(find.byKey(const ValueKey('home-music-card')));
+      final vehicle = tester.getRect(find.byKey(const ValueKey('home-vehicle-card')));
+      expect(music.bottom, closeTo(wifi.bottom, 1));
+      expect(vehicle.bottom, closeTo(wifi.bottom, 1));
+      expect(music.top, closeTo(vehicle.top, 1));
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('settings can customize up to 4 home quick apps from the app list',
         (tester) async {
       tester.view.physicalSize = const Size(1280, 720);

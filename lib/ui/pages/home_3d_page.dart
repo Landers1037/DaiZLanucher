@@ -33,9 +33,6 @@ class Home3dPage extends StatefulWidget {
 
 class _Home3dPageState extends State<Home3dPage> with WidgetsBindingObserver {
   static const double _defaultHomeMediaCardHeight = 122;
-  static const double _wifiReserveWidth = 48;
-  static const double _musicPreferredWidth = 328;
-  static const double _vehiclePreferredWidth = 324;
 
   final GlobalKey<Car3dViewportState> _viewportKey = GlobalKey<Car3dViewportState>();
   final SystemBridge _systemBridge = SystemBridge();
@@ -225,61 +222,37 @@ class _Home3dPageState extends State<Home3dPage> with WidgetsBindingObserver {
     final showVehicle = settings.homeShowVehicleCard;
     final showQuickApps = settings.homeShowQuickApps;
 
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final mediaWidth = _preferredMediaCardsWidth(
-          showMusic: showMusic,
-          showVehicle: showVehicle,
-        );
-        final canShareBottomRow = mediaWidth <=
-            (constraints.maxWidth - _wifiReserveWidth - 12);
-        final liftMediaCards = (showMusic || showVehicle) &&
-            (showQuickApps || !canShareBottomRow);
+    final liftMediaCards = showQuickApps && (showMusic || showVehicle);
 
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (liftMediaCards) ...[
+          _buildHomeMediaCards(),
+          const SizedBox(height: 10),
+        ],
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
           children: [
-            if (liftMediaCards) ...[
-              _buildHomeMediaCards(),
-              const SizedBox(height: 10),
-            ],
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                _WifiStatusButton(
-                  settings: settings,
-                  connected: _wifiConnected,
-                  onTap: _openWifiSettings,
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Align(
-                    alignment: Alignment.centerRight,
-                    child: showQuickApps
-                        ? _buildHomeQuickApps()
-                        : liftMediaCards
-                            ? const SizedBox.shrink()
-                            : _buildHomeMediaCards(),
-                  ),
-                ),
-              ],
+            _WifiStatusButton(
+              settings: settings,
+              connected: _wifiConnected,
+              onTap: _openWifiSettings,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Align(
+                alignment: Alignment.bottomRight,
+                child: showQuickApps
+                    ? _buildHomeQuickApps()
+                    : _buildHomeMediaCards(),
+              ),
             ),
           ],
-        );
-      },
+        ),
+      ],
     );
-  }
-
-  double _preferredMediaCardsWidth({
-    required bool showMusic,
-    required bool showVehicle,
-  }) {
-    var width = 0.0;
-    if (showMusic) width += _musicPreferredWidth;
-    if (showVehicle) width += _vehiclePreferredWidth;
-    if (showMusic && showVehicle) width += 10;
-    return width;
   }
 
   Widget _buildHomeMediaCards() {
@@ -294,29 +267,27 @@ class _Home3dPageState extends State<Home3dPage> with WidgetsBindingObserver {
       });
     }
 
-    final musicCard = showMusic
-        ? HomeMusicCard(
-            settings: settings,
-            isVisible: widget.isVisible,
-            height: _homeMusicCardHeight,
-          )
-        : null;
-    final vehicleCard = showVehicle
-        ? HomeVehicleCard(
-            key: _homeVehicleCardKey,
-            settings: settings,
-            isVisible: widget.isVisible,
-          )
-        : null;
-
-    return Wrap(
-      alignment: WrapAlignment.end,
-      crossAxisAlignment: WrapCrossAlignment.end,
-      spacing: 10,
-      runSpacing: 8,
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.end,
+      crossAxisAlignment: CrossAxisAlignment.end,
       children: [
-        ?musicCard,
-        ?vehicleCard,
+        if (showMusic)
+          Flexible(
+            child: HomeMusicCard(
+              settings: settings,
+              isVisible: widget.isVisible,
+              height: _homeMusicCardHeight,
+            ),
+          ),
+        if (showMusic && showVehicle) const SizedBox(width: 10),
+        if (showVehicle)
+          Flexible(
+            child: HomeVehicleCard(
+              key: _homeVehicleCardKey,
+              settings: settings,
+              isVisible: widget.isVisible,
+            ),
+          ),
       ],
     );
   }
