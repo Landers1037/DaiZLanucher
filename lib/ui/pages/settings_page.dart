@@ -4457,7 +4457,7 @@ class _VehicleDiagnosticsDialogState extends State<_VehicleDiagnosticsDialog> {
   Future<void> _export() async {
     setState(() {
       _exporting = true;
-      _exportMessage = '正在扫描并打包原厂应用，请稍候…';
+      _exportMessage = '正在生成诊断报告，请稍候…';
       _rebuildRows();
     });
     String message;

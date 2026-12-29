@@ -58,10 +58,6 @@ internal class NwdInterfaceProbe(private val context: Context) {
             ".music", ".video", ".phone", ".carad", ".carstore", ".hicar",
             ".voice", ".guidebookskin", ".filemanager", ".autotestor",
         )
-        private val EXPORT_KEYWORDS = listOf(
-            "com.nwd.can", "com.nwd.kernel", "com.nwd.backcar",
-            "com.nwd.setting.service", "com.nwd.mycar", "com.android.launcher",
-        )
         private val DOTTED = Regex("[A-Za-z]\\w*(\\.\\w+){2,}")
         private val CLASS_LIKE = Regex("[A-Z][a-z]\\w*")
         private val STATE_KEY = Regex("(extra|mcu|nwd|can|car)_\\w+", RegexOption.IGNORE_CASE)
@@ -792,7 +788,7 @@ internal class NwdInterfaceProbe(private val context: Context) {
         return sb.toString()
     }
 
-    /** 将报告与关键原厂 APK 打包到本应用的外部目录，返回 ZIP 路径。 */
+    /** 将诊断报告打包到本应用的外部目录，返回 ZIP 路径。 */
     fun export(report: String): String {
         scan()
         probeConnectivity(forceRefresh = true)
@@ -803,21 +799,6 @@ internal class NwdInterfaceProbe(private val context: Context) {
         val partial = File(dir, "nwd_can_analysis.zip.tmp")
         try {
             ZipOutputStream(partial.outputStream().buffered()).use { zip ->
-                val failures = StringBuilder()
-                for (info in nwdPackages()) {
-                    if (EXPORT_KEYWORDS.none { info.packageName.startsWith(it) }) continue
-                    for (file in codeFiles(info)) {
-                        try {
-                            file.inputStream().use { input ->
-                                zip.putNextEntry(ZipEntry("${info.packageName}/${file.name}"))
-                                input.copyTo(zip)
-                                zip.closeEntry()
-                            }
-                        } catch (e: java.io.FileNotFoundException) {
-                            failures.append("${file.path}: ${e.message}\n")
-                        }
-                    }
-                }
                 val text = buildString {
                     append(report)
                     append("\n\n=== 完整接口清单 ===\n").append(buildReport(full = true))
@@ -826,7 +807,6 @@ internal class NwdInterfaceProbe(private val context: Context) {
                     append("\n=== 车辆相关系统设置 ===\n")
                     readSettings().filterKeys { isRelevantSetting(it) }
                         .forEach { (k, v) -> append("$k = $v\n") }
-                    if (failures.isNotEmpty()) append("\n=== 未能导出 ===\n").append(failures)
                 }
                 zip.putNextEntry(ZipEntry("report.txt"))
                 zip.write(text.toByteArray())

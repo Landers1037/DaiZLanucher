@@ -1218,7 +1218,7 @@ class VehicleBridge {
           })) ??
       false;
 
-  /// 导出接口报告与关键原厂 APK，返回 ZIP 路径；失败时抛出 [PlatformException]。
+  /// 导出诊断报告，返回 ZIP 路径；失败时抛出 [PlatformException]。
   Future<String?> exportAnalysis() async {
     try {
       return await _method.invokeMethod<String>('exportAnalysis');
