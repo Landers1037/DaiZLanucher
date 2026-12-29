@@ -9,6 +9,7 @@ import 'package:daiz_launcher/state/launcher_settings.dart';
 import 'package:daiz_launcher/ui/widgets/car_2d_silhouette.dart';
 import 'package:daiz_launcher/ui/widgets/launcher_ui.dart';
 import 'package:daiz_launcher/ui/widgets/music_spectrum_bar.dart';
+import 'package:daiz_launcher/ui/widgets/vehicle_status_icons.dart';
 import 'package:daiz_launcher/ui/widgets/vinyl_turntable_cover.dart';
 
 Finder settingsPageScrollable() {
@@ -2745,6 +2746,15 @@ void main() {
         'fuelLevelPercent': 75,
         'mileageKm': 42310.0,
         'outdoorTempC': 22.0,
+        'driverSeatbeltBuckled': true,
+        'handbrakeEngaged': true,
+        'acOn': true,
+        'acRecircOn': true,
+        'acSyncOn': true,
+        'acAirInfoOn': true,
+        'acFanLevel': 5,
+        'acLeftTempLabel': 'High',
+        'acRightTempLabel': 'High',
         'updatedAtMs': 1700000000000,
       };
 
@@ -2841,14 +2851,50 @@ void main() {
       expect(find.byKey(const ValueKey('home-vehicle-card')), findsOneWidget);
       expect(find.text('高德地图'), findsNothing);
       expect(find.text('62'), findsOneWidget);
-      expect(find.text('CAN'), findsOneWidget);
-      expect(find.text('挡位 D'), findsOneWidget);
+      expect(find.byKey(const ValueKey('home-vehicle-speed-source')), findsNothing);
+      expect(find.text('CAN'), findsNothing);
+      expect(find.text('待机'), findsNothing);
+      expect(find.text('挡位 D'), findsNothing);
       expect(find.text('车门已全关'), findsOneWidget);
-      expect(find.text('13.8V'), findsOneWidget);
+      expect(find.text('13.8V'), findsNothing);
       expect(find.text('1850rpm'), findsOneWidget);
-      expect(find.text('22°C'), findsOneWidget);
+      expect(find.text('22°C'), findsNothing);
       expect(find.text('7.4L/100'), findsOneWidget);
       expect(find.text('42310km'), findsOneWidget);
+      expect(find.byKey(const ValueKey('home-vehicle-metric-fuel_consumption')), findsOneWidget);
+      expect(find.byKey(const ValueKey('home-vehicle-metric-mileage')), findsOneWidget);
+      expect(find.byKey(const ValueKey('home-vehicle-seatbelt')), findsOneWidget);
+      expect(find.byKey(const ValueKey('home-vehicle-ac-recirc')), findsOneWidget);
+      expect(find.byKey(const ValueKey('home-vehicle-ac')), findsOneWidget);
+      expect(find.byKey(const ValueKey('home-vehicle-ac-sync')), findsOneWidget);
+      expect(find.byKey(const ValueKey('home-vehicle-ac-air')), findsOneWidget);
+      expect(find.byKey(const ValueKey('home-vehicle-handbrake')), findsOneWidget);
+      expect(find.text('High'), findsOneWidget);
+      expect(find.text('5档'), findsOneWidget);
+      expect(
+        tester.widget<VehicleStatusIcon>(find.byKey(const ValueKey('home-vehicle-seatbelt'))).color,
+        kVehicleStatusOk,
+      );
+      expect(
+        tester.widget<VehicleStatusIcon>(find.byKey(const ValueKey('home-vehicle-ac-recirc'))).color,
+        kVehicleStatusOk,
+      );
+      expect(
+        tester.widget<VehicleStatusIcon>(find.byKey(const ValueKey('home-vehicle-ac'))).color,
+        kVehicleStatusOk,
+      );
+      expect(
+        tester.widget<VehicleStatusIcon>(find.byKey(const ValueKey('home-vehicle-ac-sync'))).color,
+        kVehicleStatusOk,
+      );
+      expect(
+        tester.widget<VehicleStatusIcon>(find.byKey(const ValueKey('home-vehicle-ac-air'))).color,
+        kVehicleStatusOk,
+      );
+      expect(
+        tester.widget<VehicleStatusIcon>(find.byKey(const ValueKey('home-vehicle-handbrake'))).color,
+        kVehicleStatusOk,
+      );
 
       // 模拟原生推送车门打开与倒挡状态
       snapshot = <String, Object?>{
@@ -2859,6 +2905,12 @@ void main() {
         'isReverse': true,
         'frontLeftDoor': true,
         'trunkOpen': true,
+        'driverSeatbeltBuckled': false,
+        'handbrakeEngaged': false,
+        'acOn': false,
+        'acRecircOn': false,
+        'acSyncOn': false,
+        'acAirInfoOn': false,
       };
       final envelope = const StandardMethodCodec().encodeSuccessEnvelope(snapshot);
       await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
@@ -2868,9 +2920,34 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.text('8'), findsOneWidget);
-      expect(find.text('GPS'), findsOneWidget);
-      expect(find.text('挡位 R'), findsOneWidget);
+      expect(find.byKey(const ValueKey('home-vehicle-speed-source')), findsNothing);
+      expect(find.text('GPS'), findsNothing);
+      expect(find.text('挡位 R'), findsNothing);
       expect(find.text('未关：主驾门 · 后备箱'), findsOneWidget);
+      expect(
+        tester.widget<VehicleStatusIcon>(find.byKey(const ValueKey('home-vehicle-seatbelt'))).color,
+        kVehicleStatusAlert,
+      );
+      expect(
+        tester.widget<VehicleStatusIcon>(find.byKey(const ValueKey('home-vehicle-ac-recirc'))).color,
+        kVehicleStatusDisabled,
+      );
+      expect(
+        tester.widget<VehicleStatusIcon>(find.byKey(const ValueKey('home-vehicle-ac'))).color,
+        kVehicleStatusDisabled,
+      );
+      expect(
+        tester.widget<VehicleStatusIcon>(find.byKey(const ValueKey('home-vehicle-ac-sync'))).color,
+        kVehicleStatusDisabled,
+      );
+      expect(
+        tester.widget<VehicleStatusIcon>(find.byKey(const ValueKey('home-vehicle-ac-air'))).color,
+        kVehicleStatusDisabled,
+      );
+      expect(
+        tester.widget<VehicleStatusIcon>(find.byKey(const ValueKey('home-vehicle-handbrake'))).color,
+        kVehicleStatusDisabled,
+      );
 
       // 回到设置页关闭部分车辆显示项（车速、转速、行驶里程），验证主页同步隐藏对应项
       await tester.tap(find.byKey(const ValueKey('dock-tab-settings')));
@@ -2881,6 +2958,13 @@ void main() {
         250,
         scrollable: settingsPageScrollable(),
       );
+      expect(find.byKey(const ValueKey('vehicle-item-tile-gear')), findsNothing);
+      expect(find.byKey(const ValueKey('vehicle-item-tile-voltage')), findsNothing);
+      expect(find.byKey(const ValueKey('vehicle-item-tile-outdoor_temp')), findsNothing);
+      expect(find.byKey(const ValueKey('vehicle-item-tile-handbrake')), findsOneWidget);
+      expect(find.byKey(const ValueKey('vehicle-item-tile-driver_seatbelt')), findsOneWidget);
+      expect(find.byKey(const ValueKey('vehicle-item-tile-ac_info')), findsOneWidget);
+      expect(controller.vehicleShowHandbrake, isTrue);
       await tester.ensureVisible(find.byKey(const ValueKey('vehicle-item-tile-speed')));
       await tester.pump(const Duration(milliseconds: 100));
       await tester.tap(find.byKey(const ValueKey('vehicle-item-tile-speed')));
@@ -2900,12 +2984,37 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.byKey(const ValueKey('home-vehicle-speed')), findsNothing);
-      expect(find.byKey(const ValueKey('home-vehicle-gear')), findsOneWidget);
+      expect(find.byKey(const ValueKey('home-vehicle-handbrake')), findsOneWidget);
+      expect(find.byKey(const ValueKey('home-vehicle-seatbelt')), findsOneWidget);
+      expect(find.byKey(const ValueKey('home-vehicle-ac-sync')), findsOneWidget);
+      expect(find.byKey(const ValueKey('home-vehicle-ac-air')), findsOneWidget);
       expect(find.byKey(const ValueKey('home-vehicle-door-status')), findsOneWidget);
-      expect(find.text('13.8V'), findsOneWidget);
+      expect(find.text('13.8V'), findsNothing);
       expect(find.text('1850rpm'), findsNothing);
       expect(find.text('42310km'), findsNothing);
+      expect(find.byKey(const ValueKey('home-vehicle-metric-mileage')), findsNothing);
       expect(find.text('7.4L/100'), findsOneWidget);
+      expect(find.byKey(const ValueKey('home-vehicle-metric-fuel_consumption')), findsOneWidget);
+      expect(find.text('5档'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('dock-tab-settings')));
+      await tester.pump(const Duration(milliseconds: 350));
+      await openSettingsTab(tester, 'settings-tab-home');
+      await tester.ensureVisible(find.byKey(const ValueKey('vehicle-item-tile-handbrake')));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.byKey(const ValueKey('vehicle-item-tile-handbrake')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.vehicleShowHandbrake, isFalse);
+
+      await tester.tap(find.byKey(const ValueKey('dock-tab-home')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const ValueKey('home-vehicle-handbrake')), findsNothing);
+      expect(find.byKey(const ValueKey('home-vehicle-seatbelt')), findsOneWidget);
+
+      await controller.setVehicleCardItemVisible(VehicleCardItem.handbrake, true);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const ValueKey('home-vehicle-handbrake')), findsOneWidget);
 
       // 全部关闭后展示精简隐藏提示，再通过「全部开启」恢复
       for (final item in VehicleCardItem.values) {
@@ -2913,6 +3022,9 @@ void main() {
       }
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.byKey(const ValueKey('home-vehicle-empty-hint')), findsOneWidget);
+      expect(find.byKey(const ValueKey('home-vehicle-handbrake')), findsNothing);
+      expect(find.byKey(const ValueKey('home-vehicle-ac-sync')), findsNothing);
+      expect(find.byKey(const ValueKey('home-vehicle-ac-air')), findsNothing);
 
       await tester.tap(find.byKey(const ValueKey('dock-tab-settings')));
       await tester.pump(const Duration(milliseconds: 350));
@@ -2922,6 +3034,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('vehicle-items-reset')));
       await tester.pump(const Duration(milliseconds: 100));
       expect(controller.vehicleShowSpeed, isTrue);
+      expect(controller.vehicleShowHandbrake, isTrue);
       expect(controller.vehicleShowRpm, isTrue);
       expect(controller.vehicleShowMileage, isTrue);
 
@@ -3031,6 +3144,15 @@ void main() {
         'fuelLevelPercent': 80,
         'mileageKm': 31200.0,
         'outdoorTempC': 19.0,
+        'driverSeatbeltBuckled': true,
+        'handbrakeEngaged': true,
+        'acOn': false,
+        'acRecircOn': false,
+        'acSyncOn': false,
+        'acAirInfoOn': false,
+        'acFanLevel': 3,
+        'acLeftTempLabel': '22.0',
+        'acRightTempLabel': '24.0',
         'updatedAtMs': 1700000000000,
       };
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(vehicleChannel, (call) async {
@@ -3110,11 +3232,44 @@ void main() {
       expect(find.byKey(const ValueKey('dashboard-vehicle-card')), findsOneWidget);
       expect(find.byKey(const ValueKey('dashboard-vehicle-speed')), findsNothing);
       expect(find.byKey(const ValueKey('dashboard-vehicle-metric-mileage')), findsNothing);
-      expect(find.byKey(const ValueKey('dashboard-vehicle-gear')), findsOneWidget);
+      expect(find.byKey(const ValueKey('dashboard-vehicle-metric-fuel_consumption')), findsOneWidget);
+      expect(find.byKey(const ValueKey('dashboard-vehicle-gear')), findsNothing);
       expect(find.byKey(const ValueKey('dashboard-vehicle-door-status')), findsOneWidget);
-      expect(find.byKey(const ValueKey('dashboard-vehicle-metric-voltage')), findsOneWidget);
-      expect(find.text('14.1V'), findsOneWidget);
+      expect(find.byKey(const ValueKey('dashboard-vehicle-metric-voltage')), findsNothing);
+      expect(find.byKey(const ValueKey('dashboard-vehicle-seatbelt')), findsOneWidget);
+      expect(find.byKey(const ValueKey('dashboard-vehicle-ac-recirc')), findsOneWidget);
+      expect(find.byKey(const ValueKey('dashboard-vehicle-ac')), findsOneWidget);
+      expect(find.byKey(const ValueKey('dashboard-vehicle-ac-sync')), findsOneWidget);
+      expect(find.byKey(const ValueKey('dashboard-vehicle-ac-air')), findsOneWidget);
+      expect(find.byKey(const ValueKey('dashboard-vehicle-handbrake')), findsOneWidget);
+      expect(find.text('14.1V'), findsNothing);
       expect(find.text('1620rpm'), findsOneWidget);
+      expect(find.text('22°/24°'), findsOneWidget);
+      expect(find.text('3档'), findsOneWidget);
+      expect(
+        tester.widget<VehicleStatusIcon>(find.byKey(const ValueKey('dashboard-vehicle-seatbelt'))).color,
+        kVehicleStatusOk,
+      );
+      expect(
+        tester.widget<VehicleStatusIcon>(find.byKey(const ValueKey('dashboard-vehicle-ac-recirc'))).color,
+        kVehicleStatusDisabled,
+      );
+      expect(
+        tester.widget<VehicleStatusIcon>(find.byKey(const ValueKey('dashboard-vehicle-ac'))).color,
+        kVehicleStatusDisabled,
+      );
+      expect(
+        tester.widget<VehicleStatusIcon>(find.byKey(const ValueKey('dashboard-vehicle-ac-sync'))).color,
+        kVehicleStatusDisabled,
+      );
+      expect(
+        tester.widget<VehicleStatusIcon>(find.byKey(const ValueKey('dashboard-vehicle-ac-air'))).color,
+        kVehicleStatusDisabled,
+      );
+      expect(
+        tester.widget<VehicleStatusIcon>(find.byKey(const ValueKey('dashboard-vehicle-handbrake'))).color,
+        kVehicleStatusOk,
+      );
 
       // 切回主页，主页的车速与里程仍正常展示
       await tester.tap(find.byKey(const ValueKey('dock-tab-home')));
@@ -3122,6 +3277,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.byKey(const ValueKey('home-vehicle-speed')), findsOneWidget);
       expect(find.byKey(const ValueKey('home-vehicle-metric-mileage')), findsOneWidget);
+      expect(find.byKey(const ValueKey('home-vehicle-metric-fuel_consumption')), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 

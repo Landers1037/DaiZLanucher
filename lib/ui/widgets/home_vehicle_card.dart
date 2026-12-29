@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:daiz_launcher/services/native_bridge.dart';
 import 'package:daiz_launcher/state/launcher_settings.dart';
+import 'package:daiz_launcher/ui/widgets/vehicle_status_icons.dart';
 
 /// 圆角横条形车辆信息卡片：可用于主页右下角或分屏桌面左侧时钟下方。
 /// 所有展示项均受外部传入或主页设置的独立开关控制。
@@ -131,32 +132,23 @@ class _HomeVehicleCardState extends State<HomeVehicleCard> with WidgetsBindingOb
   @override
   Widget build(BuildContext context) {
     final settings = widget.settings;
-    final accent = settings.theme.accent;
     final radius = BorderRadius.circular(settings.cornerRadius);
     final innerRadius = (settings.cornerRadius - 6).clamp(6.0, 18.0);
     final checkVisible = widget.isItemVisible ?? settings.isVehicleCardItemVisible;
     final prefix = widget.keyPrefix;
 
     final showSpeed = checkVisible(VehicleCardItem.speed);
-    final showGear = checkVisible(VehicleCardItem.gear);
+    final showHandbrake = checkVisible(VehicleCardItem.handbrake);
     final showDoors = checkVisible(VehicleCardItem.doors);
-    final showVoltage = checkVisible(VehicleCardItem.voltage);
+    final showSeatbelt = checkVisible(VehicleCardItem.driverSeatbelt);
+    final showAc = checkVisible(VehicleCardItem.acInfo);
     final showRpm = checkVisible(VehicleCardItem.rpm);
-    final showTemp = checkVisible(VehicleCardItem.outdoorTemp);
     final showFuel = checkVisible(VehicleCardItem.fuelConsumption);
     final showMileage = checkVisible(VehicleCardItem.mileage);
 
     final speedText = _snapshot.speedKmh != null
         ? _snapshot.speedKmh!.round().toString()
         : '--';
-    final sourceLabel = switch (_snapshot.speedSource) {
-      'can' => 'CAN',
-      'gps' => 'GPS',
-      _ => '待机',
-    };
-    final gearLabel = _snapshot.effectiveGearLabel;
-    final isReverse = _snapshot.isReverse || gearLabel == 'R';
-
     final openDoors = _snapshot.openDoorsList;
     final hasOpenDoor = openDoors.isNotEmpty;
     final doorStatusText = hasOpenDoor
@@ -171,13 +163,51 @@ class _HomeVehicleCardState extends State<HomeVehicleCard> with WidgetsBindingOb
             ? const Color(0xFF34D399)
             : Colors.white.withValues(alpha: 0.65));
 
+    final statusIcons = <Widget>[
+      if (showSeatbelt)
+        VehicleStatusIcon(
+          key: ValueKey('$prefix-seatbelt'),
+          kind: VehicleStatusIconKind.seatbelt,
+          color: seatbeltIconColor(_snapshot.driverSeatbeltBuckled),
+        ),
+      if (showAc) ...[
+        VehicleStatusIcon(
+          key: ValueKey('$prefix-ac-recirc'),
+          kind: VehicleStatusIconKind.recirc,
+          color: recircIconColor(_snapshot.acRecircOn),
+        ),
+        VehicleStatusIcon(
+          key: ValueKey('$prefix-ac'),
+          kind: VehicleStatusIconKind.ac,
+          color: acIconColor(_snapshot.acOn),
+        ),
+        VehicleStatusIcon(
+          key: ValueKey('$prefix-ac-sync'),
+          kind: VehicleStatusIconKind.sync,
+          color: syncIconColor(_snapshot.acSyncOn),
+        ),
+        VehicleStatusIcon(
+          key: ValueKey('$prefix-ac-air'),
+          kind: VehicleStatusIconKind.airInfo,
+          color: airInfoIconColor(_snapshot.acAirInfoOn),
+        ),
+      ],
+    ];
+
     final metricPills = <Widget>[
-      if (showVoltage)
+      if (showAc)
         _MetricPill(
-          key: ValueKey('$prefix-metric-voltage'),
-          label: _snapshot.batteryVoltage != null
-              ? '${_snapshot.batteryVoltage!.toStringAsFixed(1)}V'
-              : '--V',
+          key: ValueKey('$prefix-metric-ac_temp'),
+          label: formatAcTempLabel(
+            _snapshot.acLeftTempLabel,
+            _snapshot.acRightTempLabel,
+          ),
+          radius: innerRadius,
+        ),
+      if (showAc)
+        _MetricPill(
+          key: ValueKey('$prefix-metric-ac_fan'),
+          label: _snapshot.acFanLevel != null ? '${_snapshot.acFanLevel}档' : '--档',
           radius: innerRadius,
         ),
       if (showRpm)
@@ -186,36 +216,19 @@ class _HomeVehicleCardState extends State<HomeVehicleCard> with WidgetsBindingOb
           label: _snapshot.rpm != null ? '${_snapshot.rpm}rpm' : '--rpm',
           radius: innerRadius,
         ),
-      if (showTemp)
-        _MetricPill(
-          key: ValueKey('$prefix-metric-outdoor_temp'),
-          label: _snapshot.outdoorTempC != null
-              ? '${_snapshot.outdoorTempC!.toStringAsFixed(0)}°C'
-              : '--°C',
-          radius: innerRadius,
-        ),
-      if (showFuel)
-        _MetricPill(
-          key: ValueKey('$prefix-metric-fuel_consumption'),
-          label: _snapshot.fuelConsumption != null
-              ? '${_snapshot.fuelConsumption!.toStringAsFixed(1)}L/100'
-              : (_snapshot.fuelLevelPercent != null
-                  ? '油量${_snapshot.fuelLevelPercent}%'
-                  : '--L/100'),
-          radius: innerRadius,
-        ),
-      if (showMileage)
-        _MetricPill(
-          key: ValueKey('$prefix-metric-mileage'),
-          label: _snapshot.mileageKm != null
-              ? '${_snapshot.mileageKm!.round()}km'
-              : '--km',
-          radius: innerRadius,
-        ),
     ];
 
-    final hasLeft = showSpeed || showGear;
-    final hasRight = showDoors || metricPills.isNotEmpty;
+    final fuelLabel = _snapshot.fuelConsumption != null
+        ? '${_snapshot.fuelConsumption!.toStringAsFixed(1)}L/100'
+        : (_snapshot.fuelLevelPercent != null
+            ? '油量${_snapshot.fuelLevelPercent}%'
+            : '--L/100');
+    final mileageLabel = _snapshot.mileageKm != null
+        ? '${_snapshot.mileageKm!.round()}km'
+        : '--km';
+
+    final hasRight = showDoors || statusIcons.isNotEmpty || metricPills.isNotEmpty;
+    final hasLeft = showSpeed || showHandbrake || showFuel || showMileage;
 
     final rightColumn = Column(
       mainAxisSize: MainAxisSize.min,
@@ -248,7 +261,16 @@ class _HomeVehicleCardState extends State<HomeVehicleCard> with WidgetsBindingOb
               ),
             ],
           ),
-        if (showDoors && metricPills.isNotEmpty) const SizedBox(height: 6),
+        if (showDoors && (statusIcons.isNotEmpty || metricPills.isNotEmpty))
+          const SizedBox(height: 6),
+        if (statusIcons.isNotEmpty)
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: statusIcons,
+          ),
+        if (statusIcons.isNotEmpty && metricPills.isNotEmpty) const SizedBox(height: 6),
         if (metricPills.isNotEmpty)
           Wrap(
             spacing: 6,
@@ -292,121 +314,82 @@ class _HomeVehicleCardState extends State<HomeVehicleCard> with WidgetsBindingOb
                   ),
                 ],
               )
-            : Row(
-                mainAxisSize: widget.fillWidth ? MainAxisSize.max : MainAxisSize.min,
-                children: [
-                  if (hasLeft)
-                    Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        if (showSpeed)
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.end,
-                            children: [
-                              Text(
-                                speedText,
-                                key: ValueKey('$prefix-speed'),
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 26,
-                                  fontWeight: FontWeight.w800,
-                                  height: 1.0,
-                                  fontFeatures: [FontFeature.tabularFigures()],
-                                ),
-                              ),
-                              const SizedBox(width: 4),
-                              Padding(
-                                padding: const EdgeInsets.only(bottom: 2),
-                                child: Text(
-                                  'km/h',
-                                  style: TextStyle(
-                                    color: Colors.white.withValues(alpha: 0.68),
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w600,
+            : IntrinsicHeight(
+                child: Row(
+                  mainAxisSize: widget.fillWidth ? MainAxisSize.max : MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (hasLeft)
+                      Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (showSpeed)
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                Text(
+                                  speedText,
+                                  key: ValueKey('$prefix-speed'),
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 26,
+                                    fontWeight: FontWeight.w800,
+                                    height: 1.0,
+                                    fontFeatures: [FontFeature.tabularFigures()],
                                   ),
                                 ),
-                              ),
-                            ],
-                          ),
-                        if (showSpeed && showGear) const SizedBox(height: 4),
-                        if (showSpeed || showGear)
-                          Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (showSpeed)
-                                Container(
-                                  key: ValueKey('$prefix-speed-source'),
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                    vertical: 1.5,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: _snapshot.speedSource == 'none'
-                                        ? Colors.white.withValues(alpha: 0.1)
-                                        : accent.withValues(alpha: 0.24),
-                                    borderRadius: BorderRadius.circular(6),
-                                  ),
+                                const SizedBox(width: 4),
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: 2),
                                   child: Text(
-                                    sourceLabel,
+                                    'km/h',
                                     style: TextStyle(
-                                      color: _snapshot.speedSource == 'none'
-                                          ? Colors.white60
-                                          : accent,
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.w700,
+                                      color: Colors.white.withValues(alpha: 0.68),
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
                                     ),
                                   ),
                                 ),
-                              if (showSpeed && showGear) const SizedBox(width: 6),
-                              if (showGear)
-                                Container(
-                                  key: ValueKey('$prefix-gear'),
-                                  padding: EdgeInsets.symmetric(
-                                    horizontal: showSpeed ? 7 : 10,
-                                    vertical: showSpeed ? 1.5 : 5,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: isReverse
-                                        ? const Color(0xFFEF4444).withValues(alpha: 0.28)
-                                        : Colors.white.withValues(alpha: 0.12),
-                                    borderRadius: BorderRadius.circular(
-                                      showSpeed ? 6 : 8,
-                                    ),
-                                    border: Border.all(
-                                      color: isReverse
-                                          ? const Color(0xFFEF4444)
-                                          : Colors.white.withValues(alpha: 0.18),
-                                    ),
-                                  ),
-                                  child: Text(
-                                    '挡位 $gearLabel',
-                                    style: TextStyle(
-                                      color: isReverse
-                                          ? const Color(0xFFFCA5A5)
-                                          : Colors.white,
-                                      fontSize: showSpeed ? 10.5 : 13,
-                                      fontWeight: FontWeight.w700,
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                      ],
-                    ),
-                  if (hasLeft && hasRight)
-                    Container(
-                      margin: const EdgeInsets.symmetric(horizontal: 10),
-                      width: 1,
-                      height: 40,
-                      color: Colors.white.withValues(alpha: 0.14),
-                    ),
-                  if (hasRight)
-                    widget.fillWidth
-                        ? Expanded(child: rightColumn)
-                        : Flexible(child: rightColumn),
-                ],
+                              ],
+                            ),
+                          if (showSpeed && showHandbrake) const SizedBox(height: 6),
+                          if (showHandbrake)
+                            VehicleStatusIcon(
+                              key: ValueKey('$prefix-handbrake'),
+                              kind: VehicleStatusIconKind.handbrake,
+                              color: handbrakeIconColor(_snapshot.handbrakeEngaged),
+                            ),
+                          if ((showSpeed || showHandbrake) && (showFuel || showMileage))
+                            const SizedBox(height: 6),
+                          if (showFuel)
+                            _MetricPill(
+                              key: ValueKey('$prefix-metric-fuel_consumption'),
+                              label: fuelLabel,
+                              radius: innerRadius,
+                            ),
+                          if (showFuel && showMileage) const SizedBox(height: 4),
+                          if (showMileage)
+                            _MetricPill(
+                              key: ValueKey('$prefix-metric-mileage'),
+                              label: mileageLabel,
+                              radius: innerRadius,
+                            ),
+                        ],
+                      ),
+                    if (hasLeft && hasRight)
+                      Container(
+                        margin: const EdgeInsets.symmetric(horizontal: 10),
+                        width: 1,
+                        color: Colors.white.withValues(alpha: 0.14),
+                      ),
+                    if (hasRight)
+                      widget.fillWidth
+                          ? Expanded(child: rightColumn)
+                          : Flexible(child: rightColumn),
+                  ],
+                ),
               ),
       ),
     );

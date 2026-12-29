@@ -9,6 +9,7 @@ import 'package:daiz_launcher/ui/widgets/launcher_ui.dart';
 import 'package:daiz_launcher/ui/widgets/clock_wallpaper.dart';
 import 'package:daiz_launcher/ui/widgets/music_spectrum_bar.dart';
 import 'package:daiz_launcher/ui/widgets/theme_color_picker.dart';
+import 'package:daiz_launcher/ui/widgets/vehicle_status_icons.dart';
 import 'package:daiz_launcher/ui/widgets/vinyl_turntable_cover.dart';
 
 class SettingsPage extends StatefulWidget {
@@ -4281,15 +4282,17 @@ class _VehicleItemTogglesPanel extends StatelessWidget {
                 runSpacing: 8,
                 children: VehicleCardItem.values.map((item) {
                   final enabled = isItemVisible(item);
+                  final iconColor = enabled ? accent : Colors.white38;
                   final icon = switch (item) {
                     VehicleCardItem.speed => Icons.speed_rounded,
-                    VehicleCardItem.gear => Icons.settings_input_component_rounded,
                     VehicleCardItem.doors => Icons.sensor_door_outlined,
-                    VehicleCardItem.voltage => Icons.battery_charging_full_rounded,
                     VehicleCardItem.rpm => Icons.av_timer_rounded,
-                    VehicleCardItem.outdoorTemp => Icons.thermostat_rounded,
                     VehicleCardItem.fuelConsumption => Icons.local_gas_station_rounded,
                     VehicleCardItem.mileage => Icons.route_rounded,
+                    VehicleCardItem.handbrake ||
+                    VehicleCardItem.driverSeatbelt ||
+                    VehicleCardItem.acInfo =>
+                      null,
                   };
                   return SizedBox(
                     width: tileWidth,
@@ -4316,11 +4319,30 @@ class _VehicleItemTogglesPanel extends StatelessWidget {
                         ),
                         child: Row(
                           children: [
-                            Icon(
-                              icon,
-                              size: 18,
-                              color: enabled ? accent : Colors.white38,
-                            ),
+                            if (item == VehicleCardItem.handbrake)
+                              VehicleStatusIcon(
+                                kind: VehicleStatusIconKind.handbrake,
+                                color: iconColor,
+                                size: 18,
+                              )
+                            else if (item == VehicleCardItem.driverSeatbelt)
+                              VehicleStatusIcon(
+                                kind: VehicleStatusIconKind.seatbelt,
+                                color: iconColor,
+                                size: 18,
+                              )
+                            else if (item == VehicleCardItem.acInfo)
+                              VehicleStatusIcon(
+                                kind: VehicleStatusIconKind.ac,
+                                color: iconColor,
+                                size: 18,
+                              )
+                            else
+                              Icon(
+                                icon ?? Icons.circle_outlined,
+                                size: 18,
+                                color: iconColor,
+                              ),
                             const SizedBox(width: 8),
                             Expanded(
                               child: Column(

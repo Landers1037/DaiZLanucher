@@ -199,7 +199,7 @@ enum AppLibraryLayoutMode {
 enum HomeBottomCardMode {
   quickApps('quick_apps', '快捷APP', '主页右下角展示高德地图、酷我音乐与分屏桌面快捷入口'),
   musicCard('music_card', '音乐卡片', '主页右下角展示横条形播放器，可直接控制当前音乐'),
-  vehicleCard('vehicle_card', '车辆信息卡片', '主页右下角展示实时车速、挡位、车门状态与车辆基础信息');
+  vehicleCard('vehicle_card', '车辆信息卡片', '主页右下角展示实时车速、车门、安全带、空调与车辆基础信息');
 
   const HomeBottomCardMode(this.key, this.label, this.description);
 
@@ -216,12 +216,12 @@ enum HomeBottomCardMode {
 }
 
 enum VehicleCardItem {
-  speed('speed', '实时车速', '显示车速数字与 CAN/GPS 来源'),
-  gear('gear', '当前挡位', '显示挡位与倒车高亮'),
+  speed('speed', '实时车速', '显示车速数字'),
+  handbrake('handbrake', '手刹状态', '用图标显示手刹是否拉起'),
   doors('doors', '车门状态', '显示车门与后备箱开关状态'),
-  voltage('voltage', '电瓶电压', '显示电瓶电压 (V)'),
+  driverSeatbelt('driver_seatbelt', '主驾驶安全带', '用图标显示主驾驶安全带是否系上'),
+  acInfo('ac_info', '空调信息', '显示内外循环、温度、A/C、SYNC、吹风与风速挡位'),
   rpm('rpm', '发动机转速', '显示发动机转速 (rpm)'),
-  outdoorTemp('outdoor_temp', '室外温度', '显示车外环境温度 (°C)'),
   fuelConsumption('fuel_consumption', '百公里油耗', '显示实时/平均油耗 (L/100)'),
   mileage('mileage', '行驶里程', '显示总里程或续航 (km)');
 
@@ -851,11 +851,13 @@ class LauncherSettingsController extends ChangeNotifier {
   bool isVehicleCardItemVisible(VehicleCardItem item) =>
       _vehicleCardItemVisibility[item] ?? true;
   bool get vehicleShowSpeed => isVehicleCardItemVisible(VehicleCardItem.speed);
-  bool get vehicleShowGear => isVehicleCardItemVisible(VehicleCardItem.gear);
+  bool get vehicleShowHandbrake =>
+      isVehicleCardItemVisible(VehicleCardItem.handbrake);
   bool get vehicleShowDoors => isVehicleCardItemVisible(VehicleCardItem.doors);
-  bool get vehicleShowVoltage => isVehicleCardItemVisible(VehicleCardItem.voltage);
+  bool get vehicleShowDriverSeatbelt =>
+      isVehicleCardItemVisible(VehicleCardItem.driverSeatbelt);
+  bool get vehicleShowAcInfo => isVehicleCardItemVisible(VehicleCardItem.acInfo);
   bool get vehicleShowRpm => isVehicleCardItemVisible(VehicleCardItem.rpm);
-  bool get vehicleShowTemp => isVehicleCardItemVisible(VehicleCardItem.outdoorTemp);
   bool get vehicleShowFuelConsumption =>
       isVehicleCardItemVisible(VehicleCardItem.fuelConsumption);
   bool get vehicleShowMileage => isVehicleCardItemVisible(VehicleCardItem.mileage);

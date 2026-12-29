@@ -856,6 +856,14 @@ class VehicleSnapshot {
     required this.fuelLevelPercent,
     required this.mileageKm,
     required this.outdoorTempC,
+    this.driverSeatbeltBuckled,
+    this.acOn,
+    this.acRecircOn,
+    this.acSyncOn,
+    this.acFanLevel,
+    this.acLeftTempLabel,
+    this.acRightTempLabel,
+    this.acAirInfoOn,
     required this.updatedAtMs,
   });
 
@@ -879,6 +887,14 @@ class VehicleSnapshot {
         fuelLevelPercent: null,
         mileageKm: null,
         outdoorTempC: null,
+        driverSeatbeltBuckled: null,
+        acOn: null,
+        acRecircOn: null,
+        acSyncOn: null,
+        acFanLevel: null,
+        acLeftTempLabel: null,
+        acRightTempLabel: null,
+        acAirInfoOn: null,
         updatedAtMs: 0,
       );
 
@@ -908,6 +924,14 @@ class VehicleSnapshot {
       fuelLevelPercent: (map['fuelLevelPercent'] as num?)?.toInt(),
       mileageKm: (map['mileageKm'] as num?)?.toDouble(),
       outdoorTempC: (map['outdoorTempC'] as num?)?.toDouble(),
+      driverSeatbeltBuckled: optBool('driverSeatbeltBuckled'),
+      acOn: optBool('acOn'),
+      acRecircOn: optBool('acRecircOn'),
+      acSyncOn: optBool('acSyncOn'),
+      acFanLevel: (map['acFanLevel'] as num?)?.toInt(),
+      acLeftTempLabel: map['acLeftTempLabel'] as String?,
+      acRightTempLabel: map['acRightTempLabel'] as String?,
+      acAirInfoOn: optBool('acAirInfoOn'),
       updatedAtMs: (map['updatedAtMs'] as num?)?.toInt() ?? 0,
     );
   }
@@ -931,6 +955,14 @@ class VehicleSnapshot {
   final int? fuelLevelPercent;
   final double? mileageKm;
   final double? outdoorTempC;
+  final bool? driverSeatbeltBuckled;
+  final bool? acOn;
+  final bool? acRecircOn;
+  final bool? acSyncOn;
+  final int? acFanLevel;
+  final String? acLeftTempLabel;
+  final String? acRightTempLabel;
+  final bool? acAirInfoOn;
   final int updatedAtMs;
 
   bool get hasDoorData =>

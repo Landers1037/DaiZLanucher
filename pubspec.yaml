@@ -37,6 +37,7 @@ dependencies:
   shared_preferences: ^2.5.6
   http: ^1.7.0
   path_provider: ^2.1.7
+  material_symbols_icons: ^4.2960.0
 
 dev_dependencies:
   flutter_test:
@@ -63,6 +64,7 @@ flutter:
   assets:
     - assets/models/
     - assets/wallpaper/
+    - assets/icons/
 
   # To add assets to your application, add an assets section, like this:
   # assets:

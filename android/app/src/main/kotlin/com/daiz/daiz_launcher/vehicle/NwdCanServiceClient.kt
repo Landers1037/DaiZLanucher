@@ -49,6 +49,20 @@ internal class NwdCanServiceClient(
         val batteryVoltageInt: Int?,
         val instantFuel: Double?,
         val averageFuel: Double?,
+        val driverSeatbeltBuckled: Boolean?,
+    )
+
+    data class AcInfoData(
+        val acOn: Boolean?,
+        val recircOn: Boolean?,
+        val syncOn: Boolean?,
+        val fanLevel: Int?,
+        val leftTempLabel: String?,
+        val rightTempLabel: String?,
+        val faceBlowOn: Boolean?,
+        val footBlowOn: Boolean?,
+        val seatHeatOn: Boolean?,
+        val airInfoOn: Boolean?,
     )
 
     data class DoorInfoData(
@@ -70,6 +84,7 @@ internal class NwdCanServiceClient(
         val rawBytes: ByteArray,
         val carInfo: CarInfoData? = null,
         val doorInfo: DoorInfoData? = null,
+        val acInfo: AcInfoData? = null,
     )
 
     companion object {
@@ -153,6 +168,7 @@ internal class NwdCanServiceClient(
                     carInfo.drivingMileKm?.let { parts.add("mile=${it.roundToInt()}km") }
                     carInfo.handbrakeEngaged?.let { parts.add("hb=$it") }
                     carInfo.averageFuel?.let { parts.add("avgOil=$it") }
+                    carInfo.driverSeatbeltBuckled?.let { parts.add("belt=${if (it) "on" else "off"}") }
                     DecodedPacket(
                         channel = channel,
                         isRawNon6E = false,
@@ -188,19 +204,19 @@ internal class NwdCanServiceClient(
                 }
 
                 DATA_TYPE_AC -> {
-                    val b0 = bytes[offset].toInt() and 0xFF
-                    val acOn = ((b0 ushr 7) and 1) == 1
-                    val wind = if (bytes.size > offset + 2) (bytes[offset + 2].toInt() and 0x0F) else -1
-                    val leftTemp = if (bytes.size > offset + 7) decodeAcTemp(bytes[offset + 7]) else "--"
-                    val rightTemp = if (bytes.size > offset + 8) decodeAcTemp(bytes[offset + 8]) else "--"
+                    val acInfo = decodeAcInfo(bytes, offset)
+                    val wind = acInfo.fanLevel ?: -1
+                    val leftTemp = acInfo.leftTempLabel ?: "--"
+                    val rightTemp = acInfo.rightTempLabel ?: "--"
                     DecodedPacket(
                         channel = channel,
                         isRawNon6E = false,
                         dataType = dataType,
                         typeLabel = "AirCondition",
-                        summary = "acOn=$acOn,wind=$wind,L=$leftTemp,R=$rightTemp",
+                        summary = "acOn=${acInfo.acOn},recirc=${acInfo.recircOn},sync=${acInfo.syncOn},wind=$wind,L=$leftTemp,R=$rightTemp,face=${acInfo.faceBlowOn},foot=${acInfo.footBlowOn},seatHeat=${acInfo.seatHeatOn}",
                         hex = hex,
                         rawBytes = bytes,
+                        acInfo = acInfo,
                     )
                 }
 
@@ -331,6 +347,13 @@ internal class NwdCanServiceClient(
                 null
             }
 
+            // payload[10] = mSafetyBelt。原厂 UI 在值为 1 时点亮未系安全带警告。
+            val driverSeatbeltBuckled = when (u8(10)) {
+                0 -> true
+                1 -> false
+                else -> null
+            }
+
             return CarInfoData(
                 instantSpeedKmh = speedKmh,
                 rpm = rpm,
@@ -341,6 +364,56 @@ internal class NwdCanServiceClient(
                 batteryVoltageInt = volt,
                 instantFuel = instOil,
                 averageFuel = avgOil,
+                driverSeatbeltBuckled = driverSeatbeltBuckled,
+            )
+        }
+
+        private fun decodeAcInfo(bytes: ByteArray, offset: Int): AcInfoData {
+            fun u8(rel: Int): Int? {
+                val idx = offset + rel
+                if (idx >= bytes.size) return null
+                return bytes[idx].toInt() and 0xFF
+            }
+
+            val b0 = u8(0)
+            // bit6 = mACMode，原厂空调浮层用它显示 A/C ON/OFF。
+            val acOn = b0?.let { ((it ushr 6) and 1) == 1 }
+            // bit4 = mInsideOrOutSideRoot，true 为内循环。
+            val recircOn = b0?.let { ((it ushr 4) and 1) == 1 }
+            // bit1 = mSync，左右温度同步。
+            val syncOn = b0?.let { ((it ushr 1) and 1) == 1 }
+            val b2 = u8(2)
+            val fanLevel = b2?.and(0x0F)
+            // bit6 = mAirMode_Parallel 吹面，bit5 = mAirMode_Down 吹脚。
+            val faceBlowOn = b2?.let { ((it ushr 6) and 1) == 1 }
+            val footBlowOn = b2?.let { ((it ushr 5) and 1) == 1 }
+            // payload[6] 高 4 位左座加热、低 4 位右座加热，0 为关。
+            val seatHeatByte = u8(6)
+            val leftSeatHeat = seatHeatByte?.ushr(4)?.and(0x0F)
+            val rightSeatHeat = seatHeatByte?.and(0x0F)
+            val seatHeatOn = if (leftSeatHeat != null && rightSeatHeat != null) {
+                leftSeatHeat > 0 || rightSeatHeat > 0
+            } else {
+                null
+            }
+            val airInfoOn = when {
+                faceBlowOn == true || footBlowOn == true || seatHeatOn == true -> true
+                faceBlowOn == false && footBlowOn == false && seatHeatOn == false -> false
+                else -> null
+            }
+            val leftTempLabel = if (offset + 7 < bytes.size) decodeAcTemp(bytes[offset + 7]) else null
+            val rightTempLabel = if (offset + 8 < bytes.size) decodeAcTemp(bytes[offset + 8]) else null
+            return AcInfoData(
+                acOn = acOn,
+                recircOn = recircOn,
+                syncOn = syncOn,
+                fanLevel = fanLevel,
+                leftTempLabel = leftTempLabel,
+                rightTempLabel = rightTempLabel,
+                faceBlowOn = faceBlowOn,
+                footBlowOn = footBlowOn,
+                seatHeatOn = seatHeatOn,
+                airInfoOn = airInfoOn,
             )
         }
 

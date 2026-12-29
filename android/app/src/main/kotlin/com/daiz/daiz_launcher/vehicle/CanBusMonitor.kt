@@ -256,6 +256,14 @@ class CanBusMonitor(context: Context) {
     private var fuelLevelPercent: Int? = null
     private var mileageKm: Double? = null
     private var outdoorTempC: Double? = null
+    private var driverSeatbeltBuckled: Boolean? = null
+    private var acOn: Boolean? = null
+    private var acRecircOn: Boolean? = null
+    private var acSyncOn: Boolean? = null
+    private var acFanLevel: Int? = null
+    private var acLeftTempLabel: String? = null
+    private var acRightTempLabel: String? = null
+    private var acAirInfoOn: Boolean? = null
 
     private var cachedCanPackages: List<String>? = null
     private var lastSystemProperties: Map<String, String> = emptyMap()
@@ -696,6 +704,7 @@ class CanBusMonitor(context: Context) {
                 }
                 val fuel = info.averageFuel ?: info.instantFuel
                 fuel?.let { fuelConsumption = (it * 10.0).roundToInt() / 10.0 }
+                driverSeatbeltBuckled = info.driverSeatbeltBuckled
             }
 
             packet.doorInfo?.let { door ->
@@ -705,6 +714,16 @@ class CanBusMonitor(context: Context) {
                 rearRightDoor = door.rearRight
                 trunkOpen = door.trunk
                 hoodOpen = door.hood
+            }
+
+            packet.acInfo?.let { ac ->
+                acOn = ac.acOn
+                acRecircOn = ac.recircOn
+                acSyncOn = ac.syncOn
+                acFanLevel = ac.fanLevel
+                acLeftTempLabel = ac.leftTempLabel
+                acRightTempLabel = ac.rightTempLabel
+                acAirInfoOn = ac.airInfoOn
             }
 
             val logSig = "${packet.typeLabel}|${packet.summary}"
@@ -1519,6 +1538,14 @@ class CanBusMonitor(context: Context) {
                 "fuelLevelPercent" to fuelLevelPercent,
                 "mileageKm" to mileageKm,
                 "outdoorTempC" to outdoorTempC,
+                "driverSeatbeltBuckled" to driverSeatbeltBuckled,
+                "acOn" to acOn,
+                "acRecircOn" to acRecircOn,
+                "acSyncOn" to acSyncOn,
+                "acFanLevel" to acFanLevel,
+                "acLeftTempLabel" to acLeftTempLabel,
+                "acRightTempLabel" to acRightTempLabel,
+                "acAirInfoOn" to acAirInfoOn,
                 "updatedAtMs" to updatedAtMs,
             )
         }
@@ -1600,7 +1627,7 @@ class CanBusMonitor(context: Context) {
         )
         sb.append("CAN连接: $canConnected, activeSource=${activeSource.ifEmpty { "none" }}\n")
         sb.append("GPS兜底: enabled=$gpsFallbackEnabled, permission=${hasLocationPermission()}, active=$gpsListening\n")
-        sb.append("当前快照: speed=${snap["speedKmh"]}(${snap["speedSource"]}), gear=${snap["gear"]}, rev=${snap["isReverse"]}, hb=${snap["handbrakeEngaged"]}, volt=${snap["batteryVoltage"]}, rpm=${snap["rpm"]}, temp=${snap["outdoorTempC"]}, mile=${snap["mileageKm"]}\n")
+        sb.append("当前快照: speed=${snap["speedKmh"]}(${snap["speedSource"]}), gear=${snap["gear"]}, rev=${snap["isReverse"]}, hb=${snap["handbrakeEngaged"]}, volt=${snap["batteryVoltage"]}, rpm=${snap["rpm"]}, temp=${snap["outdoorTempC"]}, mile=${snap["mileageKm"]}, belt=${snap["driverSeatbeltBuckled"]}, ac=${snap["acOn"]}, recirc=${snap["acRecircOn"]}, sync=${snap["acSyncOn"]}, air=${snap["acAirInfoOn"]}, fan=${snap["acFanLevel"]}, acTemp=${snap["acLeftTempLabel"]}/${snap["acRightTempLabel"]}\n")
         sb.append("\n[系统 CAN/MCU 包名 (${packages.size})]\n")
         if (packages.isEmpty()) {
             sb.append("(未扫描到已知包名)\n")
