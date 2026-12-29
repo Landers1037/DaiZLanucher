@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:daiz_launcher/services/native_bridge.dart';
@@ -197,9 +199,9 @@ enum AppLibraryLayoutMode {
 }
 
 enum HomeBottomCardMode {
-  quickApps('quick_apps', '快捷APP', '主页右下角展示高德地图、酷我音乐与分屏桌面快捷入口'),
-  musicCard('music_card', '音乐卡片', '主页右下角展示横条形播放器，可直接控制当前音乐'),
-  vehicleCard('vehicle_card', '车辆信息卡片', '主页右下角展示实时车速、车门、安全带、空调与车辆基础信息');
+  quickApps('quick_apps', '快捷APP', '主页展示可自定义快捷入口，最多4个应用'),
+  musicCard('music_card', '音乐卡片', '主页展示横条形播放器，可直接控制当前音乐'),
+  vehicleCard('vehicle_card', '车辆信息卡片', '主页展示实时车速、车门、安全带、空调与车辆基础信息');
 
   const HomeBottomCardMode(this.key, this.label, this.description);
 
@@ -213,6 +215,66 @@ enum HomeBottomCardMode {
       orElse: () => HomeBottomCardMode.quickApps,
     );
   }
+}
+
+class HomeQuickApp {
+  const HomeQuickApp({
+    required this.packageName,
+    required this.label,
+  });
+
+  static const dashboardPackage = 'internal.dashboard';
+  static const amapPackage = 'internal.amap';
+  static const kuwoPackage = 'internal.kuwo';
+
+  static const dashboard = HomeQuickApp(
+    packageName: dashboardPackage,
+    label: '分屏桌面',
+  );
+  static const amap = HomeQuickApp(
+    packageName: amapPackage,
+    label: '高德地图',
+  );
+  static const kuwo = HomeQuickApp(
+    packageName: kuwoPackage,
+    label: '酷我音乐',
+  );
+
+  static const builtinShortcuts = <HomeQuickApp>[amap, kuwo, dashboard];
+  static const defaults = <HomeQuickApp>[amap, kuwo, dashboard];
+
+  final String packageName;
+  final String label;
+
+  bool get isDashboard => packageName == dashboardPackage;
+  bool get isAmapFallback => packageName == amapPackage;
+  bool get isKuwoFallback => packageName == kuwoPackage;
+  bool get isBuiltin => isDashboard || isAmapFallback || isKuwoFallback;
+
+  Map<String, String> toJson() => {
+        'packageName': packageName,
+        'label': label,
+      };
+
+  static HomeQuickApp? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final packageName = (raw['packageName'] as String?)?.trim() ?? '';
+    if (packageName.isEmpty) return null;
+    final label = (raw['label'] as String?)?.trim();
+    return HomeQuickApp(
+      packageName: packageName,
+      label: (label == null || label.isEmpty) ? packageName : label,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is HomeQuickApp &&
+      other.packageName == packageName &&
+      other.label == label;
+
+  @override
+  int get hashCode => Object.hash(packageName, label);
 }
 
 enum VehicleCardItem {
@@ -642,6 +704,11 @@ class LauncherSettingsController extends ChangeNotifier {
   static const _kForceCar2dDisplay = 'force_car_2d_display';
   static const _kAppLibraryLayout = 'app_library_layout';
   static const _kHomeBottomCardMode = 'home_bottom_card_mode';
+  static const _kHomeShowQuickApps = 'home_show_quick_apps';
+  static const _kHomeShowMusicCard = 'home_show_music_card';
+  static const _kHomeShowVehicleCard = 'home_show_vehicle_card';
+  static const _kHomeQuickApps = 'home_quick_apps';
+  static const maxHomeQuickApps = 4;
   static const _kDefaultEntryPage = 'default_entry_page';
   static const _kDockBadgeText = 'dock_badge_text';
   static const _kClockWallpaperPath = 'clock_wallpaper_path';
@@ -709,7 +776,10 @@ class LauncherSettingsController extends ChangeNotifier {
   HomeCar2dPalette _homeCar2dPalette = HomeCar2dPalette.followTheme;
   bool _forceCar2dDisplay = false;
   AppLibraryLayoutMode _appLibraryLayout = AppLibraryLayoutMode.verticalScroll;
-  HomeBottomCardMode _homeBottomCardMode = HomeBottomCardMode.quickApps;
+  bool _homeShowQuickApps = true;
+  bool _homeShowMusicCard = false;
+  bool _homeShowVehicleCard = false;
+  List<HomeQuickApp> _homeQuickApps = List<HomeQuickApp>.unmodifiable(HomeQuickApp.defaults);
   DefaultEntryPage _defaultEntryPage = DefaultEntryPage.home;
   String _dockBadgeText = 'CAR';
   String? _clockWallpaperPath;
@@ -781,7 +851,23 @@ class LauncherSettingsController extends ChangeNotifier {
   HomeCar2dPalette get homeCar2dPalette => _homeCar2dPalette;
   bool get forceCar2dDisplay => _forceCar2dDisplay;
   AppLibraryLayoutMode get appLibraryLayout => _appLibraryLayout;
-  HomeBottomCardMode get homeBottomCardMode => _homeBottomCardMode;
+  bool get homeShowQuickApps => _homeShowQuickApps;
+  bool get homeShowMusicCard => _homeShowMusicCard;
+  bool get homeShowVehicleCard => _homeShowVehicleCard;
+  List<HomeQuickApp> get homeQuickApps => _homeQuickApps;
+  bool isHomeCardVisible(HomeBottomCardMode mode) {
+    switch (mode) {
+      case HomeBottomCardMode.quickApps:
+        return _homeShowQuickApps;
+      case HomeBottomCardMode.musicCard:
+        return _homeShowMusicCard;
+      case HomeBottomCardMode.vehicleCard:
+        return _homeShowVehicleCard;
+    }
+  }
+
+  bool isHomeQuickAppSelected(String packageName) =>
+      _homeQuickApps.any((app) => app.packageName == packageName);
   DefaultEntryPage get defaultEntryPage => _defaultEntryPage;
   String get dockBadgeText => _dockBadgeText;
   String? get clockWallpaperPath => _clockWallpaperPath;
@@ -897,7 +983,8 @@ class LauncherSettingsController extends ChangeNotifier {
     _homeCar2dPalette = HomeCar2dPalette.fromKey(p.getString(_kHomeCar2dPalette));
     _forceCar2dDisplay = p.getBool(_kForceCar2dDisplay) ?? false;
     _appLibraryLayout = AppLibraryLayoutMode.fromKey(p.getString(_kAppLibraryLayout));
-    _homeBottomCardMode = HomeBottomCardMode.fromKey(p.getString(_kHomeBottomCardMode));
+    await _loadHomeCardSettings(p);
+    _homeQuickApps = _decodeHomeQuickApps(p.getString(_kHomeQuickApps));
     _defaultEntryPage = DefaultEntryPage.fromKey(p.getString(_kDefaultEntryPage));
     final rawBadge = p.getString(_kDockBadgeText)?.trim();
     _dockBadgeText = (rawBadge == null || rawBadge.isEmpty) ? 'CAR' : rawBadge;
@@ -1158,10 +1245,103 @@ class LauncherSettingsController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> setHomeBottomCardMode(HomeBottomCardMode mode) async {
-    _homeBottomCardMode = mode;
-    await _prefs?.setString(_kHomeBottomCardMode, mode.key);
+  Future<void> setHomeCardVisible(HomeBottomCardMode mode, bool visible) async {
+    switch (mode) {
+      case HomeBottomCardMode.quickApps:
+        _homeShowQuickApps = visible;
+        await _prefs?.setBool(_kHomeShowQuickApps, visible);
+        break;
+      case HomeBottomCardMode.musicCard:
+        _homeShowMusicCard = visible;
+        await _prefs?.setBool(_kHomeShowMusicCard, visible);
+        break;
+      case HomeBottomCardMode.vehicleCard:
+        _homeShowVehicleCard = visible;
+        await _prefs?.setBool(_kHomeShowVehicleCard, visible);
+        break;
+    }
     notifyListeners();
+  }
+
+  Future<void> toggleHomeCardVisible(HomeBottomCardMode mode) {
+    return setHomeCardVisible(mode, !isHomeCardVisible(mode));
+  }
+
+  Future<void> setHomeQuickApps(List<HomeQuickApp> apps) async {
+    _homeQuickApps = normalizeHomeQuickApps(apps);
+    await _prefs?.setString(
+      _kHomeQuickApps,
+      jsonEncode(_homeQuickApps.map((app) => app.toJson()).toList()),
+    );
+    notifyListeners();
+  }
+
+  Future<bool> addHomeQuickApp(HomeQuickApp app) async {
+    if (isHomeQuickAppSelected(app.packageName)) return true;
+    if (_homeQuickApps.length >= maxHomeQuickApps) return false;
+    await setHomeQuickApps([..._homeQuickApps, app]);
+    return true;
+  }
+
+  Future<void> removeHomeQuickApp(String packageName) async {
+    await setHomeQuickApps(
+      _homeQuickApps.where((app) => app.packageName != packageName).toList(),
+    );
+  }
+
+  Future<void> _loadHomeCardSettings(SharedPreferences p) async {
+    final hasNewFlags = p.containsKey(_kHomeShowQuickApps) ||
+        p.containsKey(_kHomeShowMusicCard) ||
+        p.containsKey(_kHomeShowVehicleCard);
+    if (hasNewFlags) {
+      _homeShowQuickApps = p.getBool(_kHomeShowQuickApps) ?? true;
+      _homeShowMusicCard = p.getBool(_kHomeShowMusicCard) ?? false;
+      _homeShowVehicleCard = p.getBool(_kHomeShowVehicleCard) ?? false;
+      return;
+    }
+
+    final legacyMode = HomeBottomCardMode.fromKey(p.getString(_kHomeBottomCardMode));
+    _homeShowQuickApps = legacyMode == HomeBottomCardMode.quickApps;
+    _homeShowMusicCard = legacyMode == HomeBottomCardMode.musicCard;
+    _homeShowVehicleCard = legacyMode == HomeBottomCardMode.vehicleCard;
+    await p.setBool(_kHomeShowQuickApps, _homeShowQuickApps);
+    await p.setBool(_kHomeShowMusicCard, _homeShowMusicCard);
+    await p.setBool(_kHomeShowVehicleCard, _homeShowVehicleCard);
+  }
+
+  static List<HomeQuickApp> normalizeHomeQuickApps(Iterable<HomeQuickApp> apps) {
+    final seen = <String>{};
+    final result = <HomeQuickApp>[];
+    for (final app in apps) {
+      final packageName = app.packageName.trim();
+      if (packageName.isEmpty || !seen.add(packageName)) continue;
+      final label = app.label.trim();
+      result.add(
+        HomeQuickApp(
+          packageName: packageName,
+          label: label.isEmpty ? packageName : label,
+        ),
+      );
+      if (result.length >= maxHomeQuickApps) break;
+    }
+    return List<HomeQuickApp>.unmodifiable(result);
+  }
+
+  static List<HomeQuickApp> _decodeHomeQuickApps(String? raw) {
+    if (raw == null || raw.trim().isEmpty) {
+      return List<HomeQuickApp>.unmodifiable(HomeQuickApp.defaults);
+    }
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) {
+        return List<HomeQuickApp>.unmodifiable(HomeQuickApp.defaults);
+      }
+      return normalizeHomeQuickApps(
+        decoded.map(HomeQuickApp.fromJson).whereType<HomeQuickApp>(),
+      );
+    } catch (_) {
+      return List<HomeQuickApp>.unmodifiable(HomeQuickApp.defaults);
+    }
   }
 
   Future<void> setDefaultEntryPage(DefaultEntryPage page) async {

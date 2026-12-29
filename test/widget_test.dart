@@ -48,7 +48,13 @@ void main() {
       expect(controller.performanceTier, PerformanceTier.medium);
       expect(controller.reduceUiMotion, isFalse);
       expect(controller.appLibraryLayout, AppLibraryLayoutMode.verticalScroll);
-      expect(controller.homeBottomCardMode, HomeBottomCardMode.quickApps);
+      expect(controller.homeShowQuickApps, isTrue);
+      expect(controller.homeShowMusicCard, isFalse);
+      expect(controller.homeShowVehicleCard, isFalse);
+      expect(
+        controller.homeQuickApps.map((app) => app.label).toList(),
+        ['高德地图', '酷我音乐', '分屏桌面'],
+      );
       expect(controller.defaultEntryPage, DefaultEntryPage.home);
       expect(controller.homeCarModel, HomeCarModel.tiguan2014);
       expect(controller.homeCar2dSilhouette, HomeCar2dSilhouette.sedan);
@@ -87,7 +93,11 @@ void main() {
       await controller.setHomeBackground(BackgroundPreset.deepNight);
       await controller.setAppsBackground(BackgroundPreset.emeraldForest);
       await controller.setAppLibraryLayout(AppLibraryLayoutMode.horizontalPaged);
-      await controller.setHomeBottomCardMode(HomeBottomCardMode.musicCard);
+      await controller.setHomeCardVisible(HomeBottomCardMode.musicCard, true);
+      await controller.setHomeQuickApps(const [
+        HomeQuickApp(packageName: 'com.example.navi', label: '导航'),
+        HomeQuickApp.dashboard,
+      ]);
       await controller.setDefaultEntryPage(DefaultEntryPage.apps);
       await controller.setHomeCarModel(HomeCarModel.porsche911Turbo2002);
       await controller.setHomeCar2dSilhouette(HomeCar2dSilhouette.sports);
@@ -125,7 +135,13 @@ void main() {
       expect(reloaded.homeBgPreset, BackgroundPreset.deepNight);
       expect(reloaded.appsBgPreset, BackgroundPreset.emeraldForest);
       expect(reloaded.appLibraryLayout, AppLibraryLayoutMode.horizontalPaged);
-      expect(reloaded.homeBottomCardMode, HomeBottomCardMode.musicCard);
+      expect(reloaded.homeShowQuickApps, isTrue);
+      expect(reloaded.homeShowMusicCard, isTrue);
+      expect(reloaded.homeShowVehicleCard, isFalse);
+      expect(
+        reloaded.homeQuickApps.map((app) => '${app.packageName}:${app.label}').toList(),
+        ['com.example.navi:导航', 'internal.dashboard:分屏桌面'],
+      );
       expect(reloaded.defaultEntryPage, DefaultEntryPage.apps);
       expect(reloaded.homeCarModel, HomeCarModel.porsche911Turbo2002);
       expect(reloaded.homeCar2dSilhouette, HomeCar2dSilhouette.sports);
@@ -198,6 +214,54 @@ void main() {
       expect(builtinReloaded.clockWallpaperPath, isNull);
       expect(builtinReloaded.hasCustomClockWallpaper, isFalse);
       expect(builtinReloaded.isDefaultClockWallpaper, isTrue);
+    });
+
+    test('migrates exclusive home card mode and caps custom quick apps at 4', () async {
+      SharedPreferences.setMockInitialValues({
+        'home_bottom_card_mode': 'vehicle_card',
+      });
+      final migrated = LauncherSettingsController();
+      await migrated.load();
+      expect(migrated.homeShowQuickApps, isFalse);
+      expect(migrated.homeShowMusicCard, isFalse);
+      expect(migrated.homeShowVehicleCard, isTrue);
+
+      await migrated.setHomeCardVisible(HomeBottomCardMode.quickApps, true);
+      await migrated.setHomeCardVisible(HomeBottomCardMode.musicCard, true);
+      expect(migrated.homeShowQuickApps, isTrue);
+      expect(migrated.homeShowMusicCard, isTrue);
+      expect(migrated.homeShowVehicleCard, isTrue);
+
+      final added = await migrated.addHomeQuickApp(
+        const HomeQuickApp(packageName: 'com.example.one', label: '应用一'),
+      );
+      expect(added, isTrue);
+      await migrated.setHomeQuickApps(const [
+        HomeQuickApp(packageName: 'com.example.one', label: '应用一'),
+        HomeQuickApp(packageName: 'com.example.two', label: '应用二'),
+        HomeQuickApp(packageName: 'com.example.three', label: '应用三'),
+        HomeQuickApp(packageName: 'com.example.four', label: '应用四'),
+        HomeQuickApp(packageName: 'com.example.five', label: '应用五'),
+      ]);
+      expect(migrated.homeQuickApps.length, 4);
+      expect(
+        await migrated.addHomeQuickApp(
+          const HomeQuickApp(packageName: 'com.example.five', label: '应用五'),
+        ),
+        isFalse,
+      );
+
+      final reloaded = LauncherSettingsController();
+      await reloaded.load();
+      expect(reloaded.homeShowQuickApps, isTrue);
+      expect(reloaded.homeShowMusicCard, isTrue);
+      expect(reloaded.homeShowVehicleCard, isTrue);
+      expect(reloaded.homeQuickApps.map((app) => app.packageName).toList(), [
+        'com.example.one',
+        'com.example.two',
+        'com.example.three',
+        'com.example.four',
+      ]);
     });
 
     test('unknown 2d silhouette key falls back to sedan', () async {
@@ -1328,13 +1392,17 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
 
       expect(find.text('低档（2GB 极速）'), findsNothing);
-      expect(find.text('WiFi 未连接'), findsOneWidget);
+      expect(find.text('WiFi 未连接'), findsNothing);
+      expect(find.text('WiFi 已连接'), findsNothing);
       expect(find.byKey(const ValueKey('home-wifi-status')), findsOneWidget);
+      expect(find.byIcon(Icons.wifi_off_rounded), findsOneWidget);
 
       wifiConnected = true;
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pump(const Duration(milliseconds: 100));
-      expect(find.text('WiFi 已连接'), findsOneWidget);
+      expect(find.byIcon(Icons.wifi_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.wifi_off_rounded), findsNothing);
+      expect(find.text('WiFi 已连接'), findsNothing);
       expect(find.text('WiFi 未连接'), findsNothing);
 
       await tester.tap(find.byKey(const ValueKey('home-wifi-status')));
@@ -2623,14 +2691,15 @@ void main() {
 
       await tester.tap(find.byKey(const ValueKey('home-card-mode-music_card')));
       await tester.pump(const Duration(milliseconds: 100));
-      expect(controller.homeBottomCardMode, HomeBottomCardMode.musicCard);
+      expect(controller.homeShowMusicCard, isTrue);
+      expect(controller.homeShowQuickApps, isTrue);
 
       await tester.tap(find.byKey(const ValueKey('dock-tab-home')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.byKey(const ValueKey('home-music-card')), findsOneWidget);
-      expect(find.text('高德地图'), findsNothing);
-      expect(find.text('分屏桌面'), findsNothing);
+      expect(find.text('高德地图'), findsOneWidget);
+      expect(find.text('分屏桌面'), findsOneWidget);
       expect(find.textContaining('晴天'), findsOneWidget);
       expect(find.textContaining('周杰伦'), findsOneWidget);
       expect(find.byKey(const ValueKey('vinyl-turntable-cover')), findsWidgets);
@@ -2681,11 +2750,12 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('dock-tab-settings')));
       await tester.pump(const Duration(milliseconds: 100));
       await openSettingsTab(tester, 'settings-tab-home');
-      await tester.ensureVisible(find.byKey(const ValueKey('home-card-mode-quick_apps')));
+      await tester.ensureVisible(find.byKey(const ValueKey('home-card-mode-music_card')));
       await tester.pump(const Duration(milliseconds: 100));
-      await tester.tap(find.byKey(const ValueKey('home-card-mode-quick_apps')));
+      await tester.tap(find.byKey(const ValueKey('home-card-mode-music_card')));
       await tester.pump(const Duration(milliseconds: 100));
-      expect(controller.homeBottomCardMode, HomeBottomCardMode.quickApps);
+      expect(controller.homeShowMusicCard, isFalse);
+      expect(controller.homeShowQuickApps, isTrue);
 
       await tester.tap(find.byKey(const ValueKey('dock-tab-home')));
       await tester.pump();
@@ -2706,7 +2776,8 @@ void main() {
       SharedPreferences.setMockInitialValues({});
       final controller = LauncherSettingsController();
       await controller.load();
-      await controller.setHomeBottomCardMode(HomeBottomCardMode.musicCard);
+      await controller.setHomeCardVisible(HomeBottomCardMode.musicCard, true);
+      await controller.setHomeCardVisible(HomeBottomCardMode.quickApps, false);
 
       await tester.pumpWidget(DaiZLauncherApp(settings: controller));
       await tester.pump(const Duration(milliseconds: 100));
@@ -2842,14 +2913,15 @@ void main() {
 
       await tester.tap(find.byKey(const ValueKey('home-card-mode-vehicle_card')));
       await tester.pump(const Duration(milliseconds: 100));
-      expect(controller.homeBottomCardMode, HomeBottomCardMode.vehicleCard);
+      expect(controller.homeShowVehicleCard, isTrue);
+      expect(controller.homeShowQuickApps, isTrue);
 
-      // 切回主页查看车辆信息卡片
+      // 切回主页查看车辆信息卡片，快捷APP默认同屏保留
       await tester.tap(find.byKey(const ValueKey('dock-tab-home')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.byKey(const ValueKey('home-vehicle-card')), findsOneWidget);
-      expect(find.text('高德地图'), findsNothing);
+      expect(find.text('高德地图'), findsOneWidget);
       expect(find.text('62'), findsOneWidget);
       expect(find.byKey(const ValueKey('home-vehicle-speed-source')), findsNothing);
       expect(find.text('CAN'), findsNothing);
@@ -3106,12 +3178,236 @@ void main() {
       SharedPreferences.setMockInitialValues({});
       final controller = LauncherSettingsController();
       await controller.load();
-      await controller.setHomeBottomCardMode(HomeBottomCardMode.vehicleCard);
+      await controller.setHomeCardVisible(HomeBottomCardMode.vehicleCard, true);
+      await controller.setHomeCardVisible(HomeBottomCardMode.quickApps, false);
 
       await tester.pumpWidget(DaiZLauncherApp(settings: controller));
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.byKey(const ValueKey('home-vehicle-card')), findsOneWidget);
       expect(find.byKey(const ValueKey('home-wifi-status')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('home media cards stay bottom aligned with wifi unless quick apps are shown',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+      await controller.setHomeCardVisible(HomeBottomCardMode.quickApps, false);
+      await controller.setHomeCardVisible(HomeBottomCardMode.vehicleCard, true);
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      var wifi = tester.getRect(find.byKey(const ValueKey('home-wifi-status')));
+      var vehicle = tester.getRect(find.byKey(const ValueKey('home-vehicle-card')));
+      expect(vehicle.bottom, closeTo(wifi.bottom, 1));
+      expect(find.byKey(const ValueKey('home-music-card')), findsNothing);
+      final vehicleHeight = vehicle.height;
+
+      await controller.setHomeCardVisible(HomeBottomCardMode.vehicleCard, false);
+      await controller.setHomeCardVisible(HomeBottomCardMode.musicCard, true);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      wifi = tester.getRect(find.byKey(const ValueKey('home-wifi-status')));
+      var music = tester.getRect(find.byKey(const ValueKey('home-music-card')));
+      expect(music.bottom, closeTo(wifi.bottom, 1));
+      expect(music.height, closeTo(vehicleHeight, 1));
+
+      await controller.setHomeCardVisible(HomeBottomCardMode.vehicleCard, true);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      wifi = tester.getRect(find.byKey(const ValueKey('home-wifi-status')));
+      music = tester.getRect(find.byKey(const ValueKey('home-music-card')));
+      vehicle = tester.getRect(find.byKey(const ValueKey('home-vehicle-card')));
+      expect(music.bottom, closeTo(wifi.bottom, 1));
+      expect(vehicle.bottom, closeTo(wifi.bottom, 1));
+      expect(music.height, closeTo(vehicle.height, 1));
+      expect(music.top, closeTo(vehicle.top, 1));
+
+      await controller.setHomeCardVisible(HomeBottomCardMode.quickApps, true);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      wifi = tester.getRect(find.byKey(const ValueKey('home-wifi-status')));
+      music = tester.getRect(find.byKey(const ValueKey('home-music-card')));
+      vehicle = tester.getRect(find.byKey(const ValueKey('home-vehicle-card')));
+      expect(music.bottom, lessThan(wifi.top));
+      expect(vehicle.bottom, lessThan(wifi.top));
+      expect(music.height, closeTo(vehicle.height, 1));
+      expect(find.text('高德地图'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('home music and vehicle cards stay side by side on 1024 car screen',
+        (tester) async {
+      tester.view.physicalSize = const Size(1024, 600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+      await controller.setHomeCardVisible(HomeBottomCardMode.quickApps, false);
+      await controller.setHomeCardVisible(HomeBottomCardMode.musicCard, true);
+      await controller.setHomeCardVisible(HomeBottomCardMode.vehicleCard, true);
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final wifi = tester.getRect(find.byKey(const ValueKey('home-wifi-status')));
+      final music = tester.getRect(find.byKey(const ValueKey('home-music-card')));
+      final vehicle = tester.getRect(find.byKey(const ValueKey('home-vehicle-card')));
+      expect(music.top, closeTo(vehicle.top, 1));
+      expect(music.bottom, closeTo(wifi.bottom, 1));
+      expect(vehicle.bottom, closeTo(wifi.bottom, 1));
+      expect(music.width, lessThan(360));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('home can show multiple lit cards together on compact 800x400 car screen',
+        (tester) async {
+      tester.view.physicalSize = const Size(800, 400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+      await controller.setHomeCardVisible(HomeBottomCardMode.musicCard, true);
+      await controller.setHomeCardVisible(HomeBottomCardMode.vehicleCard, true);
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const ValueKey('home-music-card')), findsOneWidget);
+      expect(find.byKey(const ValueKey('home-vehicle-card')), findsOneWidget);
+      expect(find.text('高德地图'), findsOneWidget);
+      expect(find.byKey(const ValueKey('home-wifi-status')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('settings can customize up to 4 home quick apps from the app list',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      const channel = MethodChannel('daiz_launcher/system');
+      final launched = <String>[];
+      final mockApps = [
+        <String, String>{
+          'packageName': 'com.example.navi',
+          'label': '测试导航',
+          'iconPath': '',
+        },
+        <String, String>{
+          'packageName': 'com.example.radio',
+          'label': '测试电台',
+          'iconPath': '',
+        },
+        <String, String>{
+          'packageName': 'com.example.weather',
+          'label': '测试天气',
+          'iconPath': '',
+        },
+      ];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'getInstalledApps') return mockApps;
+        if (call.method == 'launchApp') {
+          final args = call.arguments as Map<dynamic, dynamic>;
+          launched.add(args['packageName'] as String);
+          return true;
+        }
+        if (call.method == 'getWifiConnected') return false;
+        return null;
+      });
+      addTearDown(() {
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
+      });
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      await tester.tap(find.byKey(const ValueKey('dock-tab-settings')));
+      await tester.pump(const Duration(milliseconds: 100));
+      await openSettingsTab(tester, 'settings-tab-home');
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('home-quick-apps-panel')),
+        280,
+        scrollable: settingsPageScrollable(),
+      );
+      await tester.ensureVisible(find.byKey(const ValueKey('home-quick-app-add')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('已选 3/4'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('home-quick-app-add')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const ValueKey('home-quick-app-picker')), findsOneWidget);
+      expect(find.text('测试导航'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('home-quick-app-option-com.example.navi')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.homeQuickApps.length, 4);
+      expect(controller.isHomeQuickAppSelected('com.example.navi'), isTrue);
+
+      await tester.tap(find.byKey(const ValueKey('home-quick-app-option-com.example.radio')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.homeQuickApps.length, 4);
+      expect(controller.isHomeQuickAppSelected('com.example.radio'), isFalse);
+      expect(find.text('快捷APP最多选择 4 个'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('home-quick-app-picker-done')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('home-quick-app-remove-internal.kuwo')),
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('home-quick-app-remove-internal.kuwo')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.isHomeQuickAppSelected('internal.kuwo'), isFalse);
+      expect(controller.homeQuickApps.length, 3);
+
+      await tester.tap(find.byKey(const ValueKey('home-quick-app-add')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.byKey(const ValueKey('home-quick-app-option-com.example.radio')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.isHomeQuickAppSelected('com.example.radio'), isTrue);
+      await tester.tap(find.byKey(const ValueKey('home-quick-app-picker-done')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      await tester.tap(find.byKey(const ValueKey('dock-tab-home')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('测试导航'), findsOneWidget);
+      expect(find.text('测试电台'), findsOneWidget);
+      expect(find.text('酷我音乐'), findsNothing);
+      expect(find.text('高德地图'), findsOneWidget);
+
+      await tester.tap(find.text('测试导航'));
+      await tester.pump();
+      expect(launched, ['com.example.navi']);
       expect(tester.takeException(), isNull);
     });
 
@@ -3174,7 +3470,7 @@ void main() {
       SharedPreferences.setMockInitialValues({});
       final controller = LauncherSettingsController();
       await controller.load();
-      await controller.setHomeBottomCardMode(HomeBottomCardMode.vehicleCard);
+      await controller.setHomeCardVisible(HomeBottomCardMode.vehicleCard, true);
 
       await tester.pumpWidget(DaiZLauncherApp(settings: controller));
       await tester.pump(const Duration(milliseconds: 100));

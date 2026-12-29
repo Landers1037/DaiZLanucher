@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:daiz_launcher/services/native_bridge.dart';
@@ -1392,7 +1393,7 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
           const SizedBox(height: 8),
           Text(
-            '选择主页右下角展示的卡片，默认保持当前快捷APP入口',
+            '点亮的卡片会显示在主页，可同时开启多张',
             style: TextStyle(color: Colors.white.withValues(alpha: 0.68), fontSize: 12.5),
           ),
           const SizedBox(height: 12),
@@ -1400,14 +1401,14 @@ class _SettingsPageState extends State<SettingsPage> {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: HomeBottomCardMode.values.map((mode) {
-                final selected = mode == s.homeBottomCardMode;
+                final selected = s.isHomeCardVisible(mode);
                 final isLast = mode == HomeBottomCardMode.values.last;
                 return Expanded(
                   child: Padding(
                     padding: EdgeInsets.only(right: isLast ? 0 : 10),
                     child: InkWell(
                       key: ValueKey('home-card-mode-${mode.key}'),
-                      onTap: () => s.setHomeBottomCardMode(mode),
+                      onTap: () => s.toggleHomeCardVisible(mode),
                       borderRadius: BorderRadius.circular(s.cornerRadius),
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
@@ -1460,7 +1461,115 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ),
           const SizedBox(height: 14),
+          _buildHomeQuickAppsPanel(s, accent),
+          const SizedBox(height: 14),
           _buildVehicleCardItemToggles(s, accent),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _openHomeQuickAppPicker() async {
+    await showLauncherDialog<void>(
+      context: context,
+      builder: (_) => _HomeQuickAppPickerDialog(
+        settings: widget.settings,
+        systemBridge: _systemBridge,
+      ),
+    );
+  }
+
+  Widget _buildHomeQuickAppsPanel(LauncherSettingsController s, Color accent) {
+    final apps = s.homeQuickApps;
+    final canAdd = apps.length < LauncherSettingsController.maxHomeQuickApps;
+    return Container(
+      key: const ValueKey('home-quick-apps-panel'),
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.04),
+        borderRadius: BorderRadius.circular(s.cornerRadius),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      '快捷APP入口',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      s.homeShowQuickApps
+                          ? '从应用列表自定义主页快捷入口，最多 ${LauncherSettingsController.maxHomeQuickApps} 个'
+                          : '可提前配置快捷入口，点亮「快捷APP」后显示在主页',
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: 0.62),
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Text(
+                '已选 ${apps.length}/${LauncherSettingsController.maxHomeQuickApps}',
+                key: const ValueKey('home-quick-apps-count'),
+                style: TextStyle(
+                  color: accent,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          if (apps.isEmpty)
+            Text(
+              '尚未选择快捷应用，点亮后主页将不显示入口',
+              style: TextStyle(color: Colors.white.withValues(alpha: 0.58), fontSize: 12),
+            )
+          else
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final app in apps)
+                  InputChip(
+                    key: ValueKey('home-quick-app-chip-${app.packageName}'),
+                    label: Text(app.label),
+                    deleteIcon: Icon(
+                      Icons.close_rounded,
+                      key: ValueKey('home-quick-app-remove-${app.packageName}'),
+                      size: 16,
+                    ),
+                    onDeleted: () => s.removeHomeQuickApp(app.packageName),
+                    backgroundColor: Colors.white.withValues(alpha: 0.08),
+                    side: BorderSide(color: Colors.white.withValues(alpha: 0.14)),
+                    labelStyle: const TextStyle(color: Colors.white, fontSize: 12.5),
+                    deleteIconColor: Colors.white70,
+                  ),
+              ],
+            ),
+          const SizedBox(height: 10),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: FilledButton.tonalIcon(
+              key: const ValueKey('home-quick-app-add'),
+              onPressed: canAdd ? _openHomeQuickAppPicker : null,
+              icon: const Icon(Icons.add_rounded, size: 18),
+              label: Text(canAdd ? '从应用列表添加' : '已达上限 4 个'),
+            ),
+          ),
         ],
       ),
     );
@@ -1472,9 +1581,9 @@ class _SettingsPageState extends State<SettingsPage> {
       settings: s,
       accent: accent,
       title: '车辆信息卡片显示项',
-      subtitle: s.homeBottomCardMode == HomeBottomCardMode.vehicleCard
+      subtitle: s.homeShowVehicleCard
           ? '可自由开启或关闭主页「车辆信息卡片」中展示的各项数据'
-          : '可提前配置主页「车辆信息卡片」要展示的数据项（切换为车辆信息卡片后生效）',
+          : '可提前配置主页「车辆信息卡片」要展示的数据项（点亮车辆信息卡片后生效）',
       keyPrefix: 'vehicle-item',
       resetKey: const ValueKey('vehicle-items-reset'),
       isItemVisible: s.isVehicleCardItemVisible,
@@ -4749,6 +4858,236 @@ class _VehicleDiagnosticsDialogState extends State<_VehicleDiagnosticsDialog> {
           child: const Text('关闭'),
         ),
       ],
+    );
+  }
+}
+
+class _HomeQuickAppPickerDialog extends StatefulWidget {
+  const _HomeQuickAppPickerDialog({
+    required this.settings,
+    required this.systemBridge,
+  });
+
+  final LauncherSettingsController settings;
+  final SystemBridge systemBridge;
+
+  @override
+  State<_HomeQuickAppPickerDialog> createState() => _HomeQuickAppPickerDialogState();
+}
+
+class _HomeQuickAppPickerDialogState extends State<_HomeQuickAppPickerDialog> {
+  final TextEditingController _searchCtrl = TextEditingController();
+  List<InstalledAppItem> _apps = const [];
+  bool _loading = true;
+  String _query = '';
+
+  @override
+  void initState() {
+    super.initState();
+    widget.settings.addListener(_onSettingsChanged);
+    _loadApps();
+  }
+
+  @override
+  void dispose() {
+    widget.settings.removeListener(_onSettingsChanged);
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  void _onSettingsChanged() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _loadApps() async {
+    final apps = await widget.systemBridge.getInstalledApps();
+    if (!mounted) return;
+    setState(() {
+      _apps = apps;
+      _loading = false;
+    });
+  }
+
+  Future<void> _toggleApp(HomeQuickApp app) async {
+    final settings = widget.settings;
+    if (settings.isHomeQuickAppSelected(app.packageName)) {
+      await settings.removeHomeQuickApp(app.packageName);
+      return;
+    }
+    final added = await settings.addHomeQuickApp(app);
+    if (!added && mounted) {
+      showLauncherSnackBar(context,
+        const SnackBar(content: Text('快捷APP最多选择 4 个')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final settings = widget.settings;
+    final accent = settings.theme.accent;
+    final query = _query.trim().toLowerCase();
+    final builtins = HomeQuickApp.builtinShortcuts.where((app) {
+      if (query.isEmpty) return true;
+      return app.label.toLowerCase().contains(query);
+    }).toList();
+    final installed = _apps.where((app) {
+      if (query.isEmpty) return true;
+      return app.label.toLowerCase().contains(query) ||
+          app.packageName.toLowerCase().contains(query);
+    }).toList();
+    final maxHeight = MediaQuery.sizeOf(context).height * 0.72;
+
+    return AlertDialog(
+      key: const ValueKey('home-quick-app-picker'),
+      backgroundColor: settings.theme.surfaceCard,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(settings.cornerRadius),
+      ),
+      title: const Text('选择快捷APP', style: TextStyle(color: Colors.white)),
+      content: SizedBox(
+        width: 460,
+        height: maxHeight.clamp(240.0, 420.0),
+        child: Column(
+          children: [
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                '已选 ${settings.homeQuickApps.length}/${LauncherSettingsController.maxHomeQuickApps}，点选添加，再次点击可取消',
+                style: TextStyle(color: Colors.white.withValues(alpha: 0.68), fontSize: 12.5),
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              key: const ValueKey('home-quick-app-search'),
+              controller: _searchCtrl,
+              style: const TextStyle(color: Colors.white),
+              decoration: InputDecoration(
+                hintText: '搜索应用名称或包名',
+                hintStyle: TextStyle(color: Colors.white.withValues(alpha: 0.45)),
+                prefixIcon: const Icon(Icons.search_rounded, color: Colors.white70),
+                filled: true,
+                fillColor: Colors.white.withValues(alpha: 0.08),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide.none,
+                ),
+              ),
+              onChanged: (value) => setState(() => _query = value),
+            ),
+            const SizedBox(height: 10),
+            Expanded(
+              child: _loading
+                  ? const Center(child: CircularProgressIndicator())
+                  : ListView(
+                      children: [
+                        for (final app in builtins)
+                          _HomeQuickAppPickerTile(
+                            optionKey: ValueKey('home-quick-app-option-${app.packageName}'),
+                            label: app.label,
+                            subtitle: '内置快捷入口',
+                            selected: settings.isHomeQuickAppSelected(app.packageName),
+                            accent: accent,
+                            icon: app.isDashboard
+                                ? Icons.dashboard_rounded
+                                : app.isAmapFallback
+                                    ? Icons.navigation_rounded
+                                    : Icons.music_note_rounded,
+                            onTap: () => _toggleApp(app),
+                          ),
+                        for (final app in installed)
+                          _HomeQuickAppPickerTile(
+                            optionKey: ValueKey('home-quick-app-option-${app.packageName}'),
+                            label: app.label,
+                            subtitle: app.packageName,
+                            selected: settings.isHomeQuickAppSelected(app.packageName),
+                            accent: accent,
+                            iconPath: app.iconPath,
+                            onTap: () => _toggleApp(
+                              HomeQuickApp(
+                                packageName: app.packageName,
+                                label: app.label,
+                              ),
+                            ),
+                          ),
+                        if (builtins.isEmpty && installed.isEmpty)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 24),
+                            child: Text(
+                              '没有匹配的应用',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: Colors.white.withValues(alpha: 0.6)),
+                            ),
+                          ),
+                      ],
+                    ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          key: const ValueKey('home-quick-app-picker-done'),
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('完成'),
+        ),
+      ],
+    );
+  }
+}
+
+class _HomeQuickAppPickerTile extends StatelessWidget {
+  const _HomeQuickAppPickerTile({
+    required this.optionKey,
+    required this.label,
+    required this.subtitle,
+    required this.selected,
+    required this.accent,
+    required this.onTap,
+    this.icon,
+    this.iconPath,
+  });
+
+  final Key optionKey;
+  final String label;
+  final String subtitle;
+  final bool selected;
+  final Color accent;
+  final VoidCallback onTap;
+  final IconData? icon;
+  final String? iconPath;
+
+  @override
+  Widget build(BuildContext context) {
+    final path = iconPath;
+    final hasIconFile = path != null && path.isNotEmpty && File(path).existsSync();
+    return ListTile(
+      key: optionKey,
+      onTap: onTap,
+      leading: ClipRRect(
+        borderRadius: BorderRadius.circular(8),
+        child: hasIconFile
+            ? Image.file(
+                File(path),
+                width: 32,
+                height: 32,
+                cacheWidth: 64,
+                cacheHeight: 64,
+                fit: BoxFit.cover,
+              )
+            : Icon(icon ?? Icons.android_rounded, color: selected ? accent : Colors.white70),
+      ),
+      title: Text(label, style: const TextStyle(color: Colors.white, fontSize: 14)),
+      subtitle: Text(
+        subtitle,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(color: Colors.white.withValues(alpha: 0.55), fontSize: 11.5),
+      ),
+      trailing: Icon(
+        selected ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
+        color: selected ? accent : Colors.white38,
+      ),
     );
   }
 }

@@ -7,16 +7,18 @@ import 'package:daiz_launcher/ui/widgets/launcher_ui.dart';
 import 'package:daiz_launcher/ui/widgets/music_spectrum_bar.dart';
 import 'package:daiz_launcher/ui/widgets/vinyl_turntable_cover.dart';
 
-/// 主页右下角横条形音乐卡片：左侧缩小正方形唱片/频谱，右侧歌名作者与播控。
+/// 主页横条形音乐卡片：左侧缩小正方形唱片/频谱，右侧歌名作者与播控。
 class HomeMusicCard extends StatefulWidget {
   const HomeMusicCard({
     super.key,
     required this.settings,
     required this.isVisible,
+    this.height,
   });
 
   final LauncherSettingsController settings;
   final bool isVisible;
+  final double? height;
 
   @override
   State<HomeMusicCard> createState() => _HomeMusicCardState();
@@ -281,7 +283,7 @@ class _HomeMusicCardState extends State<HomeMusicCard> with WidgetsBindingObserv
   String _artistText() {
     if (_media.artist.isNotEmpty) return _media.artist;
     if (_media.album.isNotEmpty) return _media.album;
-    return '播放后自动同步';
+    return '';
   }
 
   @override
@@ -291,29 +293,43 @@ class _HomeMusicCardState extends State<HomeMusicCard> with WidgetsBindingObserv
     final radius = BorderRadius.circular(settings.cornerRadius);
     final innerRadius = (settings.cornerRadius - 6).clamp(6.0, 18.0);
 
+    final cardHeight = widget.height;
+    final artSize = cardHeight == null
+        ? 72.0
+        : (cardHeight - 18).clamp(54.0, 104.0);
+
     return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 392),
+      constraints: const BoxConstraints(maxWidth: 328),
       child: Material(
         key: const ValueKey('home-music-card'),
         color: settings.theme.surfaceCard.withValues(alpha: 0.72),
         borderRadius: radius,
         child: Container(
-          padding: const EdgeInsets.fromLTRB(8, 8, 10, 8),
+          height: cardHeight,
+          padding: const EdgeInsets.fromLTRB(10, 9, 12, 9),
           decoration: BoxDecoration(
             borderRadius: radius,
             border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
           ),
           child: Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
               InkWell(
                 key: const ValueKey('home-music-card-open'),
                 onTap: _openPlayer,
                 borderRadius: BorderRadius.circular(innerRadius),
-                child: _buildLeftVisual(settings, accent, innerRadius),
+                child: _buildLeftVisual(
+                  settings,
+                  accent,
+                  innerRadius,
+                  artSize,
+                ),
               ),
               const SizedBox(width: 10),
-              Expanded(
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 188),
                 child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -331,14 +347,15 @@ class _HomeMusicCardState extends State<HomeMusicCard> with WidgetsBindingObserv
                                 fontWeight: FontWeight.w700,
                               ),
                             ),
-                            TextSpan(
-                              text: ' · ${_artistText()}',
-                              style: TextStyle(
-                                color: Colors.white.withValues(alpha: 0.68),
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w500,
+                            if (_artistText().isNotEmpty)
+                              TextSpan(
+                                text: ' · ${_artistText()}',
+                                style: TextStyle(
+                                  color: Colors.white.withValues(alpha: 0.68),
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w500,
+                                ),
                               ),
-                            ),
                           ],
                         ),
                         key: const ValueKey('home-music-card-title'),
@@ -346,8 +363,9 @@ class _HomeMusicCardState extends State<HomeMusicCard> with WidgetsBindingObserv
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
-                    const SizedBox(height: 6),
+                    const SizedBox(height: 8),
                     Row(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
                         _HomeMusicControlButton(
                           key: const ValueKey('home-music-prev'),
@@ -399,11 +417,11 @@ class _HomeMusicCardState extends State<HomeMusicCard> with WidgetsBindingObserv
     LauncherSettingsController settings,
     Color accent,
     double innerRadius,
+    double size,
   ) {
-    const size = 54.0;
     final child = settings.musicPlayerStyle == MusicPlayerStyle.spectrum
         ? Padding(
-            padding: const EdgeInsets.fromLTRB(5, 10, 5, 8),
+            padding: const EdgeInsets.fromLTRB(6, 12, 6, 10),
             child: MusicSpectrumBar(
               isPlaying: _effectiveIsPlaying,
               isVisible: widget.isVisible,
@@ -412,7 +430,7 @@ class _HomeMusicCardState extends State<HomeMusicCard> with WidgetsBindingObserv
               secondaryColor: settings.spectrumSecondaryColor,
               performanceTier: settings.performanceTier,
               spectrumStream: _spectrumStream,
-              height: 34,
+              height: (size - 22).clamp(28.0, 56.0),
               bandCount: 10,
             ),
           )

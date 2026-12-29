@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:daiz_launcher/services/native_bridge.dart';
 import 'package:daiz_launcher/services/weather_service.dart';
@@ -31,6 +32,11 @@ class Home3dPage extends StatefulWidget {
 }
 
 class _Home3dPageState extends State<Home3dPage> with WidgetsBindingObserver {
+  static const double _defaultHomeMediaCardHeight = 122;
+  static const double _wifiReserveWidth = 48;
+  static const double _musicPreferredWidth = 328;
+  static const double _vehiclePreferredWidth = 324;
+
   final GlobalKey<Car3dViewportState> _viewportKey = GlobalKey<Car3dViewportState>();
   final SystemBridge _systemBridge = SystemBridge();
 
@@ -40,6 +46,9 @@ class _Home3dPageState extends State<Home3dPage> with WidgetsBindingObserver {
   DateTime _now = DateTime.now();
   String _loadedSource = 'demo_suv';
   bool _wifiConnected = false;
+  Map<String, String> _appIconPaths = const {};
+  final GlobalKey _homeVehicleCardKey = GlobalKey();
+  double _homeMusicCardHeight = _defaultHomeMediaCardHeight;
 
   @override
   void initState() {
@@ -48,6 +57,7 @@ class _Home3dPageState extends State<Home3dPage> with WidgetsBindingObserver {
     _syncClockTimer();
     if (widget.isVisible) {
       _refreshWifiStatus();
+      _loadQuickAppIcons();
     }
     _wifiSub = _systemBridge.wifiConnectedStream.listen(
       (connected) {
@@ -77,10 +87,18 @@ class _Home3dPageState extends State<Home3dPage> with WidgetsBindingObserver {
   @override
   void didUpdateWidget(covariant Home3dPage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final quickAppsChanged = oldWidget.settings.homeShowQuickApps !=
+            widget.settings.homeShowQuickApps ||
+        oldWidget.settings.homeQuickApps.map((app) => app.packageName).join('|') !=
+            widget.settings.homeQuickApps.map((app) => app.packageName).join('|');
+    if (quickAppsChanged && widget.isVisible) {
+      _loadQuickAppIcons();
+    }
     if (oldWidget.isVisible != widget.isVisible) {
       _syncClockTimer();
       if (widget.isVisible) {
         setState(() => _now = DateTime.now());
+        _loadQuickAppIcons();
         _deferredWifiTimer?.cancel();
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted || !widget.isVisible) return;
@@ -103,6 +121,7 @@ class _Home3dPageState extends State<Home3dPage> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed && widget.isVisible) {
       _now = DateTime.now();
       _refreshWifiStatus();
+      _loadQuickAppIcons();
     }
   }
 
@@ -143,6 +162,19 @@ class _Home3dPageState extends State<Home3dPage> with WidgetsBindingObserver {
     return '$w · ${_now.month.toString().padLeft(2, '0')}/${_now.day.toString().padLeft(2, '0')}';
   }
 
+  Future<void> _loadQuickAppIcons() async {
+    if (!widget.settings.homeShowQuickApps) return;
+    final apps = await _systemBridge.getInstalledApps();
+    if (!mounted) return;
+    setState(() {
+      _appIconPaths = {
+        for (final app in apps)
+          if (app.packageName.isNotEmpty && app.iconPath.isNotEmpty)
+            app.packageName: app.iconPath,
+      };
+    });
+  }
+
   Future<void> _launchFirstAvailable(List<String> packages, String label) async {
     for (final pkg in packages) {
       if (await _systemBridge.launchApp(pkg)) return;
@@ -150,6 +182,177 @@ class _Home3dPageState extends State<Home3dPage> with WidgetsBindingObserver {
     if (!mounted) return;
     showLauncherSnackBar(context,
       SnackBar(content: Text('未检测到已安装的$label')),
+    );
+  }
+
+  Future<void> _openQuickApp(HomeQuickApp app) async {
+    if (app.isDashboard) {
+      widget.onGoDashboard();
+      return;
+    }
+    if (app.isAmapFallback) {
+      await _launchFirstAvailable(
+        const ['com.autonavi.amapauto', 'com.autonavi.minimap'],
+        app.label,
+      );
+      return;
+    }
+    if (app.isKuwoFallback) {
+      await _launchFirstAvailable(
+        const ['cn.kuwo.kwmusiccas', 'cn.kuwo.kwmusiccar', 'cn.kuwo.player', 'cn.kuwo.music'],
+        app.label,
+      );
+      return;
+    }
+    final ok = await _systemBridge.launchApp(app.packageName);
+    if (!ok && mounted) {
+      showLauncherSnackBar(context,
+        SnackBar(content: Text('无法打开 ${app.label}')),
+      );
+    }
+  }
+
+  IconData _quickAppIcon(HomeQuickApp app) {
+    if (app.isDashboard) return Icons.dashboard_rounded;
+    if (app.isAmapFallback) return Icons.navigation_rounded;
+    if (app.isKuwoFallback) return Icons.music_note_rounded;
+    return Icons.apps_rounded;
+  }
+
+  Widget _buildHomeCards() {
+    final settings = widget.settings;
+    final showMusic = settings.homeShowMusicCard;
+    final showVehicle = settings.homeShowVehicleCard;
+    final showQuickApps = settings.homeShowQuickApps;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final mediaWidth = _preferredMediaCardsWidth(
+          showMusic: showMusic,
+          showVehicle: showVehicle,
+        );
+        final canShareBottomRow = mediaWidth <=
+            (constraints.maxWidth - _wifiReserveWidth - 12);
+        final liftMediaCards = (showMusic || showVehicle) &&
+            (showQuickApps || !canShareBottomRow);
+
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (liftMediaCards) ...[
+              _buildHomeMediaCards(),
+              const SizedBox(height: 10),
+            ],
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                _WifiStatusButton(
+                  settings: settings,
+                  connected: _wifiConnected,
+                  onTap: _openWifiSettings,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: showQuickApps
+                        ? _buildHomeQuickApps()
+                        : liftMediaCards
+                            ? const SizedBox.shrink()
+                            : _buildHomeMediaCards(),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  double _preferredMediaCardsWidth({
+    required bool showMusic,
+    required bool showVehicle,
+  }) {
+    var width = 0.0;
+    if (showMusic) width += _musicPreferredWidth;
+    if (showVehicle) width += _vehiclePreferredWidth;
+    if (showMusic && showVehicle) width += 10;
+    return width;
+  }
+
+  Widget _buildHomeMediaCards() {
+    final settings = widget.settings;
+    final showMusic = settings.homeShowMusicCard;
+    final showVehicle = settings.homeShowVehicleCard;
+    if (!showMusic && !showVehicle) return const SizedBox.shrink();
+
+    if (showMusic) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _syncHomeMusicCardHeight();
+      });
+    }
+
+    final musicCard = showMusic
+        ? HomeMusicCard(
+            settings: settings,
+            isVisible: widget.isVisible,
+            height: _homeMusicCardHeight,
+          )
+        : null;
+    final vehicleCard = showVehicle
+        ? HomeVehicleCard(
+            key: _homeVehicleCardKey,
+            settings: settings,
+            isVisible: widget.isVisible,
+          )
+        : null;
+
+    return Wrap(
+      alignment: WrapAlignment.end,
+      crossAxisAlignment: WrapCrossAlignment.end,
+      spacing: 10,
+      runSpacing: 8,
+      children: [
+        ?musicCard,
+        ?vehicleCard,
+      ],
+    );
+  }
+
+  void _syncHomeMusicCardHeight() {
+    var nextHeight = _defaultHomeMediaCardHeight;
+    if (widget.settings.homeShowVehicleCard) {
+      final box =
+          _homeVehicleCardKey.currentContext?.findRenderObject() as RenderBox?;
+      if (box != null && box.hasSize) {
+        nextHeight = box.size.height;
+      }
+    }
+    if ((nextHeight - _homeMusicCardHeight).abs() < 0.5) return;
+    setState(() => _homeMusicCardHeight = nextHeight);
+  }
+
+  Widget _buildHomeQuickApps() {
+    final settings = widget.settings;
+    return Wrap(
+      key: const ValueKey('home-quick-apps'),
+      alignment: WrapAlignment.end,
+      spacing: 10,
+      runSpacing: 8,
+      children: [
+        for (final app in settings.homeQuickApps)
+          _QuickActionPill(
+            key: ValueKey('home-quick-app-${app.packageName}'),
+            settings: settings,
+            icon: _quickAppIcon(app),
+            iconPath: app.isBuiltin ? null : _appIconPaths[app.packageName],
+            label: app.label,
+            accentHighlight: app.isDashboard,
+            onTap: () => _openQuickApp(app),
+          ),
+      ],
     );
   }
 
@@ -293,70 +496,12 @@ class _Home3dPageState extends State<Home3dPage> with WidgetsBindingObserver {
                 ),
               ),
 
-            // 底部快捷条
+            // 底部快捷条：可同时展示多张已点亮卡片
             Positioned(
               left: 24,
               right: 24,
               bottom: 18,
-              child: Row(
-                children: [
-                  _WifiStatusButton(
-                    settings: widget.settings,
-                    connected: _wifiConnected,
-                    onTap: _openWifiSettings,
-                  ),
-                  const Spacer(),
-                  if (widget.settings.homeBottomCardMode == HomeBottomCardMode.musicCard)
-                    Flexible(
-                      child: Align(
-                        alignment: Alignment.centerRight,
-                        child: HomeMusicCard(
-                          settings: widget.settings,
-                          isVisible: widget.isVisible,
-                        ),
-                      ),
-                    )
-                  else if (widget.settings.homeBottomCardMode == HomeBottomCardMode.vehicleCard)
-                    Flexible(
-                      child: Align(
-                        alignment: Alignment.centerRight,
-                        child: HomeVehicleCard(
-                          settings: widget.settings,
-                          isVisible: widget.isVisible,
-                        ),
-                      ),
-                    )
-                  else ...[
-                    _QuickActionPill(
-                      settings: widget.settings,
-                      icon: Icons.navigation_rounded,
-                      label: '高德地图',
-                      onTap: () => _launchFirstAvailable(
-                        const ['com.autonavi.amapauto', 'com.autonavi.minimap'],
-                        '高德地图',
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    _QuickActionPill(
-                      settings: widget.settings,
-                      icon: Icons.music_note_rounded,
-                      label: '酷我音乐',
-                      onTap: () => _launchFirstAvailable(
-                        const ['cn.kuwo.kwmusiccas', 'cn.kuwo.kwmusiccar', 'cn.kuwo.player', 'cn.kuwo.music'],
-                        '酷我音乐',
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    _QuickActionPill(
-                      settings: widget.settings,
-                      icon: Icons.dashboard_rounded,
-                      label: '分屏桌面',
-                      accentHighlight: true,
-                      onTap: widget.onGoDashboard,
-                    ),
-                  ],
-                ],
-              ),
+              child: _buildHomeCards(),
             ),
           ],
         ),
@@ -418,9 +563,8 @@ class _WifiStatusButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final radius = BorderRadius.circular(settings.cornerRadius);
     final accent = settings.theme.accent;
-    final label = connected ? 'WiFi 已连接' : 'WiFi 未连接';
     return Tooltip(
-      message: '打开系统 WiFi 设置',
+      message: connected ? 'WiFi 已连接，打开系统设置' : 'WiFi 未连接，打开系统设置',
       child: Material(
         color: settings.theme.surfaceCard.withValues(alpha: 0.68),
         borderRadius: radius,
@@ -429,29 +573,15 @@ class _WifiStatusButton extends StatelessWidget {
           onTap: onTap,
           borderRadius: radius,
           child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+            padding: const EdgeInsets.all(9),
             decoration: BoxDecoration(
               borderRadius: radius,
               border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
             ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  connected ? Icons.wifi_rounded : Icons.wifi_off_rounded,
-                  size: 16,
-                  color: connected ? accent : Colors.white70,
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  label,
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.92),
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
+            child: Icon(
+              connected ? Icons.wifi_rounded : Icons.wifi_off_rounded,
+              size: 18,
+              color: connected ? accent : Colors.white70,
             ),
           ),
         ),
@@ -462,15 +592,18 @@ class _WifiStatusButton extends StatelessWidget {
 
 class _QuickActionPill extends StatelessWidget {
   const _QuickActionPill({
+    super.key,
     required this.settings,
     required this.icon,
     required this.label,
     required this.onTap,
+    this.iconPath,
     this.accentHighlight = false,
   });
 
   final LauncherSettingsController settings;
   final IconData icon;
+  final String? iconPath;
   final String label;
   final VoidCallback onTap;
   final bool accentHighlight;
@@ -479,6 +612,8 @@ class _QuickActionPill extends StatelessWidget {
   Widget build(BuildContext context) {
     final radius = BorderRadius.circular(settings.cornerRadius);
     final accent = settings.theme.accent;
+    final path = iconPath;
+    final hasIconFile = path != null && path.isNotEmpty && File(path).existsSync();
     return Material(
       color: accentHighlight
           ? accent.withValues(alpha: 0.28)
@@ -488,6 +623,7 @@ class _QuickActionPill extends StatelessWidget {
         onTap: onTap,
         borderRadius: radius,
         child: Container(
+          constraints: const BoxConstraints(maxWidth: 168),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
           decoration: BoxDecoration(
             borderRadius: radius,
@@ -500,14 +636,31 @@ class _QuickActionPill extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, size: 16, color: accentHighlight ? Colors.white : accent),
+              if (hasIconFile)
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: Image.file(
+                    File(path),
+                    width: 16,
+                    height: 16,
+                    cacheWidth: 48,
+                    cacheHeight: 48,
+                    fit: BoxFit.cover,
+                  ),
+                )
+              else
+                Icon(icon, size: 16, color: accentHighlight ? Colors.white : accent),
               const SizedBox(width: 6),
-              Text(
-                label,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
             ],

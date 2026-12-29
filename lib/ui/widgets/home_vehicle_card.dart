@@ -5,7 +5,7 @@ import 'package:daiz_launcher/services/native_bridge.dart';
 import 'package:daiz_launcher/state/launcher_settings.dart';
 import 'package:daiz_launcher/ui/widgets/vehicle_status_icons.dart';
 
-/// 圆角横条形车辆信息卡片：可用于主页右下角或分屏桌面左侧时钟下方。
+/// 圆角横条形车辆信息卡片：可用于主页或分屏桌面左侧时钟下方。
 /// 所有展示项均受外部传入或主页设置的独立开关控制。
 class HomeVehicleCard extends StatefulWidget {
   const HomeVehicleCard({
