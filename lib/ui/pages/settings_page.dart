@@ -265,6 +265,29 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
+  Future<void> _toggleDebugLog(bool enabled) async {
+    await widget.settings.setDebugLogEnabled(enabled);
+    await _systemBridge.setDebugLogEnabled(enabled);
+    if (!mounted) return;
+    showLauncherSnackBar(
+      context,
+      SnackBar(content: Text(enabled ? '已开启 DEBUG 日志' : '已关闭 DEBUG 日志')),
+    );
+  }
+
+  Future<void> _showDebugLogDialog() async {
+    if (!mounted) return;
+    await showLauncherDialog<void>(
+      context: context,
+      builder: (_) => _DebugLogDialog(
+        systemBridge: _systemBridge,
+        accent: widget.settings.theme.accent,
+        surfaceColor: widget.settings.theme.surfaceCard,
+        cornerRadius: widget.settings.cornerRadius,
+      ),
+    );
+  }
+
   Future<void> _showVehicleDiagnosticsDialog() async {
     if (!mounted) return;
     await showLauncherDialog<void>(
@@ -482,6 +505,7 @@ class _SettingsPageState extends State<SettingsPage> {
         ];
       case _SettingsTab.diag:
         return [
+          (_) => _buildDebugLogCard(s, accent),
           (_) => _buildMediaDiagnosticsCard(s, accent),
           (_) => _buildVehicleDiagnosticsCard(s, accent),
         ];
@@ -2866,6 +2890,48 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
         );
     }
+  }
+
+  Widget _buildDebugLogCard(LauncherSettingsController s, Color accent) {
+    return CarSurfaceCard(
+      settings: s,
+      enableBlur: false,
+      clipBehavior: Clip.none,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _SectionTitle(icon: Icons.article_outlined, title: 'DEBUG 日志', accent: accent),
+          const SizedBox(height: 8),
+          Text(
+            '开启后会记录打开 WiFi、系统设置和应用库应用的完整过程，包括失败原因和异常堆栈，方便事后分析。',
+            style: TextStyle(color: Colors.white.withValues(alpha: 0.68), fontSize: 12.5),
+          ),
+          LauncherSwitchListTile(
+            key: const ValueKey('debug-log-switch'),
+            contentPadding: EdgeInsets.zero,
+            title: const Text('开启 DEBUG 日志', style: TextStyle(color: Colors.white)),
+            subtitle: Text(
+              s.debugLogEnabled
+                  ? '已开启：打开 WiFi 或系统应用失败时会写入本地日志'
+                  : '默认关闭。分析启动失败前请先打开此开关，再复现问题',
+              style: TextStyle(color: Colors.white.withValues(alpha: 0.62), fontSize: 12),
+            ),
+            value: s.debugLogEnabled,
+            activeTrackColor: accent,
+            onChanged: _toggleDebugLog,
+          ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: FilledButton.tonalIcon(
+              key: const ValueKey('open-debug-logs'),
+              onPressed: _showDebugLogDialog,
+              icon: const Icon(Icons.receipt_long_rounded, size: 17),
+              label: const Text('查看 DEBUG 日志'),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   Widget _buildMediaDiagnosticsCard(LauncherSettingsController s, Color accent) {
@@ -5417,6 +5483,151 @@ class _HomeQuickAppPickerTile extends StatelessWidget {
         selected ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
         color: selected ? accent : Colors.white38,
       ),
+    );
+  }
+}
+
+class _DebugLogDialog extends StatefulWidget {
+  const _DebugLogDialog({
+    required this.systemBridge,
+    required this.accent,
+    required this.surfaceColor,
+    required this.cornerRadius,
+  });
+
+  final SystemBridge systemBridge;
+  final Color accent;
+  final Color surfaceColor;
+  final double cornerRadius;
+
+  @override
+  State<_DebugLogDialog> createState() => _DebugLogDialogState();
+}
+
+class _DebugLogDialogState extends State<_DebugLogDialog> {
+  bool _loading = true;
+  bool _copied = false;
+  String _logs = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() => _loading = true);
+    final logs = await widget.systemBridge.getDebugLogs();
+    if (!mounted) return;
+    setState(() {
+      _logs = logs;
+      _loading = false;
+      _copied = false;
+    });
+  }
+
+  Future<void> _copy() async {
+    if (_logs.trim().isEmpty) return;
+    setState(() => _copied = true);
+    try {
+      await Clipboard.setData(ClipboardData(text: _logs));
+    } catch (_) {}
+  }
+
+  Future<void> _clear() async {
+    await widget.systemBridge.clearDebugLogs();
+    await _load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final screen = MediaQuery.of(context).size;
+    final maxWidth = (screen.width - 48).clamp(320.0, 720.0);
+    final maxHeight = (screen.height - 140).clamp(220.0, 500.0);
+    final empty = _logs.trim().isEmpty;
+
+    return AlertDialog(
+      backgroundColor: widget.surfaceColor,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(widget.cornerRadius),
+      ),
+      title: Row(
+        children: [
+          Icon(Icons.article_outlined, color: widget.accent, size: 22),
+          const SizedBox(width: 8),
+          const Expanded(
+            child: Text(
+              'DEBUG 日志',
+              style: TextStyle(color: Colors.white, fontSize: 18),
+            ),
+          ),
+          if (_loading)
+            SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(strokeWidth: 2, color: widget.accent),
+            )
+          else
+            IconButton(
+              tooltip: '刷新',
+              onPressed: _load,
+              icon: Icon(Icons.refresh_rounded, color: widget.accent, size: 20),
+            ),
+        ],
+      ),
+      content: SizedBox(
+        width: maxWidth,
+        height: maxHeight,
+        child: empty
+            ? Center(
+                child: Text(
+                  _loading ? '正在读取日志…' : '暂无日志。请先开启 DEBUG 日志，再复现打开失败。',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Colors.white70),
+                ),
+              )
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (_copied) ...[
+                    Text(
+                      '已复制 DEBUG 日志',
+                      style: TextStyle(color: widget.accent, fontSize: 12.5),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
+                  Expanded(
+                    child: SingleChildScrollView(
+                      child: SelectableText(
+                        _logs,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 12,
+                          height: 1.35,
+                          fontFamily: 'monospace',
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+      ),
+      actions: [
+        TextButton(
+          key: const ValueKey('clear-debug-logs'),
+          onPressed: _loading ? null : _clear,
+          child: const Text('清空日志'),
+        ),
+        TextButton(
+          key: const ValueKey('copy-debug-logs'),
+          onPressed: _loading || empty ? null : _copy,
+          child: const Text('复制日志'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('关闭'),
+        ),
+      ],
     );
   }
 }

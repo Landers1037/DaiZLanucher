@@ -889,6 +889,18 @@ class SystemBridge {
     return (await _invokeSafely<bool>(_channel, 'installUpdateApk')) ?? false;
   }
 
+  Future<bool> setDebugLogEnabled(bool enabled) async =>
+      (await _invokeSafely<bool>(_channel, 'setDebugLogEnabled', {
+            'enabled': enabled,
+          })) ??
+      false;
+
+  Future<String> getDebugLogs() async =>
+      (await _invokeSafely<String>(_channel, 'getDebugLogs')) ?? '';
+
+  Future<bool> clearDebugLogs() async =>
+      (await _invokeSafely<bool>(_channel, 'clearDebugLogs')) ?? false;
+
   static String _friendlyUpdateError(String? message) {
     final text = message?.trim() ?? '';
     if (text.isEmpty) return '下载更新包失败';

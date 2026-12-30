@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.os.Bundle
 import com.daiz.daiz_launcher.apps.ActivityLaunch
 import com.daiz.daiz_launcher.apps.AppLibraryManager
+import com.daiz.daiz_launcher.debug.DebugLogger
 import com.daiz.daiz_launcher.filament.Car3dRenderer
 import com.daiz.daiz_launcher.media.AudioSpectrumMonitor
 import com.daiz.daiz_launcher.media.CarMediaNotificationService
@@ -57,6 +58,7 @@ class MainActivity : AudioServiceActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        DebugLogger.init(this)
         ActivityLaunch.attach(this)
         appLibraryManager = AppLibraryManager(this)
         wifiStatusMonitor = WifiStatusMonitor(this)
@@ -345,6 +347,21 @@ class MainActivity : AudioServiceActivity() {
                 }
                 "getMemoryInfo" -> {
                     result.success(appLibraryManager.getMemoryInfo())
+                }
+                "setDebugLogEnabled" -> {
+                    val enabled = call.argument<Boolean>("enabled") ?: false
+                    DebugLogger.setEnabled(this, enabled)
+                    result.success(true)
+                }
+                "getDebugLogs" -> {
+                    ioExecutor.execute {
+                        val logs = DebugLogger.readLogs()
+                        runOnUiThread { result.success(logs) }
+                    }
+                }
+                "clearDebugLogs" -> {
+                    DebugLogger.clearLogs()
+                    result.success(true)
                 }
                 "downloadUpdateApk" -> {
                     if (!::apkUpdateManager.isInitialized) {

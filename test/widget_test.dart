@@ -71,6 +71,7 @@ void main() {
       expect(controller.homeCar2dPalette, HomeCar2dPalette.followTheme);
       expect(controller.forceCar2dDisplay, isFalse);
       expect(controller.diagHttpServerEnabled, isFalse);
+      expect(controller.debugLogEnabled, isFalse);
       expect(controller.dockBadgeText, 'CAR');
       expect(controller.clockWallpaperPath, isNull);
       expect(controller.hasCustomClockWallpaper, isFalse);
@@ -117,6 +118,7 @@ void main() {
       await controller.setHomeCar2dPalette(HomeCar2dPalette.crimsonSport);
       await controller.setForceCar2dDisplay(true);
       await controller.setDiagHttpServerEnabled(true);
+      await controller.setDebugLogEnabled(true);
       await controller.setDockBadgeText('TIGUAN');
       await controller.setClockWallpaperPath('/tmp/clock_wallpaper.jpg');
       await controller.setClockFontSize(80);
@@ -163,6 +165,7 @@ void main() {
       expect(reloaded.homeCar2dPalette, HomeCar2dPalette.crimsonSport);
       expect(reloaded.forceCar2dDisplay, isTrue);
       expect(reloaded.diagHttpServerEnabled, isTrue);
+      expect(reloaded.debugLogEnabled, isTrue);
       expect(reloaded.dockBadgeText, 'TIGUAN');
       expect(reloaded.clockWallpaperPath, '/tmp/clock_wallpaper.jpg');
       expect(reloaded.hasCustomClockWallpaper, isTrue);
@@ -3730,6 +3733,66 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('settings can enable debug logs and view recorded launch failures',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      const channel = MethodChannel('daiz_launcher/system');
+      var debugEnabled = false;
+      var logs = '2026-12-30 10:31:02.123 [W] DaiZWifi: openWifiSettings failed';
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        (call) async {
+          if (call.method == 'setDebugLogEnabled') {
+            debugEnabled = call.arguments['enabled'] == true;
+            return true;
+          }
+          if (call.method == 'getDebugLogs') return logs;
+          if (call.method == 'clearDebugLogs') {
+            logs = '';
+            return true;
+          }
+          return null;
+        },
+      );
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null);
+      });
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+      await controller.setPerformanceTier(PerformanceTier.low);
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.byKey(const ValueKey('dock-tab-settings')));
+      await tester.pump(const Duration(milliseconds: 100));
+      await openSettingsTab(tester, 'settings-tab-diag');
+
+      expect(find.byKey(const ValueKey('debug-log-switch')), findsOneWidget);
+      expect(controller.debugLogEnabled, isFalse);
+
+      await tester.tap(find.byKey(const ValueKey('debug-log-switch')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.debugLogEnabled, isTrue);
+      expect(debugEnabled, isTrue);
+
+      await tester.tap(find.byKey(const ValueKey('open-debug-logs')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('DEBUG 日志'), findsWidgets);
+      expect(find.textContaining('openWifiSettings failed'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('copy-debug-logs')));
+      await tester.pump();
+      expect(find.text('已复制 DEBUG 日志'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('settings tabs stay expanded on wide screens and show arrows when narrow',
         (tester) async {
       tester.view.physicalSize = const Size(1280, 720);
@@ -3764,7 +3827,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 250));
 
       await openSettingsTab(tester, 'settings-tab-diag');
-      expect(find.text('媒体诊断与播控通道（酷我车机）'), findsOneWidget);
+      expect(find.text('DEBUG 日志'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 

@@ -177,6 +177,7 @@ class _LauncherShellState extends State<LauncherShell> with WidgetsBindingObserv
     BuiltinMusicNav.visible.addListener(_onBuiltinPlayerVisibility);
     SystemBridge.setLauncherReturnHandler(_onReturnedToLauncher);
     _restoreDiagHttpServerIfNeeded();
+    _restoreDebugLogIfNeeded();
     _initWeather();
     _weatherTimer = Timer.periodic(const Duration(minutes: 30), (_) {
       if (widget.settings.showWeather && _appForeground) {
@@ -188,6 +189,10 @@ class _LauncherShellState extends State<LauncherShell> with WidgetsBindingObserv
   Future<void> _restoreDiagHttpServerIfNeeded() async {
     if (!widget.settings.diagHttpServerEnabled) return;
     await _vehicleBridge.startDiagHttpServer();
+  }
+
+  Future<void> _restoreDebugLogIfNeeded() async {
+    await _systemBridge.setDebugLogEnabled(widget.settings.debugLogEnabled);
   }
 
   Future<void> _initWeather() async {

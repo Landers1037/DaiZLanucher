@@ -10,6 +10,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import com.daiz.daiz_launcher.apps.ActivityLaunch
+import com.daiz.daiz_launcher.debug.DebugLogger
 
 /**
  * 监听当前是否已连接 WiFi，并提供系统 WiFi 设置页跳转。
@@ -84,6 +85,7 @@ class WifiStatusMonitor(context: Context) {
     }
 
     fun openWifiSettings(): Boolean {
+        DebugLogger.i("DaiZWifi", "openWifiSettings begin hostContext=${launchContext.javaClass.simpleName}")
         val intents = listOf(
             Intent(Settings.ACTION_WIFI_SETTINGS),
             Intent().setClassName(
@@ -98,8 +100,17 @@ class WifiStatusMonitor(context: Context) {
             Intent(Settings.ACTION_SETTINGS),
             Intent().setClassName("com.android.settings", "com.android.settings.Settings"),
         )
-        if (ActivityLaunch.startFirst(launchContext, intents)) return true
-        return ActivityLaunch.launchPackage(launchContext, "com.android.settings")
+        if (ActivityLaunch.startFirst(launchContext, intents)) {
+            DebugLogger.i("DaiZWifi", "openWifiSettings ok via settings intent")
+            return true
+        }
+        val launched = ActivityLaunch.launchPackage(launchContext, "com.android.settings")
+        if (launched) {
+            DebugLogger.i("DaiZWifi", "openWifiSettings ok via com.android.settings")
+        } else {
+            DebugLogger.w("DaiZWifi", "openWifiSettings failed")
+        }
+        return launched
     }
 
     private fun notifyChanged() {

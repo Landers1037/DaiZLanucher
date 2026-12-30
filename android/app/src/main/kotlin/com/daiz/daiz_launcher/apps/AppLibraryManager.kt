@@ -12,6 +12,7 @@ import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import com.daiz.daiz_launcher.debug.DebugLogger
 import java.io.File
 import java.io.FileOutputStream
 import java.text.Collator
@@ -105,10 +106,18 @@ class AppLibraryManager(private val context: Context) {
     }
 
     fun launchApp(packageName: String): Boolean {
-        return ActivityLaunch.launchPackage(context, packageName)
+        DebugLogger.i("DaiZApps", "launchApp package=$packageName")
+        val ok = ActivityLaunch.launchPackage(context, packageName)
+        if (ok) {
+            DebugLogger.i("DaiZApps", "launchApp ok: $packageName")
+        } else {
+            DebugLogger.w("DaiZApps", "launchApp failed: $packageName")
+        }
+        return ok
     }
 
     fun openSystemSettings(): Boolean {
+        DebugLogger.i("DaiZApps", "openSystemSettings begin")
         val intents = listOf(
             Intent(Settings.ACTION_SETTINGS),
             Intent().setClassName("com.android.settings", "com.android.settings.Settings"),
@@ -125,18 +134,34 @@ class AppLibraryManager(private val context: Context) {
                 "com.android.car.setting.SettingActivity",
             ),
         )
-        if (ActivityLaunch.startFirst(context, intents)) return true
-        return ActivityLaunch.launchPackage(context, "com.android.settings") ||
+        if (ActivityLaunch.startFirst(context, intents)) {
+            DebugLogger.i("DaiZApps", "openSystemSettings ok via settings intent")
+            return true
+        }
+        val launched = ActivityLaunch.launchPackage(context, "com.android.settings") ||
             ActivityLaunch.launchPackage(context, "com.android.car.setting")
+        if (launched) {
+            DebugLogger.i("DaiZApps", "openSystemSettings ok via package launch")
+        } else {
+            DebugLogger.w("DaiZApps", "openSystemSettings failed")
+        }
+        return launched
     }
 
     fun openHomeDefaultSettings(): Boolean {
+        DebugLogger.i("DaiZApps", "openHomeDefaultSettings begin")
         val intents = listOf(
             Intent(Settings.ACTION_HOME_SETTINGS),
             Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS),
             Intent(Settings.ACTION_SETTINGS),
         )
-        return ActivityLaunch.startFirst(context, intents)
+        val ok = ActivityLaunch.startFirst(context, intents)
+        if (ok) {
+            DebugLogger.i("DaiZApps", "openHomeDefaultSettings ok")
+        } else {
+            DebugLogger.w("DaiZApps", "openHomeDefaultSettings failed")
+        }
+        return ok
     }
 
     /**

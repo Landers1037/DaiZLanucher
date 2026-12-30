@@ -796,6 +796,7 @@ class LauncherSettingsController extends ChangeNotifier {
   static const _kCustomSpectrumSecondaryColor = 'custom_spectrum_secondary_color';
   static const _kGpsSpeedFallbackEnabled = 'gps_speed_fallback_enabled';
   static const _kDiagHttpServerEnabled = 'diag_http_server_enabled';
+  static const _kDebugLogEnabled = 'debug_log_enabled';
   static const _kCustomCanActions = 'custom_can_actions';
   static const _kDashboardClockShowVehicleInfo = 'dashboard_clock_show_vehicle_info';
   static const defaultClockWallpaperAsset = 'assets/wallpaper/wallpaper.jpg';
@@ -869,6 +870,7 @@ class LauncherSettingsController extends ChangeNotifier {
   Color _customSpectrumSecondaryColor = SpectrumColorPreset.followTheme.secondaryColor;
   bool _gpsSpeedFallbackEnabled = true;
   bool _diagHttpServerEnabled = false;
+  bool _debugLogEnabled = false;
   List<String> _customCanActions = const [];
   final Map<VehicleCardItem, bool> _vehicleCardItemVisibility = {
     for (final item in VehicleCardItem.values) item: true,
@@ -998,6 +1000,7 @@ class LauncherSettingsController extends ChangeNotifier {
 
   bool get gpsSpeedFallbackEnabled => _gpsSpeedFallbackEnabled;
   bool get diagHttpServerEnabled => _diagHttpServerEnabled;
+  bool get debugLogEnabled => _debugLogEnabled;
   List<String> get customCanActions => List.unmodifiable(_customCanActions);
   String get customCanActionsText => _customCanActions.join(', ');
   bool isVehicleCardItemVisible(VehicleCardItem item) =>
@@ -1102,6 +1105,7 @@ class LauncherSettingsController extends ChangeNotifier {
     );
     _gpsSpeedFallbackEnabled = p.getBool(_kGpsSpeedFallbackEnabled) ?? true;
     _diagHttpServerEnabled = p.getBool(_kDiagHttpServerEnabled) ?? false;
+    _debugLogEnabled = p.getBool(_kDebugLogEnabled) ?? false;
     _customCanActions = parseCustomCanActions(
       p.getString(_kCustomCanActions) ?? '',
     );
@@ -1599,6 +1603,12 @@ class LauncherSettingsController extends ChangeNotifier {
   Future<void> setDiagHttpServerEnabled(bool enabled) async {
     _diagHttpServerEnabled = enabled;
     await _prefs?.setBool(_kDiagHttpServerEnabled, enabled);
+    notifyListeners();
+  }
+
+  Future<void> setDebugLogEnabled(bool enabled) async {
+    _debugLogEnabled = enabled;
+    await _prefs?.setBool(_kDebugLogEnabled, enabled);
     notifyListeners();
   }
 
