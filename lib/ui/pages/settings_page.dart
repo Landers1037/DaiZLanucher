@@ -244,6 +244,10 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
+  Future<void> _setCarInfoRefreshInterval(int intervalMs) async {
+    await widget.settings.setCarInfoRefreshIntervalMs(intervalMs);
+  }
+
   Future<void> _toggleGpsSpeedFallback(bool enabled) async {
     await widget.settings.setGpsSpeedFallbackEnabled(enabled);
     await _vehicleBridge.setGpsFallbackEnabled(enabled);
@@ -2903,7 +2907,7 @@ class _SettingsPageState extends State<SettingsPage> {
           _SectionTitle(icon: Icons.article_outlined, title: 'DEBUG 日志', accent: accent),
           const SizedBox(height: 8),
           Text(
-            '开启后会记录打开 WiFi、系统设置和应用库应用的完整过程，包括失败原因和异常堆栈，方便事后分析。',
+            '开启后会记录打开 WiFi、系统设置、应用库应用，以及桌面车辆信息查询的完整过程，包括失败原因和异常堆栈，方便事后分析。',
             style: TextStyle(color: Colors.white.withValues(alpha: 0.68), fontSize: 12.5),
           ),
           LauncherSwitchListTile(
@@ -2912,8 +2916,8 @@ class _SettingsPageState extends State<SettingsPage> {
             title: const Text('开启 DEBUG 日志', style: TextStyle(color: Colors.white)),
             subtitle: Text(
               s.debugLogEnabled
-                  ? '已开启：打开 WiFi 或系统应用失败时会写入本地日志'
-                  : '默认关闭。分析启动失败前请先打开此开关，再复现问题',
+                  ? '已开启：启动失败或车辆信息查询过程会写入本地日志'
+                  : '默认关闭。分析启动失败或车辆信息刷新前请先打开此开关，再复现问题',
               style: TextStyle(color: Colors.white.withValues(alpha: 0.62), fontSize: 12),
             ),
             value: s.debugLogEnabled,
@@ -3075,7 +3079,7 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
           const SizedBox(height: 8),
           Text(
-            '只读连接原厂 CanService AIDL，并监听系统 CAN 广播、SystemProperties 与睿志诚 0x2E 帧，绝不占用 MCU 串口；无 CAN 车速时支持 GPS 车速兜底。',
+            '连接原厂 CanService AIDL，并监听系统 CAN 广播、SystemProperties 与睿志诚 0x2E 帧。主页和分屏桌面会通过 CanService 发送原厂 0x41 查询帧以持续更新车速、手刹和总里程；启动器仍不占用 MCU 串口，也不发送控制指令。无 CAN 车速时支持 GPS 车速兜底。',
             style: TextStyle(color: Colors.white.withValues(alpha: 0.68), fontSize: 12.5),
           ),
           const SizedBox(height: 6),
@@ -3093,6 +3097,41 @@ class _SettingsPageState extends State<SettingsPage> {
             activeTrackColor: accent,
             onChanged: _toggleGpsSpeedFallback,
           ),
+          const SizedBox(height: 8),
+          const Text(
+            '车辆信息刷新频率',
+            style: TextStyle(color: Colors.white, fontSize: 14),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '仅在主页和分屏桌面按所选间隔请求车辆信息；进入设置页或应用库后会暂停。',
+            style: TextStyle(color: Colors.white.withValues(alpha: 0.62), fontSize: 12),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: LauncherSettingsController.carInfoRefreshIntervalOptions.map((intervalMs) {
+              final selected = intervalMs == s.carInfoRefreshIntervalMs;
+              final seconds = intervalMs ~/ 1000;
+              return ChoiceChip(
+                key: ValueKey('car-info-refresh-$intervalMs'),
+                label: Text('$seconds 秒'),
+                selected: selected,
+                selectedColor: accent.withValues(alpha: 0.28),
+                backgroundColor: Colors.white.withValues(alpha: 0.06),
+                labelStyle: TextStyle(
+                  color: selected ? Colors.white : Colors.white70,
+                  fontSize: 12.5,
+                ),
+                side: BorderSide(
+                  color: selected ? accent : Colors.white.withValues(alpha: 0.14),
+                ),
+                onSelected: (_) => _setCarInfoRefreshInterval(intervalMs),
+              );
+            }).toList(),
+          ),
+          const SizedBox(height: 8),
           LauncherSwitchListTile(
             key: const ValueKey('diag-http-server-switch'),
             contentPadding: EdgeInsets.zero,

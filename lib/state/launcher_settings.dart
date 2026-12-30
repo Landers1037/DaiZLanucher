@@ -795,6 +795,9 @@ class LauncherSettingsController extends ChangeNotifier {
   static const _kCustomSpectrumPrimaryColor = 'custom_spectrum_primary_color';
   static const _kCustomSpectrumSecondaryColor = 'custom_spectrum_secondary_color';
   static const _kGpsSpeedFallbackEnabled = 'gps_speed_fallback_enabled';
+  static const _kCarInfoRefreshIntervalMs = 'car_info_refresh_interval_ms';
+  static const defaultCarInfoRefreshIntervalMs = 2000;
+  static const carInfoRefreshIntervalOptions = <int>[2000, 5000, 10000];
   static const _kDiagHttpServerEnabled = 'diag_http_server_enabled';
   static const _kDebugLogEnabled = 'debug_log_enabled';
   static const _kCustomCanActions = 'custom_can_actions';
@@ -869,6 +872,7 @@ class LauncherSettingsController extends ChangeNotifier {
   Color _customSpectrumPrimaryColor = SpectrumColorPreset.followTheme.primaryColor;
   Color _customSpectrumSecondaryColor = SpectrumColorPreset.followTheme.secondaryColor;
   bool _gpsSpeedFallbackEnabled = true;
+  int _carInfoRefreshIntervalMs = defaultCarInfoRefreshIntervalMs;
   bool _diagHttpServerEnabled = false;
   bool _debugLogEnabled = false;
   List<String> _customCanActions = const [];
@@ -999,6 +1003,7 @@ class LauncherSettingsController extends ChangeNotifier {
   }
 
   bool get gpsSpeedFallbackEnabled => _gpsSpeedFallbackEnabled;
+  int get carInfoRefreshIntervalMs => _carInfoRefreshIntervalMs;
   bool get diagHttpServerEnabled => _diagHttpServerEnabled;
   bool get debugLogEnabled => _debugLogEnabled;
   List<String> get customCanActions => List.unmodifiable(_customCanActions);
@@ -1104,6 +1109,9 @@ class LauncherSettingsController extends ChangeNotifier {
       _spectrumColorPreset.secondaryColor,
     );
     _gpsSpeedFallbackEnabled = p.getBool(_kGpsSpeedFallbackEnabled) ?? true;
+    _carInfoRefreshIntervalMs = _normalizeCarInfoRefreshIntervalMs(
+      p.getInt(_kCarInfoRefreshIntervalMs) ?? defaultCarInfoRefreshIntervalMs,
+    );
     _diagHttpServerEnabled = p.getBool(_kDiagHttpServerEnabled) ?? false;
     _debugLogEnabled = p.getBool(_kDebugLogEnabled) ?? false;
     _customCanActions = parseCustomCanActions(
@@ -1597,6 +1605,17 @@ class LauncherSettingsController extends ChangeNotifier {
   Future<void> setGpsSpeedFallbackEnabled(bool enabled) async {
     _gpsSpeedFallbackEnabled = enabled;
     await _prefs?.setBool(_kGpsSpeedFallbackEnabled, enabled);
+    notifyListeners();
+  }
+
+  int _normalizeCarInfoRefreshIntervalMs(int intervalMs) {
+    if (carInfoRefreshIntervalOptions.contains(intervalMs)) return intervalMs;
+    return defaultCarInfoRefreshIntervalMs;
+  }
+
+  Future<void> setCarInfoRefreshIntervalMs(int intervalMs) async {
+    _carInfoRefreshIntervalMs = _normalizeCarInfoRefreshIntervalMs(intervalMs);
+    await _prefs?.setInt(_kCarInfoRefreshIntervalMs, _carInfoRefreshIntervalMs);
     notifyListeners();
   }
 

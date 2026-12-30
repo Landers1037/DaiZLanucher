@@ -1319,6 +1319,16 @@ class VehicleBridge {
           })) ??
       false;
 
+  Future<bool> setCarInfoRefreshPolicy({
+    required bool enabled,
+    required int intervalMs,
+  }) async =>
+      (await _invokeSafely<bool>(_method, 'setCarInfoRefreshPolicy', {
+            'enabled': enabled,
+            'intervalMs': intervalMs,
+          })) ??
+      false;
+
   Future<bool> hasLocationPermission() async =>
       (await _invokeSafely<bool>(_method, 'hasLocationPermission')) ?? false;
 

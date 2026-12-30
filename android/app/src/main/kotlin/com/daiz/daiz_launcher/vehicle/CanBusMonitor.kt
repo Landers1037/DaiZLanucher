@@ -16,19 +16,22 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
 import android.provider.Settings
+import com.daiz.daiz_launcher.debug.DebugLogger
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.floor
+import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * 面向 K2001N（全志 T3）+ 睿志诚 CAN 盒的只读多通道车辆信息探测与解析器。
+ * 面向 K2001N（全志 T3）+ 睿志诚 CAN 盒的多通道车辆信息探测与解析器。
  *
  * 安全约束：通过 NWD 原厂 `CanService` AIDL 回调、系统广播、`Settings.System` /
- * `SystemProperties` 只读探测与可选 GPS 车速兜底采集车辆数据，
- * 绝不打开 `/dev/ttyS*` 串口，也不向 CAN 盒/MCU 盲写控制指令。
+ * `SystemProperties` 探测与可选 GPS 车速兜底采集车辆数据。允许经已绑定的 CanService
+ * 发送原厂 `0x41` 查询帧，以持续获取车速、手刹和总里程。启动器自己绝不打开
+ * `/dev/ttyS*` 串口，也不向 CAN 盒/MCU 发送空调、车门等控制指令。
  */
 class CanBusMonitor(context: Context) {
 
@@ -36,11 +39,15 @@ class CanBusMonitor(context: Context) {
         private const val PREFS_NAME = "daiz_vehicle_can"
         private const val KEY_CUSTOM_ACTIONS = "custom_can_actions"
         private const val KEY_GPS_FALLBACK = "gps_fallback_enabled"
+        private const val KEY_CAR_INFO_REFRESH_INTERVAL = "car_info_refresh_interval_ms"
+        private const val DEBUG_TAG = "DaiZCarInfo"
 
         private const val MAX_LOG_ENTRIES = 120
         private const val EMIT_THROTTLE_MS = 200L
         private const val CAN_SPEED_STALE_MS = 10000L
+        private const val CAN_SPEED_STALE_EXTRA_MS = 3000L
         private const val GPS_SPEED_STALE_MS = 8000L
+        private const val DEFAULT_CAR_INFO_REFRESH_INTERVAL_MS = 2000L
         private const val SYS_PROP_POLL_MS = 1200L
         private const val BATTERY_QUERY_THROTTLE_MS = 5000L
 
@@ -216,6 +223,15 @@ class CanBusMonitor(context: Context) {
 
     private var customActions: List<String> = loadCustomActions()
     private var gpsFallbackEnabled: Boolean = prefs.getBoolean(KEY_GPS_FALLBACK, true)
+    private var carInfoRefreshHold = false
+    private var carInfoRefreshEnabled = false
+    private var carInfoRefreshIntervalMs: Long = normalizeCarInfoRefreshIntervalMs(
+        prefs.getLong(KEY_CAR_INFO_REFRESH_INTERVAL, DEFAULT_CAR_INFO_REFRESH_INTERVAL_MS),
+    )
+    private var lastCarInfoRequestAtMs = 0L
+    private var lastCarInfoRequestError = ""
+    private var carInfoRefreshPauseReason = "尚未同步页面策略"
+    private var lastLoggedCarInfoRequestError = ""
 
     // 车辆状态字段
     private var canConnected = false
@@ -337,6 +353,23 @@ class CanBusMonitor(context: Context) {
         }
     }
 
+    private val carInfoRefreshRunnable = object : Runnable {
+        override fun run() {
+            val shouldRun: Boolean
+            val interval: Long
+            synchronized(lock) {
+                shouldRun = running && carInfoRefreshEnabled
+                interval = carInfoRefreshIntervalMs
+            }
+            if (!shouldRun) {
+                DebugLogger.i(DEBUG_TAG, "refresh loop skipped running=$running enabled=${synchronized(lock) { carInfoRefreshEnabled }}")
+                return
+            }
+            performCarInfoRefresh()
+            probeHandler.postDelayed(this, interval)
+        }
+    }
+
     private fun pollBackcarSetting() {
         val value = try {
             Settings.System.getInt(appContext.contentResolver, SETTING_BACKCAR)
@@ -437,7 +470,7 @@ class CanBusMonitor(context: Context) {
                 } catch (_: Throwable) {
                 }
             }
-        } else if (synchronized(lock) { listener == null }) {
+        } else if (!shouldKeepMonitorRunning()) {
             stop()
         }
         return true
@@ -450,6 +483,13 @@ class CanBusMonitor(context: Context) {
 
     fun dispose() {
         probeMode = false
+        synchronized(lock) {
+            carInfoRefreshHold = false
+            carInfoRefreshEnabled = false
+            carInfoRefreshPauseReason = "监控已释放"
+        }
+        DebugLogger.i(DEBUG_TAG, "monitor dispose, stop CarInfo refresh")
+        stopCarInfoRefreshLoop()
         setListener(null)
         probeThread.quitSafely()
     }
@@ -468,10 +508,15 @@ class CanBusMonitor(context: Context) {
         queryBatteryVoltageIfThrottled()
         updateGpsSubscription()
         startPropPolling()
+        if (synchronized(lock) { carInfoRefreshEnabled }) {
+            scheduleCarInfoRefresh(immediate = true)
+        }
     }
 
     fun stop() {
         running = false
+        DebugLogger.i(DEBUG_TAG, "monitor stop, pause CarInfo refresh loop")
+        stopCarInfoRefreshLoop()
         probeHandler.removeCallbacks(settingsPollRunnable)
         nwdCanClient.stop()
         stopPropPolling()
@@ -489,9 +534,35 @@ class CanBusMonitor(context: Context) {
             start()
             probeSystemProperties(appendToLog = false)
             emitNow(force = true)
-        } else if (!probeMode) {
+        } else if (!shouldKeepMonitorRunning()) {
             stop()
         }
+    }
+
+    fun setCarInfoRefreshPolicy(enabled: Boolean, intervalMs: Long): Boolean {
+        val normalized = normalizeCarInfoRefreshIntervalMs(intervalMs)
+        val previousEnabled: Boolean
+        val previousInterval: Long
+        synchronized(lock) {
+            previousEnabled = carInfoRefreshEnabled
+            previousInterval = carInfoRefreshIntervalMs
+            carInfoRefreshHold = true
+            carInfoRefreshEnabled = enabled
+            carInfoRefreshIntervalMs = normalized
+            carInfoRefreshPauseReason = if (enabled) "" else "页面暂停"
+            prefs.edit().putLong(KEY_CAR_INFO_REFRESH_INTERVAL, normalized).apply()
+        }
+        DebugLogger.i(
+            DEBUG_TAG,
+            "policy enabled=$enabled intervalMs=$normalized previousEnabled=$previousEnabled previousIntervalMs=$previousInterval pause=${if (enabled) "none" else "页面暂停"}",
+        )
+        start()
+        if (enabled) {
+            scheduleCarInfoRefresh(immediate = true)
+        } else {
+            stopCarInfoRefreshLoop()
+        }
+        return true
     }
 
     fun hasLocationPermission(): Boolean {
@@ -580,6 +651,10 @@ class CanBusMonitor(context: Context) {
                 "aidlPacketCount" to nwdCanClient.receivedPacketCount,
                 "aidlLastPacketType" to nwdCanClient.lastPacketType,
                 "aidlLastError" to aidlLastError,
+                "carInfoRefreshEnabled" to carInfoRefreshEnabled,
+                "carInfoRefreshIntervalMs" to carInfoRefreshIntervalMs,
+                "lastCarInfoRequestAtMs" to lastCarInfoRequestAtMs,
+                "carInfoRefreshPauseReason" to carInfoRefreshPauseReason,
                 "detectedCanPackages" to packages,
                 "systemProperties" to props,
                 "snapshot" to snap,
@@ -599,6 +674,76 @@ class CanBusMonitor(context: Context) {
         try {
             appContext.sendBroadcast(Intent(ACTION_QUERY_CAN_BATTERY_VOLTAGE))
         } catch (_: Throwable) {
+        }
+    }
+
+    private fun shouldKeepMonitorRunning(): Boolean {
+        return probeMode || synchronized(lock) { listener != null || carInfoRefreshHold }
+    }
+
+    private fun normalizeCarInfoRefreshIntervalMs(intervalMs: Long): Long {
+        return when (intervalMs) {
+            5000L, 10000L -> intervalMs
+            else -> DEFAULT_CAR_INFO_REFRESH_INTERVAL_MS
+        }
+    }
+
+    private fun canSpeedStaleMsLocked(): Long {
+        return max(CAN_SPEED_STALE_MS, carInfoRefreshIntervalMs + CAN_SPEED_STALE_EXTRA_MS)
+    }
+
+    private fun scheduleCarInfoRefresh(immediate: Boolean) {
+        probeHandler.removeCallbacks(carInfoRefreshRunnable)
+        val enabled = synchronized(lock) { running && carInfoRefreshEnabled }
+        if (!enabled) {
+            DebugLogger.i(
+                DEBUG_TAG,
+                "schedule skipped running=$running enabled=${synchronized(lock) { carInfoRefreshEnabled }} pause=${synchronized(lock) { carInfoRefreshPauseReason }}",
+            )
+            return
+        }
+        if (immediate) {
+            DebugLogger.i(DEBUG_TAG, "schedule immediate CarInfo refresh")
+            probeHandler.post(carInfoRefreshRunnable)
+        } else {
+            val interval = synchronized(lock) { carInfoRefreshIntervalMs }
+            DebugLogger.i(DEBUG_TAG, "schedule delayed CarInfo refresh intervalMs=$interval")
+            probeHandler.postDelayed(carInfoRefreshRunnable, interval)
+        }
+    }
+
+    private fun stopCarInfoRefreshLoop() {
+        probeHandler.removeCallbacks(carInfoRefreshRunnable)
+        DebugLogger.i(
+            DEBUG_TAG,
+            "stop CarInfo refresh loop pause=${synchronized(lock) { carInfoRefreshPauseReason.ifEmpty { "none" } }}",
+        )
+    }
+
+    private fun performCarInfoRefresh() {
+        val interval = synchronized(lock) { carInfoRefreshIntervalMs }
+        DebugLogger.i(
+            DEBUG_TAG,
+            "perform refresh bound=${nwdCanClient.isBound} auth=${nwdCanClient.isAuthOk} intervalMs=$interval",
+        )
+        val err = nwdCanClient.requestCarInfoQueries()
+        val now = System.currentTimeMillis()
+        synchronized(lock) {
+            lastCarInfoRequestAtMs = now
+            lastCarInfoRequestError = err ?: ""
+            if (err != null && err != lastLoggedCarInfoRequestError) {
+                lastLoggedCarInfoRequestError = err
+                appendLogLocked(
+                    LogEntry(now, "aidl_query", NwdCanServiceClient.CAN_SERVICE_CLS, "0x41 查询失败: $err"),
+                )
+            } else if (err == null) {
+                lastLoggedCarInfoRequestError = ""
+            }
+        }
+        if (err != null) {
+            DebugLogger.w(DEBUG_TAG, "perform refresh failed: $err")
+        } else {
+            DebugLogger.i(DEBUG_TAG, "perform refresh sent, waiting CarInfo callback")
         }
     }
 
@@ -643,6 +788,15 @@ class CanBusMonitor(context: Context) {
         if (shouldQueryBattery) {
             queryBatteryVoltageIfThrottled()
         }
+        if (bound && authOk && synchronized(lock) { carInfoRefreshEnabled }) {
+            DebugLogger.i(DEBUG_TAG, "AIDL ready, trigger CarInfo refresh label=$authLabel")
+            scheduleCarInfoRefresh(immediate = true)
+        } else if (synchronized(lock) { carInfoRefreshEnabled }) {
+            DebugLogger.w(
+                DEBUG_TAG,
+                "AIDL not ready for refresh bound=$bound auth=$authOk err=$lastError",
+            )
+        }
         mainHandler.post { scheduleEmit() }
     }
 
@@ -675,6 +829,13 @@ class CanBusMonitor(context: Context) {
             }
             mainHandler.post { scheduleEmit() }
             return
+        }
+
+        packet.carInfo?.let { info ->
+            DebugLogger.i(
+                DEBUG_TAG,
+                "CarInfo callback speed=${info.instantSpeedKmh} hb=${info.handbrakeEngaged} mile=${info.drivingMileKm ?: info.canDriverMileageKm} rpm=${info.rpm} hex=${packet.hex}",
+            )
         }
 
         synchronized(lock) {
@@ -966,6 +1127,12 @@ class CanBusMonitor(context: Context) {
 
             val payload = ByteArray(len) { i -> data[idx + 3 + i] }
             applyRzcPayload(dataType, payload, action)
+            if (dataType == 0x41) {
+                DebugLogger.i(
+                    DEBUG_TAG,
+                    "raw 0x41 frame action=$action payload=${bytesToHex(payload)}",
+                )
+            }
             parsedAny = true
             idx = frameEnd + 1
         }
@@ -1488,7 +1655,7 @@ class CanBusMonitor(context: Context) {
         return synchronized(lock) {
             val canVal = canSpeedKmh
             val gpsVal = gpsSpeedKmh
-            val hasFreshCanSpeed = canVal != null && (now - canSpeedUpdatedAtMs) <= CAN_SPEED_STALE_MS
+            val hasFreshCanSpeed = canVal != null && (now - canSpeedUpdatedAtMs) <= canSpeedStaleMsLocked()
             val hasFreshGpsSpeed = gpsFallbackEnabled &&
                 gpsVal != null &&
                 (now - gpsSpeedUpdatedAtMs) <= GPS_SPEED_STALE_MS
@@ -1627,6 +1794,13 @@ class CanBusMonitor(context: Context) {
         )
         sb.append("CAN连接: $canConnected, activeSource=${activeSource.ifEmpty { "none" }}\n")
         sb.append("GPS兜底: enabled=$gpsFallbackEnabled, permission=${hasLocationPermission()}, active=$gpsListening\n")
+        sb.append(
+            "CarInfo刷新: enabled=$carInfoRefreshEnabled, intervalMs=$carInfoRefreshIntervalMs" +
+                ", lastRequestAt=${if (lastCarInfoRequestAtMs > 0L) sdf.format(Date(lastCarInfoRequestAtMs)) else "none"}" +
+                (if (carInfoRefreshPauseReason.isNotEmpty()) ", pause=$carInfoRefreshPauseReason" else "") +
+                (if (lastCarInfoRequestError.isNotEmpty()) ", err=$lastCarInfoRequestError" else "") +
+                "\n"
+        )
         sb.append("当前快照: speed=${snap["speedKmh"]}(${snap["speedSource"]}), gear=${snap["gear"]}, rev=${snap["isReverse"]}, hb=${snap["handbrakeEngaged"]}, volt=${snap["batteryVoltage"]}, rpm=${snap["rpm"]}, temp=${snap["outdoorTempC"]}, mile=${snap["mileageKm"]}, belt=${snap["driverSeatbeltBuckled"]}, ac=${snap["acOn"]}, recirc=${snap["acRecircOn"]}, sync=${snap["acSyncOn"]}, air=${snap["acAirInfoOn"]}, fan=${snap["acFanLevel"]}, acTemp=${snap["acLeftTempLabel"]}/${snap["acRightTempLabel"]}\n")
         sb.append("\n[系统 CAN/MCU 包名 (${packages.size})]\n")
         if (packages.isEmpty()) {

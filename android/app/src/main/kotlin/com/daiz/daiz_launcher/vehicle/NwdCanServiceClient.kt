@@ -9,6 +9,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Parcel
 import android.provider.Settings
+import com.daiz.daiz_launcher.debug.DebugLogger
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -16,7 +17,8 @@ import kotlin.math.roundToInt
  * 诺威达（NWD）`com.nwd.can.setting/.service.CanService` AIDL 直连客户端与 `0x6E` 报文解码器。
  *
  * 严格对标原厂 `CanAppRemoteManager` / `CanRemote4AppFeature` / `RemoteProtocalParse`：
- * 1. 仅使用官方开放的只读回调注册与 `initSdkCfg` 初始化接口，绝不打开 `/dev/ttyS*` 串口，也不向 MCU 盲写控制字节；
+ * 1. 使用官方回调注册、`initSdkCfg` 初始化，以及与原厂车辆信息页相同的 `0x90/0x41` 查询帧；
+ *    查询经已绑定的 CanService 发出。启动器自己绝不打开 `/dev/ttyS*` 串口，也不发送空调、车门等控制帧；
  * 2. 先注册回调再调用 `initSdkCfg`；
  * 3. `CanRemote4AppFeature.onTransact` 在原厂服务端中固定返回 `false`，因此客户端必须忽略
  *    `IBinder.transact()` 的布尔返回值，仅依靠 `reply.readException()` 判断调用是否成功。
@@ -94,6 +96,7 @@ internal class NwdCanServiceClient(
         const val ACTION_CAN_SERVICE_FALLBACK = "com.nwd.can.service.ACTION_CAN_SERVICE"
 
         const val SETTING_PARAM_JOIN = "can_app_apram_join_key"
+        private const val DEBUG_TAG = "DaiZCarInfo"
 
         const val FEATURE_DESCRIPTOR = "com.nwd.can.sdk.outer.adil.ICanRemote4OuterFeature"
         const val OUTER_CALLBACK_DESCRIPTOR = "com.nwd.can.sdk.outer.adil.ICanRemote4OuterCallback"
@@ -102,6 +105,9 @@ internal class NwdCanServiceClient(
         private const val TX_INIT_SDK_CFG = 2
         private const val TX_ADD_OUTERFACE_CB = 3
         private const val TX_REMOVE_OUTERFACE_CB = 4
+        private const val TX_SEND_QUERY = 5
+        private const val TX_GENERATE_NULL_PROTOCAL = 6
+        private const val TX_GET_PROTOCAL_START_OFFSET = 7
         private const val TX_ADD_AIR_CB = 9
         private const val TX_REMOVE_AIR_CB = 10
         private const val TX_ADD_DOOR_CB = 11
@@ -124,6 +130,12 @@ internal class NwdCanServiceClient(
         private const val DATA_TYPE_DOOR = 3
         private const val DATA_TYPE_RADAR = 4
         private const val DATA_TYPE_SWC_ANGLE = 6
+
+        private const val QUERY_FRAME_LEN: Byte = 2
+        private val QUERY_DATA_TYPE: Byte = 0x90.toByte()
+        private val QUERY_CAR_INFO: Byte = 0x41.toByte()
+        private const val DEFAULT_PROTOCAL_START_OFFSET = 3
+        private val CAR_INFO_QUERY_SUBTYPES = intArrayOf(1, 2, 3)
 
         private const val RECONNECT_BASE_MS = 2000L
         private const val RECONNECT_MAX_MS = 30000L
@@ -558,6 +570,36 @@ internal class NwdCanServiceClient(
         workerHandler.post { bindInternal() }
     }
 
+    /**
+     * 复用原厂 `requestHostSetting(0x41, subtype)`：生成 `0x90` 空帧，填入 `0x41 + subtype`，
+     * 再经 CanService 的 checksum 写回通道发出。仅在已绑定且鉴权成功时发送。
+     */
+    fun requestCarInfoQueries(): String? {
+        val remote: IBinder
+        synchronized(stateLock) {
+            if (!started || !isBound || !isAuthOk) {
+                val reason = "未绑定或鉴权失败 started=$started bound=$isBound auth=$isAuthOk"
+                DebugLogger.w(DEBUG_TAG, "skip 0x41 query: $reason")
+                return "未绑定或鉴权失败"
+            }
+            remote = remoteBinder ?: run {
+                DebugLogger.w(DEBUG_TAG, "skip 0x41 query: remoteBinder=null")
+                return "未绑定或鉴权失败"
+            }
+        }
+        val offset = getProtocalStartOffset(remote)
+        DebugLogger.i(DEBUG_TAG, "begin 0x41 query round offset=$offset subtypes=1,2,3")
+        for (subtype in CAR_INFO_QUERY_SUBTYPES) {
+            val err = sendCarInfoQuery(remote, offset, subtype)
+            if (err != null) {
+                DebugLogger.w(DEBUG_TAG, "0x41 query failed subtype=$subtype err=$err")
+                return err
+            }
+        }
+        DebugLogger.i(DEBUG_TAG, "0x41 query round ok")
+        return null
+    }
+
     fun stop() {
         val binderToCleanup: IBinder?
         val wasBoundRequested: Boolean
@@ -770,6 +812,43 @@ internal class NwdCanServiceClient(
         }
     }
 
+    private fun getProtocalStartOffset(remote: IBinder): Int {
+        val (offset, err) = invokeFeatureInt(remote, TX_GET_PROTOCAL_START_OFFSET) { }
+        if (err != null || offset == null || offset < 0) {
+            DebugLogger.w(
+                DEBUG_TAG,
+                "getProtocalStartOffset fallback=$DEFAULT_PROTOCAL_START_OFFSET err=${err ?: "invalid:$offset"}",
+            )
+            return DEFAULT_PROTOCAL_START_OFFSET
+        }
+        DebugLogger.i(DEBUG_TAG, "getProtocalStartOffset=$offset")
+        return offset
+    }
+
+    private fun sendCarInfoQuery(remote: IBinder, offset: Int, subtype: Int): String? {
+        val (generated, genErr) = invokeFeatureBytes(remote, TX_GENERATE_NULL_PROTOCAL) { data ->
+            data.writeByte(QUERY_FRAME_LEN)
+            data.writeByte(QUERY_DATA_TYPE)
+        }
+        if (genErr != null) return "generateNullProtocal失败: $genErr"
+        if (generated == null || generated.size <= offset + 1) {
+            return "generateNullProtocal返回空帧 size=${generated?.size ?: 0} offset=$offset"
+        }
+        val frame = generated.copyOf()
+        frame[offset] = QUERY_CAR_INFO
+        frame[offset + 1] = subtype.toByte()
+        DebugLogger.i(
+            DEBUG_TAG,
+            "send 0x41 query subtype=$subtype hex=${toHex(frame)}",
+        )
+        return invokeFeature(remote, TX_SEND_QUERY) { it.writeByteArray(frame) }
+            ?.let { "doCheckSumAndWriteData2Uart4CanBox失败: $it" }
+    }
+
+    private fun toHex(bytes: ByteArray): String {
+        return bytes.joinToString(" ") { "%02X".format(it.toInt() and 0xFF) }
+    }
+
     private fun invokeFeature(
         remote: IBinder,
         txCode: Int,
@@ -786,6 +865,48 @@ internal class NwdCanServiceClient(
             null
         } catch (t: Throwable) {
             "${t.javaClass.simpleName}: ${t.message ?: ""}".trim()
+        } finally {
+            reply.recycle()
+            data.recycle()
+        }
+    }
+
+    private fun invokeFeatureBytes(
+        remote: IBinder,
+        txCode: Int,
+        writeArgs: (Parcel) -> Unit,
+    ): Pair<ByteArray?, String?> {
+        val data = Parcel.obtain()
+        val reply = Parcel.obtain()
+        return try {
+            data.writeInterfaceToken(FEATURE_DESCRIPTOR)
+            writeArgs(data)
+            remote.transact(txCode, data, reply, 0)
+            reply.readException()
+            Pair(reply.createByteArray(), null)
+        } catch (t: Throwable) {
+            Pair(null, "${t.javaClass.simpleName}: ${t.message ?: ""}".trim())
+        } finally {
+            reply.recycle()
+            data.recycle()
+        }
+    }
+
+    private fun invokeFeatureInt(
+        remote: IBinder,
+        txCode: Int,
+        writeArgs: (Parcel) -> Unit,
+    ): Pair<Int?, String?> {
+        val data = Parcel.obtain()
+        val reply = Parcel.obtain()
+        return try {
+            data.writeInterfaceToken(FEATURE_DESCRIPTOR)
+            writeArgs(data)
+            remote.transact(txCode, data, reply, 0)
+            reply.readException()
+            Pair(reply.readInt(), null)
+        } catch (t: Throwable) {
+            Pair(null, "${t.javaClass.simpleName}: ${t.message ?: ""}".trim())
         } finally {
             reply.recycle()
             data.recycle()

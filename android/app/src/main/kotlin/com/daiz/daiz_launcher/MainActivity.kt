@@ -468,6 +468,15 @@ class MainActivity : AudioServiceActivity() {
                     val enabled = call.argument<Boolean>("enabled") ?: true
                     result.success(canBusMonitor.setGpsFallbackEnabled(enabled))
                 }
+                "setCarInfoRefreshPolicy" -> {
+                    val enabled = call.argument<Boolean>("enabled") ?: false
+                    val intervalMs = (call.argument<Number>("intervalMs") ?: 2000).toLong()
+                    DebugLogger.i(
+                        "DaiZCarInfo",
+                        "channel setCarInfoRefreshPolicy enabled=$enabled intervalMs=$intervalMs",
+                    )
+                    result.success(canBusMonitor.setCarInfoRefreshPolicy(enabled, intervalMs))
+                }
                 "hasLocationPermission" -> {
                     result.success(canBusMonitor.hasLocationPermission())
                 }

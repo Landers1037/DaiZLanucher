@@ -58,6 +58,8 @@ class _LauncherShellState extends State<LauncherShell> with WidgetsBindingObserv
   MusicSource _lastMusicSource = MusicSource.kuwo;
   String _lastProxyKey = LxDownloadProxy.ghProxyOrg.key;
   final MediaBridge _mediaBridge = MediaBridge();
+  bool? _lastCarInfoRefreshEnabled;
+  int? _lastCarInfoRefreshIntervalMs;
 
   LauncherTab _tabForDefaultEntry([DefaultEntryPage? page]) {
     switch (page ?? widget.settings.defaultEntryPage) {
@@ -85,6 +87,7 @@ class _LauncherShellState extends State<LauncherShell> with WidgetsBindingObserv
     _activeTabNotifier.value = next;
     _syncVisibilityNotifiers();
     _car3dBridge.setVisibility(next == LauncherTab.home && _appForeground);
+    _syncCarInfoRefreshPolicy();
   }
 
   void _goToDefaultEntry() {
@@ -93,6 +96,26 @@ class _LauncherShellState extends State<LauncherShell> with WidgetsBindingObserv
     _activeTabNotifier.value = next;
     _syncVisibilityNotifiers();
     _car3dBridge.setVisibility(next == LauncherTab.home && _appForeground);
+    _syncCarInfoRefreshPolicy();
+  }
+
+  void _syncCarInfoRefreshPolicy() {
+    final onDesktop =
+        _activeTab == LauncherTab.home || _activeTab == LauncherTab.dashboard;
+    final enabled = _appForeground && onDesktop;
+    final intervalMs = widget.settings.carInfoRefreshIntervalMs;
+    if (_lastCarInfoRefreshEnabled == enabled &&
+        _lastCarInfoRefreshIntervalMs == intervalMs) {
+      return;
+    }
+    _lastCarInfoRefreshEnabled = enabled;
+    _lastCarInfoRefreshIntervalMs = intervalMs;
+    unawaited(
+      _vehicleBridge.setCarInfoRefreshPolicy(
+        enabled: enabled,
+        intervalMs: intervalMs,
+      ),
+    );
   }
 
   void _onReturnedToLauncher() {
@@ -178,6 +201,7 @@ class _LauncherShellState extends State<LauncherShell> with WidgetsBindingObserv
     SystemBridge.setLauncherReturnHandler(_onReturnedToLauncher);
     _restoreDiagHttpServerIfNeeded();
     _restoreDebugLogIfNeeded();
+    _syncCarInfoRefreshPolicy();
     _initWeather();
     _weatherTimer = Timer.periodic(const Duration(minutes: 30), (_) {
       if (widget.settings.showWeather && _appForeground) {
@@ -234,6 +258,7 @@ class _LauncherShellState extends State<LauncherShell> with WidgetsBindingObserv
       _appForeground = false;
       _leftForeground = true;
       _syncVisibilityNotifiers();
+      _syncCarInfoRefreshPolicy();
       _car3dBridge.onBackgrounded();
       if (widget.settings.performanceTier == PerformanceTier.low) {
         PaintingBinding.instance.imageCache.clear();
@@ -249,6 +274,7 @@ class _LauncherShellState extends State<LauncherShell> with WidgetsBindingObserv
       }
       _syncVisibilityNotifiers();
       _car3dBridge.setVisibility(_activeTab == LauncherTab.home);
+      _syncCarInfoRefreshPolicy();
     }
   }
 
@@ -276,12 +302,19 @@ class _LauncherShellState extends State<LauncherShell> with WidgetsBindingObserv
         unawaited(BuiltinMusicPlayer.instance.reloadSource(widget.settings));
       }
     }
+    _syncCarInfoRefreshPolicy();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     widget.settings.removeListener(_onSettingsChanged);
+    unawaited(
+      _vehicleBridge.setCarInfoRefreshPolicy(
+        enabled: false,
+        intervalMs: widget.settings.carInfoRefreshIntervalMs,
+      ),
+    );
     BuiltinMusicNav.visible.removeListener(_onBuiltinPlayerVisibility);
     SystemBridge.setLauncherReturnHandler(null);
     _weatherTimer?.cancel();

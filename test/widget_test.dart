@@ -72,6 +72,7 @@ void main() {
       expect(controller.forceCar2dDisplay, isFalse);
       expect(controller.diagHttpServerEnabled, isFalse);
       expect(controller.debugLogEnabled, isFalse);
+      expect(controller.carInfoRefreshIntervalMs, 2000);
       expect(controller.dockBadgeText, 'CAR');
       expect(controller.clockWallpaperPath, isNull);
       expect(controller.hasCustomClockWallpaper, isFalse);
@@ -119,6 +120,7 @@ void main() {
       await controller.setForceCar2dDisplay(true);
       await controller.setDiagHttpServerEnabled(true);
       await controller.setDebugLogEnabled(true);
+      await controller.setCarInfoRefreshIntervalMs(5000);
       await controller.setDockBadgeText('TIGUAN');
       await controller.setClockWallpaperPath('/tmp/clock_wallpaper.jpg');
       await controller.setClockFontSize(80);
@@ -166,6 +168,7 @@ void main() {
       expect(reloaded.forceCar2dDisplay, isTrue);
       expect(reloaded.diagHttpServerEnabled, isTrue);
       expect(reloaded.debugLogEnabled, isTrue);
+      expect(reloaded.carInfoRefreshIntervalMs, 5000);
       expect(reloaded.dockBadgeText, 'TIGUAN');
       expect(reloaded.clockWallpaperPath, '/tmp/clock_wallpaper.jpg');
       expect(reloaded.hasCustomClockWallpaper, isTrue);
@@ -2858,6 +2861,7 @@ void main() {
           syncedGps = args['enabled'] as bool;
           return true;
         }
+        if (call.method == 'setCarInfoRefreshPolicy') return true;
         if (call.method == 'setCustomActions') {
           final args = call.arguments as Map<dynamic, dynamic>;
           syncedActions = (args['actions'] as List<dynamic>).cast<String>();
@@ -3504,6 +3508,7 @@ void main() {
         if (call.method == 'setGpsFallbackEnabled') return true;
         if (call.method == 'setCustomActions') return true;
         if (call.method == 'hasLocationPermission') return true;
+        if (call.method == 'setCarInfoRefreshPolicy') return true;
         return null;
       });
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
@@ -3663,6 +3668,7 @@ void main() {
         if (call.method == 'setGpsFallbackEnabled') return true;
         if (call.method == 'setCustomActions') return true;
         if (call.method == 'hasLocationPermission') return false;
+        if (call.method == 'setCarInfoRefreshPolicy') return true;
         if (call.method == 'startDiagHttpServer') {
           httpRunning = true;
           return <String, Object?>{
@@ -3730,6 +3736,154 @@ void main() {
       expect(controller.diagHttpServerEnabled, isFalse);
       expect(httpRunning, isFalse);
       expect(find.text('http://192.168.43.1:8765'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('settings can switch CarInfo refresh interval among 2/5/10 seconds',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      const vehicleChannel = MethodChannel('daiz_launcher/vehicle');
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(vehicleChannel, (call) async {
+        if (call.method == 'getSnapshot') {
+          return <String, Object?>{
+            'canConnected': false,
+            'speedSource': 'none',
+          };
+        }
+        if (call.method == 'setGpsFallbackEnabled') return true;
+        if (call.method == 'setCustomActions') return true;
+        if (call.method == 'hasLocationPermission') return false;
+        if (call.method == 'setCarInfoRefreshPolicy') return true;
+        if (call.method == 'getDiagnostics') {
+          return <String, Object?>{
+            'receiverRegistered': true,
+            'listeningActionCount': 0,
+            'customActions': <String>[],
+            'gpsFallbackEnabled': true,
+            'hasLocationPermission': false,
+            'gpsActive': false,
+            'canConnected': false,
+            'activeSource': '',
+            'lastBroadcastAction': '',
+            'lastFrameHex': '',
+            'receivedBroadcastCount': 0,
+            'detectedCanPackages': <String>[],
+            'systemProperties': <String, String>{},
+            'snapshot': <String, Object?>{
+              'canConnected': false,
+              'speedSource': 'none',
+            },
+            'logs': <Object?>[],
+            'probeText': '',
+            'reportText': '',
+          };
+        }
+        return null;
+      });
+      addTearDown(() {
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(vehicleChannel, null);
+      });
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.byKey(const ValueKey('dock-tab-settings')));
+      await tester.pump(const Duration(milliseconds: 350));
+      await openSettingsTab(tester, 'settings-tab-diag');
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('car-info-refresh-2000')),
+        350,
+        scrollable: settingsPageScrollable(),
+      );
+      await tester.ensureVisible(find.byKey(const ValueKey('car-info-refresh-2000')));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('车辆信息刷新频率'), findsOneWidget);
+      expect(controller.carInfoRefreshIntervalMs, 2000);
+
+      await tester.tap(find.byKey(const ValueKey('car-info-refresh-5000')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.carInfoRefreshIntervalMs, 5000);
+
+      await tester.tap(find.byKey(const ValueKey('car-info-refresh-10000')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.carInfoRefreshIntervalMs, 10000);
+
+      await tester.tap(find.byKey(const ValueKey('car-info-refresh-2000')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.carInfoRefreshIntervalMs, 2000);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('pauses CarInfo refresh on settings and apps, resumes on home and dashboard',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      const vehicleChannel = MethodChannel('daiz_launcher/vehicle');
+      final policyCalls = <Map<String, Object?>>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(vehicleChannel, (call) async {
+        if (call.method == 'setCarInfoRefreshPolicy') {
+          final args = Map<dynamic, dynamic>.from(call.arguments as Map);
+          policyCalls.add({
+            'enabled': args['enabled'] as bool,
+            'intervalMs': args['intervalMs'] as int,
+          });
+          return true;
+        }
+        if (call.method == 'getSnapshot') {
+          return <String, Object?>{
+            'canConnected': false,
+            'speedSource': 'none',
+          };
+        }
+        if (call.method == 'setGpsFallbackEnabled') return true;
+        if (call.method == 'setCustomActions') return true;
+        if (call.method == 'hasLocationPermission') return false;
+        return null;
+      });
+      addTearDown(() {
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(vehicleChannel, null);
+      });
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(policyCalls, isNotEmpty);
+      expect(policyCalls.last['enabled'], isTrue);
+      expect(policyCalls.last['intervalMs'], 2000);
+
+      await tester.tap(find.byKey(const ValueKey('dock-tab-settings')));
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(policyCalls.last['enabled'], isFalse);
+
+      await tester.tap(find.byKey(const ValueKey('dock-tab-home')));
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(policyCalls.last['enabled'], isTrue);
+
+      await tester.tap(find.byKey(const ValueKey('dock-tab-dashboard')));
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(policyCalls.last['enabled'], isTrue);
+
+      await tester.tap(find.byKey(const ValueKey('dock-tab-apps')));
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(policyCalls.last['enabled'], isFalse);
+
+      await tester.tap(find.byKey(const ValueKey('dock-tab-home')));
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(policyCalls.last['enabled'], isTrue);
       expect(tester.takeException(), isNull);
     });
 
