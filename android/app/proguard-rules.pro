@@ -1,5 +1,6 @@
 -keep class com.google.android.filament.** { *; }
 -keep class com.daiz.daiz_launcher.** { *; }
+-keep class androidx.core.content.FileProvider { *; }
 -keep class com.ryanheise.audioservice.** { *; }
 -dontwarn com.google.android.filament.**
 -dontwarn com.ryanheise.audioservice.**

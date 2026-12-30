@@ -105,46 +105,38 @@ class AppLibraryManager(private val context: Context) {
     }
 
     fun launchApp(packageName: String): Boolean {
-        val intent = context.packageManager.getLaunchIntentForPackage(packageName) ?: return false
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
-        return try {
-            context.startActivity(intent)
-            true
-        } catch (_: Throwable) {
-            false
-        }
+        return ActivityLaunch.launchPackage(context, packageName)
     }
 
     fun openSystemSettings(): Boolean {
-        val intent = Intent(Settings.ACTION_SETTINGS).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        return try {
-            context.startActivity(intent)
-            true
-        } catch (_: Throwable) {
-            false
-        }
+        val intents = listOf(
+            Intent(Settings.ACTION_SETTINGS),
+            Intent().setClassName("com.android.settings", "com.android.settings.Settings"),
+            Intent().setClassName(
+                "com.android.settings",
+                "com.android.settings.homepage.SettingsHomepageActivity",
+            ),
+            Intent().setClassName(
+                "com.android.car.setting",
+                "com.android.car.setting.home_horizontalActivity",
+            ),
+            Intent().setClassName(
+                "com.android.car.setting",
+                "com.android.car.setting.SettingActivity",
+            ),
+        )
+        if (ActivityLaunch.startFirst(context, intents)) return true
+        return ActivityLaunch.launchPackage(context, "com.android.settings") ||
+            ActivityLaunch.launchPackage(context, "com.android.car.setting")
     }
 
     fun openHomeDefaultSettings(): Boolean {
-        val primary = Intent(Settings.ACTION_HOME_SETTINGS).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        return try {
-            context.startActivity(primary)
-            true
-        } catch (_: Throwable) {
-            try {
-                val fallback = Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(fallback)
-                true
-            } catch (_: Throwable) {
-                false
-            }
-        }
+        val intents = listOf(
+            Intent(Settings.ACTION_HOME_SETTINGS),
+            Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS),
+            Intent(Settings.ACTION_SETTINGS),
+        )
+        return ActivityLaunch.startFirst(context, intents)
     }
 
     /**

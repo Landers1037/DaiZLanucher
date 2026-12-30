@@ -33,6 +33,7 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.RemoteViews
+import com.daiz.daiz_launcher.apps.ActivityLaunch
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.HttpURLConnection
@@ -297,7 +298,7 @@ class CarMediaNotificationService : NotificationListenerService() {
             val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            context.startActivity(intent)
+            ActivityLaunch.start(context, intent)
         }
 
         fun onHostResumed(context: Context) {
@@ -812,7 +813,6 @@ class CarMediaNotificationService : NotificationListenerService() {
             val appCtx = context.applicationContext
             val activePkg = pickBestController(appCtx)?.packageName
                 ?: pickBestNotificationMedia()?.packageName
-            val pm = appCtx.packageManager
             val candidates = buildList {
                 addAll(KUWO_PACKAGES)
                 if (!activePkg.isNullOrBlank() && activePkg !in KUWO_PACKAGES) {
@@ -820,10 +820,7 @@ class CarMediaNotificationService : NotificationListenerService() {
                 }
             }
             for (pkg in candidates) {
-                val launch = pm.getLaunchIntentForPackage(pkg)
-                if (launch != null) {
-                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    appCtx.startActivity(launch)
+                if (ActivityLaunch.launchPackage(appCtx, pkg)) {
                     return true
                 }
             }

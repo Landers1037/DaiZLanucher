@@ -9,11 +9,13 @@ import android.net.NetworkRequest
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import com.daiz.daiz_launcher.apps.ActivityLaunch
 
 /**
  * 监听当前是否已连接 WiFi，并提供系统 WiFi 设置页跳转。
  */
 class WifiStatusMonitor(context: Context) {
+    private val launchContext = context
     private val appContext = context.applicationContext
     private val connectivityManager =
         appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
@@ -84,18 +86,20 @@ class WifiStatusMonitor(context: Context) {
     fun openWifiSettings(): Boolean {
         val intents = listOf(
             Intent(Settings.ACTION_WIFI_SETTINGS),
+            Intent().setClassName(
+                "com.android.settings",
+                "com.android.settings.Settings\$WifiSettingsActivity",
+            ),
+            Intent().setClassName(
+                "com.android.settings",
+                "com.android.settings.wifi.WifiSettings",
+            ),
             Intent(Settings.ACTION_WIRELESS_SETTINGS),
             Intent(Settings.ACTION_SETTINGS),
+            Intent().setClassName("com.android.settings", "com.android.settings.Settings"),
         )
-        for (intent in intents) {
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            try {
-                appContext.startActivity(intent)
-                return true
-            } catch (_: Throwable) {
-            }
-        }
-        return false
+        if (ActivityLaunch.startFirst(launchContext, intents)) return true
+        return ActivityLaunch.launchPackage(launchContext, "com.android.settings")
     }
 
     private fun notifyChanged() {

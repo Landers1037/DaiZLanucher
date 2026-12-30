@@ -62,6 +62,9 @@ class _SettingsPageState extends State<SettingsPage> {
   bool _hasAudioPermission = false;
   bool _hasLocationPermission = false;
   bool _diagHttpBusy = false;
+  bool _updateBusy = false;
+  int _updateReceived = 0;
+  int _updateTotal = 0;
   _SettingsTab _activeTab = _SettingsTab.basic;
 
   @override
@@ -462,6 +465,7 @@ class _SettingsPageState extends State<SettingsPage> {
           (_) => _buildWeatherCard(s, accent),
           (_) => _buildAppLibraryLayoutCard(s, accent),
           (_) => _buildPerformanceCard(s, accent),
+          (_) => _buildAppUpdateCard(s, accent),
         ];
       case _SettingsTab.appearance:
         return [
@@ -1166,6 +1170,201 @@ class _SettingsPageState extends State<SettingsPage> {
               },
               icon: Icon(Icons.cleaning_services_rounded, size: 16, color: accent),
               label: Text('立即释放图片缓存', style: TextStyle(color: accent)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _checkForUpdate() async {
+    if (_updateBusy) return;
+    final confirmed = await showLauncherDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: widget.settings.theme.surfaceCard,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(widget.settings.cornerRadius),
+        ),
+        title: const Text('下载更新', style: TextStyle(color: Colors.white)),
+        content: const Text(
+          '将从互联网下载最新安装包，下载完成后会立刻打开安装界面。是否继续？',
+          style: TextStyle(color: Colors.white70, height: 1.4),
+        ),
+        actions: [
+          TextButton(
+            key: const ValueKey('update-confirm-cancel'),
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            key: const ValueKey('update-confirm-download'),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('下载'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() {
+      _updateBusy = true;
+      _updateReceived = 0;
+      _updateTotal = 0;
+    });
+
+    final progress = ValueNotifier<UpdateDownloadProgress>(
+      const UpdateDownloadProgress(received: 0, total: 0),
+    );
+    StreamSubscription<UpdateDownloadProgress>? subscription;
+    var dialogOpen = true;
+    final dialogShown = Completer<void>();
+    final dialogFuture = showLauncherDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!dialogShown.isCompleted) dialogShown.complete();
+        });
+        return ValueListenableBuilder<UpdateDownloadProgress>(
+          valueListenable: progress,
+          builder: (context, value, _) {
+            final fraction = value.fraction;
+            final percent = fraction == null ? null : (fraction * 100).clamp(0, 100);
+            return AlertDialog(
+              backgroundColor: widget.settings.theme.surfaceCard,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(widget.settings.cornerRadius),
+              ),
+              title: const Text('正在下载更新包', style: TextStyle(color: Colors.white)),
+              content: SizedBox(
+                width: 360,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    LinearProgressIndicator(
+                      value: fraction,
+                      minHeight: 8,
+                      borderRadius: BorderRadius.circular(4),
+                      backgroundColor: Colors.white.withValues(alpha: 0.12),
+                      valueColor: AlwaysStoppedAnimation<Color>(widget.settings.theme.accent),
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      percent == null
+                          ? '已下载 ${_formatUpdateBytes(value.received)}'
+                          : '${percent.toStringAsFixed(0)}%  ·  ${_formatUpdateBytes(value.received)} / ${_formatUpdateBytes(value.total)}',
+                      style: const TextStyle(color: Colors.white70, fontSize: 13),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    ).whenComplete(() => dialogOpen = false);
+    await dialogShown.future;
+
+    try {
+      subscription = _systemBridge.updateDownloadProgressStream.listen((event) {
+        progress.value = event;
+        if (!mounted) return;
+        setState(() {
+          _updateReceived = event.received;
+          _updateTotal = event.total;
+        });
+      });
+      await _systemBridge.downloadUpdateApk();
+      if (dialogOpen && mounted) {
+        Navigator.of(context, rootNavigator: true).pop();
+      }
+      await dialogFuture;
+      if (!mounted) return;
+      final installed = await _systemBridge.installUpdateApk();
+      if (!mounted) return;
+      showLauncherSnackBar(
+        context,
+        SnackBar(
+          content: Text(installed ? '已打开安装界面' : '无法打开安装界面，请允许安装未知应用后重试'),
+        ),
+      );
+    } on UpdateDownloadException catch (error) {
+      if (dialogOpen && mounted) {
+        Navigator.of(context, rootNavigator: true).pop();
+      }
+      await dialogFuture;
+      if (!mounted) return;
+      showLauncherSnackBar(context, SnackBar(content: Text(error.message)));
+    } catch (_) {
+      if (dialogOpen && mounted) {
+        Navigator.of(context, rootNavigator: true).pop();
+      }
+      await dialogFuture;
+      if (!mounted) return;
+      showLauncherSnackBar(
+        context,
+        const SnackBar(content: Text('下载更新包失败')),
+      );
+    } finally {
+      await subscription?.cancel();
+      progress.dispose();
+      if (mounted) {
+        setState(() => _updateBusy = false);
+      }
+    }
+  }
+
+  String _formatUpdateBytes(int bytes) {
+    if (bytes <= 0) return '0 B';
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) {
+      return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    }
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+
+  Widget _buildAppUpdateCard(LauncherSettingsController s, Color accent) {
+    final fraction = _updateTotal > 0 ? (_updateReceived / _updateTotal).clamp(0.0, 1.0) : null;
+    return CarSurfaceCard(
+      settings: s,
+      enableBlur: false,
+      clipBehavior: Clip.none,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _SectionTitle(icon: Icons.system_update_alt_rounded, title: '应用更新', accent: accent),
+          const SizedBox(height: 8),
+          Text(
+            '从互联网下载最新安装包。每次点击都会重新下载，完成后立即提示安装。',
+            style: TextStyle(color: Colors.white.withValues(alpha: 0.68), fontSize: 12.5),
+          ),
+          if (_updateBusy) ...[
+            const SizedBox(height: 12),
+            LinearProgressIndicator(
+              value: fraction,
+              minHeight: 6,
+              borderRadius: BorderRadius.circular(4),
+              backgroundColor: Colors.white.withValues(alpha: 0.12),
+              valueColor: AlwaysStoppedAnimation<Color>(accent),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              _updateTotal > 0
+                  ? '正在下载 ${_formatUpdateBytes(_updateReceived)} / ${_formatUpdateBytes(_updateTotal)}'
+                  : '正在连接更新服务器…',
+              style: TextStyle(color: Colors.white.withValues(alpha: 0.7), fontSize: 12),
+            ),
+          ],
+          const SizedBox(height: 12),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: FilledButton.tonalIcon(
+              key: const ValueKey('settings-check-update'),
+              onPressed: _updateBusy ? null : _checkForUpdate,
+              icon: const Icon(Icons.download_rounded, size: 18),
+              label: Text(_updateBusy ? '正在下载' : '检查更新'),
             ),
           ),
         ],

@@ -6,12 +6,14 @@ import android.content.ComponentCallbacks2
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import com.daiz.daiz_launcher.apps.ActivityLaunch
 import com.daiz.daiz_launcher.apps.AppLibraryManager
 import com.daiz.daiz_launcher.filament.Car3dRenderer
 import com.daiz.daiz_launcher.media.AudioSpectrumMonitor
 import com.daiz.daiz_launcher.media.CarMediaNotificationService
 import com.daiz.daiz_launcher.network.DiagHttpFileServer
 import com.daiz.daiz_launcher.network.WifiStatusMonitor
+import com.daiz.daiz_launcher.update.ApkUpdateManager
 import com.daiz.daiz_launcher.vehicle.CanBusMonitor
 import com.ryanheise.audioservice.AudioServiceActivity
 import com.ryanheise.audioservice.AudioServicePlugin
@@ -42,7 +44,9 @@ class MainActivity : AudioServiceActivity() {
     private lateinit var audioSpectrumMonitor: AudioSpectrumMonitor
     private lateinit var canBusMonitor: CanBusMonitor
     private lateinit var diagHttpFileServer: DiagHttpFileServer
+    private lateinit var apkUpdateManager: ApkUpdateManager
     private val ioExecutor = Executors.newSingleThreadExecutor()
+    private var updateEventSink: EventChannel.EventSink? = null
 
     private var pendingWallpaperResult: MethodChannel.Result? = null
     private var pendingWallpaperTargetKey: String = "home"
@@ -53,20 +57,23 @@ class MainActivity : AudioServiceActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        appLibraryManager = AppLibraryManager(applicationContext)
-        wifiStatusMonitor = WifiStatusMonitor(applicationContext)
+        ActivityLaunch.attach(this)
+        appLibraryManager = AppLibraryManager(this)
+        wifiStatusMonitor = WifiStatusMonitor(this)
         audioSpectrumMonitor = AudioSpectrumMonitor(applicationContext)
         canBusMonitor = CanBusMonitor(applicationContext)
         diagHttpFileServer = DiagHttpFileServer(applicationContext)
+        apkUpdateManager = ApkUpdateManager(this)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        ActivityLaunch.attach(this)
         if (!::appLibraryManager.isInitialized) {
-            appLibraryManager = AppLibraryManager(applicationContext)
+            appLibraryManager = AppLibraryManager(this)
         }
         if (!::wifiStatusMonitor.isInitialized) {
-            wifiStatusMonitor = WifiStatusMonitor(applicationContext)
+            wifiStatusMonitor = WifiStatusMonitor(this)
         }
         if (!::audioSpectrumMonitor.isInitialized) {
             audioSpectrumMonitor = AudioSpectrumMonitor(applicationContext)
@@ -76,6 +83,9 @@ class MainActivity : AudioServiceActivity() {
         }
         if (!::diagHttpFileServer.isInitialized) {
             diagHttpFileServer = DiagHttpFileServer(applicationContext)
+        }
+        if (!::apkUpdateManager.isInitialized) {
+            apkUpdateManager = ApkUpdateManager(this)
         }
 
         val messenger = flutterEngine.dartExecutor.binaryMessenger
@@ -336,6 +346,44 @@ class MainActivity : AudioServiceActivity() {
                 "getMemoryInfo" -> {
                     result.success(appLibraryManager.getMemoryInfo())
                 }
+                "downloadUpdateApk" -> {
+                    if (!::apkUpdateManager.isInitialized) {
+                        apkUpdateManager = ApkUpdateManager(this)
+                    }
+                    if (apkUpdateManager.isDownloading()) {
+                        result.error("BUSY", "正在下载更新包", null)
+                        return@setMethodCallHandler
+                    }
+                    Thread({
+                        try {
+                            val path = apkUpdateManager.download { received, total ->
+                                runOnUiThread {
+                                    updateEventSink?.success(
+                                        mapOf(
+                                            "received" to received,
+                                            "total" to total,
+                                        ),
+                                    )
+                                }
+                            }
+                            runOnUiThread { result.success(path) }
+                        } catch (error: Throwable) {
+                            runOnUiThread {
+                                result.error(
+                                    "DOWNLOAD_FAILED",
+                                    error.message ?: "下载更新包失败",
+                                    null,
+                                )
+                            }
+                        }
+                    }, "daiz-apk-update").start()
+                }
+                "installUpdateApk" -> {
+                    if (!::apkUpdateManager.isInitialized) {
+                        apkUpdateManager = ApkUpdateManager(this)
+                    }
+                    result.success(apkUpdateManager.installDownloadedApk())
+                }
                 else -> result.notImplemented()
             }
         }
@@ -350,6 +398,18 @@ class MainActivity : AudioServiceActivity() {
 
                 override fun onCancel(arguments: Any?) {
                     wifiStatusMonitor.setListener(null)
+                }
+            }
+        )
+
+        EventChannel(messenger, "daiz_launcher/update_events").setStreamHandler(
+            object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                    updateEventSink = events
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    updateEventSink = null
                 }
             }
         )
@@ -492,6 +552,7 @@ class MainActivity : AudioServiceActivity() {
 
     override fun onResume() {
         super.onResume()
+        ActivityLaunch.attach(this)
         CarMediaNotificationService.onHostResumed(applicationContext)
     }
 
@@ -549,6 +610,7 @@ class MainActivity : AudioServiceActivity() {
     }
 
     override fun onDestroy() {
+        ActivityLaunch.detach(this)
         CarMediaNotificationService.setStateListener(applicationContext, null)
         if (::audioSpectrumMonitor.isInitialized) {
             audioSpectrumMonitor.release()
@@ -569,6 +631,7 @@ class MainActivity : AudioServiceActivity() {
         }
         systemChannel?.setMethodCallHandler(null)
         systemChannel = null
+        updateEventSink = null
         car3dRenderer?.dispose()
         car3dRenderer = null
         ioExecutor.shutdownNow()

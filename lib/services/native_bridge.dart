@@ -743,9 +743,34 @@ class SystemMemoryInfo {
   final bool lowMemory;
 }
 
+class UpdateDownloadProgress {
+  const UpdateDownloadProgress({
+    required this.received,
+    required this.total,
+  });
+
+  final int received;
+  final int total;
+
+  double? get fraction {
+    if (total <= 0) return null;
+    return (received / total).clamp(0.0, 1.0);
+  }
+}
+
+class UpdateDownloadException implements Exception {
+  const UpdateDownloadException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
 class SystemBridge {
   static const _channel = MethodChannel('daiz_launcher/system');
   static const _wifiEvents = EventChannel('daiz_launcher/wifi_events');
+  static const _updateEvents = EventChannel('daiz_launcher/update_events');
   static bool _expectInternalReturn = false;
   static VoidCallback? _launcherReturnHandler;
 
@@ -832,6 +857,49 @@ class SystemBridge {
     } on MissingPluginException {
       return null;
     }
+  }
+
+  Stream<UpdateDownloadProgress> get updateDownloadProgressStream =>
+      _updateEvents.receiveBroadcastStream().map((event) {
+        if (event is Map) {
+          return UpdateDownloadProgress(
+            received: (event['received'] as num?)?.toInt() ?? 0,
+            total: (event['total'] as num?)?.toInt() ?? 0,
+          );
+        }
+        return const UpdateDownloadProgress(received: 0, total: 0);
+      }).handleError((_) {});
+
+  Future<String> downloadUpdateApk() async {
+    try {
+      final path = await _channel.invokeMethod<String>('downloadUpdateApk');
+      if (path == null || path.isEmpty) {
+        throw const UpdateDownloadException('下载更新包失败');
+      }
+      return path;
+    } on MissingPluginException {
+      throw const UpdateDownloadException('当前环境无法下载更新包');
+    } on PlatformException catch (e) {
+      throw UpdateDownloadException(_friendlyUpdateError(e.message));
+    }
+  }
+
+  Future<bool> installUpdateApk() async {
+    markInternalActivity();
+    return (await _invokeSafely<bool>(_channel, 'installUpdateApk')) ?? false;
+  }
+
+  static String _friendlyUpdateError(String? message) {
+    final text = message?.trim() ?? '';
+    if (text.isEmpty) return '下载更新包失败';
+    final lower = text.toLowerCase();
+    if (lower.contains('bad_decrypt') ||
+        lower.contains('bad_record_mac') ||
+        lower.contains('ssl') ||
+        lower.contains('protocol error')) {
+      return '下载更新包时网络加密连接失败，请重试';
+    }
+    return text;
   }
 }
 

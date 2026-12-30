@@ -4119,6 +4119,90 @@ void main() {
       expect(openPlayerCalls, 0);
       expect(find.byKey(const ValueKey('builtin-music-search-field')), findsOneWidget);
     });
+
+    testWidgets('basic settings check update asks confirmation then downloads and installs',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      const channel = MethodChannel('daiz_launcher/system');
+      const updateEvents = EventChannel('daiz_launcher/update_events');
+      var downloadCalls = 0;
+      var installCalls = 0;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        (call) async {
+          if (call.method == 'downloadUpdateApk') {
+            downloadCalls += 1;
+            return '/tmp/daiz-update.apk';
+          }
+          if (call.method == 'installUpdateApk') {
+            installCalls += 1;
+            return true;
+          }
+          return null;
+        },
+      );
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockStreamHandler(
+        updateEvents,
+        MockStreamHandler.inline(
+          onListen: (arguments, events) {
+            events.success(<String, int>{'received': 16 * 1024 * 1024, 'total': 32 * 1024 * 1024});
+          },
+        ),
+      );
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null);
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockStreamHandler(updateEvents, null);
+      });
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+      await controller.setPerformanceTier(PerformanceTier.low);
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.byKey(const ValueKey('dock-tab-settings')));
+      await tester.pump(const Duration(milliseconds: 100));
+      await openSettingsTab(tester, 'settings-tab-basic');
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('settings-check-update')),
+        240,
+        scrollable: settingsPageScrollable(),
+      );
+
+      expect(find.text('检查更新'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('settings-check-update')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('下载更新'), findsOneWidget);
+      expect(downloadCalls, 0);
+
+      await tester.tap(find.byKey(const ValueKey('update-confirm-cancel')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('下载更新'), findsNothing);
+      expect(downloadCalls, 0);
+      expect(installCalls, 0);
+
+      await tester.tap(find.byKey(const ValueKey('settings-check-update')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.byKey(const ValueKey('update-confirm-download')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(downloadCalls, 1);
+      expect(installCalls, 1);
+      expect(find.text('已打开安装界面'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
   });
 }
 
