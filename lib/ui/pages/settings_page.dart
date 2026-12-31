@@ -44,7 +44,7 @@ enum _SettingsTab {
   final String label;
 }
 
-class _SettingsPageState extends State<SettingsPage> {
+class _SettingsPageState extends State<SettingsPage> with WidgetsBindingObserver {
   final SystemBridge _systemBridge = SystemBridge();
   final MediaBridge _mediaBridge = MediaBridge();
   final VehicleBridge _vehicleBridge = VehicleBridge();
@@ -61,6 +61,7 @@ class _SettingsPageState extends State<SettingsPage> {
   DiagHttpServerStatus? _diagHttpStatus;
   bool _hasAudioPermission = false;
   bool _hasLocationPermission = false;
+  bool _hasWriteSettingsPermission = false;
   bool _diagHttpBusy = false;
   bool _updateBusy = false;
   int _updateReceived = 0;
@@ -70,6 +71,7 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _customExtraKeysController = TextEditingController(
       text: widget.settings.customArtworkExtraKeysText,
     );
@@ -87,6 +89,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _deferredInfoTimer?.cancel();
     _customExtraKeysController.dispose();
     _customCanActionsController.dispose();
@@ -94,6 +97,14 @@ class _SettingsPageState extends State<SettingsPage> {
       controller.dispose();
     }
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && widget.isVisible) {
+      _loadWriteSettingsPermission();
+      _loadVehicleDiagnostics();
+    }
   }
 
   void _selectSettingsTab(_SettingsTab tab) {
@@ -134,6 +145,7 @@ class _SettingsPageState extends State<SettingsPage> {
         _loadMemory();
         _loadAudioPermission();
         _loadLocationPermission();
+        _loadWriteSettingsPermission();
         final last = _lastDiagnosticsLoadedAt;
         if (last == null ||
             DateTime.now().difference(last) >= const Duration(seconds: 10)) {
@@ -170,6 +182,11 @@ class _SettingsPageState extends State<SettingsPage> {
     if (mounted) setState(() => _hasLocationPermission = granted);
   }
 
+  Future<void> _loadWriteSettingsPermission() async {
+    final granted = await _vehicleBridge.hasWriteSettingsPermission();
+    if (mounted) setState(() => _hasWriteSettingsPermission = granted);
+  }
+
   Future<void> _loadVehicleDiagnostics() async {
     final diag = await _vehicleBridge.getDiagnostics();
     _lastVehicleDiagLoadedAt = DateTime.now();
@@ -178,6 +195,7 @@ class _SettingsPageState extends State<SettingsPage> {
         _vehicleDiagnostics = diag;
         if (diag != null) {
           _hasLocationPermission = diag.hasLocationPermission;
+          _hasWriteSettingsPermission = diag.hasWriteSettingsPermission;
         }
       });
     }
@@ -193,6 +211,35 @@ class _SettingsPageState extends State<SettingsPage> {
       SnackBar(
         content: Text(
           granted ? '已授予定位权限，GPS 车速兜底已就绪' : '未授予定位权限，将仅依赖 CAN 车速',
+        ),
+      ),
+    );
+  }
+
+  Future<void> _requestWriteSettingsPermission() async {
+    if (_hasWriteSettingsPermission) {
+      await _loadWriteSettingsPermission();
+      await _loadVehicleDiagnostics();
+      if (!mounted) return;
+      showLauncherSnackBar(context,
+        SnackBar(
+          content: Text(
+            _hasWriteSettingsPermission
+                ? '已允许修改系统设置，车辆信息查询会自动重试'
+                : '仍未允许修改系统设置，车辆信息查询可能停在协议未就绪',
+          ),
+        ),
+      );
+      return;
+    }
+    final opened = await _vehicleBridge.openWriteSettings();
+    if (!mounted) return;
+    showLauncherSnackBar(context,
+      SnackBar(
+        content: Text(
+          opened
+              ? '请在系统页允许本应用修改系统设置，返回桌面后会自动重试车辆信息查询'
+              : '无法打开修改系统设置页，请到系统设置中手动授权',
         ),
       ),
     );
@@ -3548,6 +3595,34 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             ],
           ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  _hasWriteSettingsPermission ? '修改系统设置：已授权' : '修改系统设置：未授权',
+                  style: TextStyle(
+                    color: _hasWriteSettingsPermission ? const Color(0xFF34D399) : Colors.white70,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              FilledButton.tonalIcon(
+                key: const ValueKey('request-write-settings'),
+                onPressed: _requestWriteSettingsPermission,
+                icon: const Icon(Icons.settings_suggest_rounded, size: 16),
+                label: Text(_hasWriteSettingsPermission ? '重新检测' : '授权修改系统设置'),
+              ),
+            ],
+          ),
+          if (!_hasWriteSettingsPermission) ...[
+            const SizedBox(height: 4),
+            Text(
+              '未授权时桌面无法重建 CanService 功能对象，车辆信息查询可能一直停在协议未就绪。请停车后打开授权，返回桌面后会自动重试。',
+              style: TextStyle(color: Colors.white.withValues(alpha: 0.62), fontSize: 12),
+            ),
+          ],
           const SizedBox(height: 10),
           Container(
             width: double.infinity,

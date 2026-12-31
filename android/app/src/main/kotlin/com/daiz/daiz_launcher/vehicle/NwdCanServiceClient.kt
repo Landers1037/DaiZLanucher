@@ -18,8 +18,8 @@ import kotlin.math.roundToInt
  *
  * 严格对标原厂 `CanAppRemoteManager` / `CanRemote4AppFeature` / `RemoteProtocalParse`：
  * 1. 使用官方回调注册、`initSdkCfg` 初始化，以及与原厂车辆信息页相同的 `0x90/0x41` 查询帧；
- *    查询经已绑定的 CanService 发出。若服务端功能对象尚未挂上协议，则重建绑定后再发查询。
- *    启动器自己绝不打开 `/dev/ttyS*` 串口，也不发送空调、车门等控制帧；
+ *    查询经已绑定的 CanService 发出。若服务端功能对象尚未挂上协议，则按冷却间隔重试重建绑定，
+ *    协议就绪后再发 `0x41`。启动器自己绝不打开 `/dev/ttyS*` 串口，也不发送空调、车门等控制帧；
  * 2. 先注册回调再调用 `initSdkCfg`；
  * 3. `CanRemote4AppFeature.onTransact` 在原厂服务端中固定返回 `false`，因此客户端必须忽略
  *    `IBinder.transact()` 的布尔返回值，仅依靠 `reply.readException()` 判断调用是否成功。
@@ -145,6 +145,7 @@ internal class NwdCanServiceClient(
 
         private const val RECONNECT_BASE_MS = 2000L
         private const val RECONNECT_MAX_MS = 30000L
+        private const val FEATURE_REFRESH_COOLDOWN_MS = 8000L
 
         /**
          * 解析来自 `CanService` AIDL 回调的字节包（`0x6E` 打包帧或原始 `0x2E` 帧）。
@@ -482,9 +483,10 @@ internal class NwdCanServiceClient(
     private var callbacksRegistered = false
     private var reconnectDelayMs = RECONNECT_BASE_MS
     private var serviceMissing = false
-    private var featureRefreshAttempted = false
     private var featureRefreshPhase = FEATURE_REFRESH_IDLE
     private var savedJoinKey = 0
+    private var lastFeatureRefreshAtMs = 0L
+    private var lastKnownCanWrite: Boolean? = null
 
     private val outerCallbackBinder = object : Binder() {
         init {
@@ -599,12 +601,14 @@ internal class NwdCanServiceClient(
         val rawOffset = getProtocalStartOffset(remote)
         if (rawOffset <= 0) {
             val dataType = probeProtocolDataType(remote)
-            DebugLogger.w(
-                DEBUG_TAG,
-                "CanService protocol not ready offset=$rawOffset dataType=$dataType",
-            )
+            val canWrite = canWriteJoinKey()
+            val join = readParamJoinKey()
+            val phase = synchronized(stateLock) { featureRefreshPhase }
+            val reason =
+                "CanService协议未就绪 offset=$rawOffset dataType=$dataType canWrite=$canWrite join=$join phase=$phase"
+            DebugLogger.w(DEBUG_TAG, reason)
             maybeRefreshFeatureBinding()
-            return "CanService协议未就绪 offset=$rawOffset"
+            return reason
         }
         val offset = rawOffset
         DebugLogger.i(DEBUG_TAG, "begin 0x41 query round offset=$offset subtypes=1,2,3")
@@ -614,10 +618,13 @@ internal class NwdCanServiceClient(
                 DebugLogger.w(DEBUG_TAG, "0x41 query failed subtype=$subtype err=$err")
                 return err
             }
+            DebugLogger.i(DEBUG_TAG, "0x41 query sent subtype=$subtype")
         }
         DebugLogger.i(DEBUG_TAG, "0x41 query round ok")
         return null
     }
+
+    fun hasWriteSettingsPermission(): Boolean = canWriteJoinKey()
 
     fun stop() {
         val binderToCleanup: IBinder?
@@ -633,7 +640,8 @@ internal class NwdCanServiceClient(
             callbacksRegistered = false
             isBound = false
             isAuthOk = false
-            featureRefreshAttempted = false
+            lastFeatureRefreshAtMs = 0L
+            lastKnownCanWrite = null
         }
         restoreJoinKeyIfNeeded()
         workerHandler.removeCallbacks(reconnectRunnable)
@@ -762,8 +770,16 @@ internal class NwdCanServiceClient(
         // 1. 按 CanAppRemoteManager$CanAppRemoteController 顺序先注册所有只读回调
         val regErrors = registerCallbacks(service)
 
-        // 2. 读取 can_app_apram_join_key 并调用 initSdkCfg 鉴权
+        // 2. 读取 can_app_apram_join_key，并按原厂 SDK 习惯写回当前 join，再调用 initSdkCfg 鉴权
         val joinKey = readParamJoinKey()
+        if (writeJoinKeyAndVerify(joinKey)) {
+            DebugLogger.i(DEBUG_TAG, "wrote current join=$joinKey after bind")
+        } else {
+            DebugLogger.w(
+                DEBUG_TAG,
+                "bind join write skipped/failed join=$joinKey canWrite=${canWriteJoinKey()}",
+            )
+        }
         val (appName, appSecret, joinByte, label) = if (joinKey == 1) {
             AuthProfile("nwdqz", "6cf383456a2cdfe4a6e8e19d60c6977b", 1.toByte(), "nwdqz(join=1)")
         } else {
@@ -789,6 +805,15 @@ internal class NwdCanServiceClient(
             }
         }
         notifyStateChanged()
+        if (initErr == null) {
+            val offset = getProtocalStartOffset(service)
+            if (offset > 0) {
+                DebugLogger.i(DEBUG_TAG, "protocol ready after bind offset=$offset")
+            } else {
+                DebugLogger.w(DEBUG_TAG, "protocol still not ready after bind offset=$offset")
+                maybeRefreshFeatureBinding()
+            }
+        }
     }
 
     private data class AuthProfile(
@@ -868,7 +893,10 @@ internal class NwdCanServiceClient(
             data.writeByte(QUERY_FRAME_LEN)
             data.writeByte(QUERY_DATA_TYPE)
         }
-        if (genErr != null) return "generateNullProtocal失败: $genErr"
+        if (genErr != null) {
+            DebugLogger.w(DEBUG_TAG, "generateNullProtocal失败 subtype=$subtype err=$genErr")
+            return "generateNullProtocal失败: $genErr"
+        }
         val frame = when {
             generated != null && generated.size > offset + 1 -> generated.copyOf()
             else -> {
@@ -889,8 +917,15 @@ internal class NwdCanServiceClient(
             DEBUG_TAG,
             "send 0x41 query subtype=$subtype hex=${toHex(frame)}",
         )
-        return invokeFeature(remote, TX_SEND_QUERY) { it.writeByteArray(frame) }
-            ?.let { "doCheckSumAndWriteData2Uart4CanBox失败: $it" }
+        val sendErr = invokeFeature(remote, TX_SEND_QUERY) { it.writeByteArray(frame) }
+        if (sendErr != null) {
+            DebugLogger.w(
+                DEBUG_TAG,
+                "doCheckSumAndWriteData2Uart4CanBox失败 subtype=$subtype err=$sendErr",
+            )
+            return "doCheckSumAndWriteData2Uart4CanBox失败: $sendErr"
+        }
+        return null
     }
 
     private fun buildRaise2EQueryFrame(subtype: Int): ByteArray {
@@ -915,23 +950,54 @@ internal class NwdCanServiceClient(
     }
 
     private fun maybeRefreshFeatureBinding() {
-        val alreadyAttempted = synchronized(stateLock) { featureRefreshAttempted }
-        if (alreadyAttempted) return
-        if (!canWriteJoinKey()) {
-            DebugLogger.w(DEBUG_TAG, "skip feature refresh: WRITE_SETTINGS unavailable")
-            synchronized(stateLock) { featureRefreshAttempted = true }
-            return
+        val now = System.currentTimeMillis()
+        val canWrite = canWriteJoinKey()
+        val permissionBecameAvailable: Boolean
+        synchronized(stateLock) {
+            if (!started) return
+            if (featureRefreshPhase != FEATURE_REFRESH_IDLE) {
+                DebugLogger.i(
+                    DEBUG_TAG,
+                    "skip feature refresh: already in progress phase=$featureRefreshPhase",
+                )
+                return
+            }
+            permissionBecameAvailable = lastKnownCanWrite == false && canWrite
+            lastKnownCanWrite = canWrite
+            if (!permissionBecameAvailable &&
+                lastFeatureRefreshAtMs > 0L &&
+                now - lastFeatureRefreshAtMs < FEATURE_REFRESH_COOLDOWN_MS
+            ) {
+                DebugLogger.i(
+                    DEBUG_TAG,
+                    "skip feature refresh: cooldown remainingMs=${FEATURE_REFRESH_COOLDOWN_MS - (now - lastFeatureRefreshAtMs)} canWrite=$canWrite",
+                )
+                return
+            }
+            lastFeatureRefreshAtMs = now
+        }
+        if (!canWrite) {
+            DebugLogger.w(
+                DEBUG_TAG,
+                "WRITE_SETTINGS canWrite=false, still try join write; 请打开修改系统设置授权",
+            )
         }
         val currentJoin = readParamJoinKey()
         val flippedJoin = if (currentJoin == 1) 0 else 1
-        if (!writeJoinKey(flippedJoin) || readParamJoinKey() != flippedJoin) {
-            DebugLogger.w(DEBUG_TAG, "skip feature refresh: join key write failed current=$currentJoin")
-            synchronized(stateLock) { featureRefreshAttempted = true }
+        if (!writeJoinKeyAndVerify(flippedJoin)) {
+            val readBack = readParamJoinKey()
+            DebugLogger.w(
+                DEBUG_TAG,
+                "feature refresh join write failed current=$currentJoin flipped=$flippedJoin readBack=$readBack canWrite=$canWrite; 请打开修改系统设置授权 WRITE_SETTINGS",
+            )
             restoreJoinKey(currentJoin)
             return
         }
         synchronized(stateLock) {
-            featureRefreshAttempted = true
+            if (!started) {
+                restoreJoinKey(currentJoin)
+                return
+            }
             featureRefreshPhase = FEATURE_REFRESH_FLIPPED
             savedJoinKey = currentJoin
         }
@@ -959,6 +1025,19 @@ internal class NwdCanServiceClient(
         }
     }
 
+    private fun writeJoinKeyAndVerify(value: Int): Boolean {
+        val wrote = writeJoinKey(value)
+        val readBack = readParamJoinKey()
+        val ok = readBack == value
+        if (!ok) {
+            DebugLogger.w(
+                DEBUG_TAG,
+                "join write verify failed want=$value wrote=$wrote readBack=$readBack canWrite=${canWriteJoinKey()}",
+            )
+        }
+        return ok
+    }
+
     private fun restoreJoinKeyIfNeeded() {
         val phase = synchronized(stateLock) { featureRefreshPhase }
         if (phase == FEATURE_REFRESH_IDLE) return
@@ -971,9 +1050,8 @@ internal class NwdCanServiceClient(
     }
 
     private fun restoreJoinKey(value: Int) {
-        if (!canWriteJoinKey()) return
-        writeJoinKey(value)
-        DebugLogger.i(DEBUG_TAG, "restore join key=$value")
+        val ok = writeJoinKeyAndVerify(value)
+        DebugLogger.i(DEBUG_TAG, "restore join key=$value ok=$ok readBack=${readParamJoinKey()}")
     }
 
     private fun rebindKeepingStarted(reason: String) {
@@ -1119,6 +1197,8 @@ internal class NwdCanServiceClient(
         notifyStateChanged()
         if (shouldReconnect) {
             scheduleReconnect()
+        } else {
+            restoreJoinKeyIfNeeded()
         }
     }
 

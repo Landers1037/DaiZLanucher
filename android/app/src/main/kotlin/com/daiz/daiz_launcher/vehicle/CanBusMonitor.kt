@@ -573,6 +573,8 @@ class CanBusMonitor(context: Context) {
         return fine || coarse
     }
 
+    fun hasWriteSettingsPermission(): Boolean = nwdCanClient.hasWriteSettingsPermission()
+
     fun onLocationPermissionUpdated() {
         updateGpsSubscription()
         emitNow(force = true)
@@ -639,6 +641,7 @@ class CanBusMonitor(context: Context) {
                 "customActions" to customActions,
                 "gpsFallbackEnabled" to gpsFallbackEnabled,
                 "hasLocationPermission" to hasLocationPermission(),
+                "hasWriteSettingsPermission" to hasWriteSettingsPermission(),
                 "gpsActive" to gpsListening,
                 "canConnected" to canConnected,
                 "activeSource" to activeSource,
@@ -1794,6 +1797,7 @@ class CanBusMonitor(context: Context) {
         )
         sb.append("CAN连接: $canConnected, activeSource=${activeSource.ifEmpty { "none" }}\n")
         sb.append("GPS兜底: enabled=$gpsFallbackEnabled, permission=${hasLocationPermission()}, active=$gpsListening\n")
+        sb.append("WRITE_SETTINGS: canWrite=${hasWriteSettingsPermission()}\n")
         sb.append(
             "CarInfo刷新: enabled=$carInfoRefreshEnabled, intervalMs=$carInfoRefreshIntervalMs" +
                 ", lastRequestAt=${if (lastCarInfoRequestAtMs > 0L) sdf.format(Date(lastCarInfoRequestAtMs)) else "none"}" +

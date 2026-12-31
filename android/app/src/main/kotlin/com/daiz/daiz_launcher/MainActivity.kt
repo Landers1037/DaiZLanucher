@@ -5,7 +5,9 @@ import android.app.Activity
 import android.content.ComponentCallbacks2
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import com.daiz.daiz_launcher.apps.ActivityLaunch
 import com.daiz.daiz_launcher.apps.AppLibraryManager
 import com.daiz.daiz_launcher.debug.DebugLogger
@@ -480,6 +482,12 @@ class MainActivity : AudioServiceActivity() {
                 "hasLocationPermission" -> {
                     result.success(canBusMonitor.hasLocationPermission())
                 }
+                "hasWriteSettingsPermission" -> {
+                    result.success(canBusMonitor.hasWriteSettingsPermission())
+                }
+                "openWriteSettings" -> {
+                    result.success(openWriteSettings())
+                }
                 "startDiagHttpServer" -> {
                     ioExecutor.execute {
                         val status = diagHttpFileServer.start()
@@ -580,6 +588,25 @@ class MainActivity : AudioServiceActivity() {
         super.onResume()
         ActivityLaunch.attach(this)
         CarMediaNotificationService.onHostResumed(applicationContext)
+        if (::canBusMonitor.isInitialized) {
+            DebugLogger.i(
+                "DaiZCarInfo",
+                "onResume WRITE_SETTINGS canWrite=${canBusMonitor.hasWriteSettingsPermission()}",
+            )
+        }
+    }
+
+    private fun openWriteSettings(): Boolean {
+        val pkgUri = Uri.parse("package:$packageName")
+        val intents = listOf(
+            Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS).setData(pkgUri),
+            Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS),
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).setData(pkgUri),
+            Intent(Settings.ACTION_SETTINGS),
+        )
+        val opened = ActivityLaunch.startFirst(this, intents)
+        DebugLogger.i("DaiZCarInfo", "openWriteSettings opened=$opened")
+        return opened
     }
 
     private fun isLauncherEntryIntent(intent: Intent?): Boolean {

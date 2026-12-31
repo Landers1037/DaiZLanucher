@@ -1107,6 +1107,7 @@ class VehicleDiagnostics {
     required this.customActions,
     required this.gpsFallbackEnabled,
     required this.hasLocationPermission,
+    this.hasWriteSettingsPermission = false,
     required this.gpsActive,
     required this.canConnected,
     required this.activeSource,
@@ -1142,6 +1143,7 @@ class VehicleDiagnostics {
           .toList(growable: false),
       gpsFallbackEnabled: map['gpsFallbackEnabled'] as bool? ?? true,
       hasLocationPermission: map['hasLocationPermission'] as bool? ?? false,
+      hasWriteSettingsPermission: map['hasWriteSettingsPermission'] as bool? ?? false,
       gpsActive: map['gpsActive'] as bool? ?? false,
       canConnected: map['canConnected'] as bool? ?? false,
       activeSource: map['activeSource'] as String? ?? '',
@@ -1173,6 +1175,7 @@ class VehicleDiagnostics {
   final List<String> customActions;
   final bool gpsFallbackEnabled;
   final bool hasLocationPermission;
+  final bool hasWriteSettingsPermission;
   final bool gpsActive;
   final bool canConnected;
   final String activeSource;
@@ -1335,6 +1338,14 @@ class VehicleBridge {
   Future<bool> requestLocationPermission() async {
     SystemBridge.markInternalActivity();
     return (await _invokeSafely<bool>(_method, 'requestLocationPermission')) ?? false;
+  }
+
+  Future<bool> hasWriteSettingsPermission() async =>
+      (await _invokeSafely<bool>(_method, 'hasWriteSettingsPermission')) ?? false;
+
+  Future<bool> openWriteSettings() async {
+    SystemBridge.markInternalActivity();
+    return (await _invokeSafely<bool>(_method, 'openWriteSettings')) ?? false;
   }
 
   Future<DiagHttpServerStatus> startDiagHttpServer() async {
