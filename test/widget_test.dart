@@ -187,6 +187,10 @@ void main() {
       expect(reloaded.lxDownloadProxy, LxDownloadProxy.ghpCi);
       expect(reloaded.musicPlayerStyle, MusicPlayerStyle.spectrum);
       expect(reloaded.vinylArtworkStyle, VinylArtworkDisplayStyle.fullscreen);
+      await reloaded.setVinylArtworkStyle(VinylArtworkDisplayStyle.immersive);
+      final immersiveReloaded = LauncherSettingsController();
+      await immersiveReloaded.load();
+      expect(immersiveReloaded.vinylArtworkStyle, VinylArtworkDisplayStyle.immersive);
       expect(reloaded.showSpectrumCover, isTrue);
       expect(reloaded.spectrumColorPreset, SpectrumColorPreset.neonCyanPurple);
       expect(reloaded.useCustomSpectrumColor, isFalse);
@@ -2429,6 +2433,88 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('dashboard renders immersive artwork and falls back without cover',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      const mediaChannel = MethodChannel('daiz_launcher/media');
+      const tinyPngBase64 =
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+      var payload = <String, Object?>{
+        'hasPermission': true,
+        'connected': true,
+        'hasActiveMedia': true,
+        'isKuwo': true,
+        'packageName': 'cn.kuwo.kwmusiccar',
+        'appName': '酷我音乐',
+        'title': '是你',
+        'artist': '林俊杰',
+        'album': 'JJ的咖啡调调, Vol. 2',
+        'lyricHint': '',
+        'isPlaying': true,
+        'durationMs': 240000,
+        'positionMs': 60000,
+        'artworkBase64': tinyPngBase64,
+      };
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(mediaChannel, (call) async {
+        if (call.method == 'getMediaState') return payload;
+        if (call.method == 'setArtworkFetchConfig') return true;
+        return null;
+      });
+      addTearDown(() {
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(mediaChannel, null);
+      });
+
+      SharedPreferences.setMockInitialValues({});
+      final controller = LauncherSettingsController();
+      await controller.load();
+      await controller.setShowWeather(false);
+      await controller.setDefaultEntryPage(DefaultEntryPage.dashboard);
+      await controller.setVinylArtworkStyle(VinylArtworkDisplayStyle.immersive);
+
+      await tester.pumpWidget(DaiZLauncherApp(settings: controller));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.byKey(const ValueKey('immersive-artwork-backdrop')), findsOneWidget);
+      expect(find.byKey(const ValueKey('fullscreen-artwork-container')), findsNothing);
+      expect(find.byKey(const ValueKey('turntable-side-container')), findsNothing);
+      expect(
+        find.ancestor(
+          of: find.byKey(const ValueKey('dashboard-play-pause-button')),
+          matching: find.byType(BackdropFilter),
+        ),
+        findsOneWidget,
+      );
+
+      final titleRect = tester.getRect(find.text('是你'));
+      final progressRect = tester.getRect(find.byType(LinearProgressIndicator));
+      expect(titleRect.bottom, lessThanOrEqualTo(progressRect.top));
+
+      tester.view.physicalSize = const Size(800, 400);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('是你'), findsOneWidget);
+      expect(find.byKey(const ValueKey('immersive-artwork-backdrop')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      tester.view.physicalSize = const Size(1280, 720);
+      payload = <String, Object?>{...payload, 'artworkBase64': null};
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const ValueKey('immersive-artwork-backdrop')), findsNothing);
+      expect(find.byKey(const ValueKey('vinyl-turntable-cover')), findsOneWidget);
+      expect(
+        find.ancestor(
+          of: find.byKey(const ValueKey('dashboard-play-pause-button')),
+          matching: find.byType(BackdropFilter),
+        ),
+        findsNothing,
+      );
+    });
+
     testWidgets('spectrum cover switch controls artwork above track title and hides when empty',
         (tester) async {
       tester.view.physicalSize = const Size(1280, 720);
@@ -2538,6 +2624,12 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('vinyl-artwork-fullscreen')));
       await tester.pump(const Duration(milliseconds: 100));
       expect(controller.vinylArtworkStyle, VinylArtworkDisplayStyle.fullscreen);
+
+      await tester.ensureVisible(find.byKey(const ValueKey('vinyl-artwork-immersive')));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.byKey(const ValueKey('vinyl-artwork-immersive')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.vinylArtworkStyle, VinylArtworkDisplayStyle.immersive);
 
       await tester.ensureVisible(find.byKey(const ValueKey('player-style-spectrum')));
       await tester.pump(const Duration(milliseconds: 100));

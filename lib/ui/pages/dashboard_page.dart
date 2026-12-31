@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:typed_data';
+import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:daiz_launcher/music/builtin_media_state.dart';
 import 'package:daiz_launcher/music/builtin_music_nav.dart';
@@ -758,11 +759,14 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
         ? _formatDuration(_displayPositionMs.clamp(0, _media.durationMs))
         : (_displayPositionMs > 0 ? _formatDuration(_displayPositionMs) : '--:--');
     final durationLabel = hasDuration ? _formatDuration(_media.durationMs) : '--:--';
+    final forceDefault = settings.artworkFetchSource == MediaArtworkSource.defaultOnly;
+    final hasArtwork = !forceDefault && _media.artworkBytes != null;
+    final usingImmersiveArtwork = settings.musicPlayerStyle == MusicPlayerStyle.vinyl &&
+        hasArtwork &&
+        settings.vinylArtworkStyle == VinylArtworkDisplayStyle.immersive;
 
-    return CarSurfaceCard(
-      settings: settings,
-      padding: const EdgeInsets.all(18),
-      child: Column(
+    Widget buildPlayerBody({required bool compact}) {
+      return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           // 顶部播放器来源栏
@@ -904,7 +908,7 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
               ),
             ],
           ),
-          const SizedBox(height: 10),
+          SizedBox(height: compact ? 6 : 10),
 
           // 底部控制按钮
           Row(
@@ -916,23 +920,11 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
                 radius: radius,
                 onTap: () => _handleSkipTap(next: false),
               ),
-              Material(
-                color: accent,
-                borderRadius: BorderRadius.circular(radius + 6),
-                child: InkWell(
-                  key: const ValueKey('dashboard-play-pause-button'),
-                  onTap: _handlePlayPauseTap,
-                  borderRadius: BorderRadius.circular(radius + 6),
-                  child: SizedBox(
-                    width: 64,
-                    height: 48,
-                    child: Icon(
-                      isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                      size: 34,
-                      color: Colors.black87,
-                    ),
-                  ),
-                ),
+              _buildPlayPauseButton(
+                accent: accent,
+                radius: radius,
+                isPlaying: isPlaying,
+                immersive: usingImmersiveArtwork,
               ),
               _MediaControlButton(
                 icon: Icons.skip_next_rounded,
@@ -943,6 +935,105 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
             ],
           ),
         ],
+      );
+    }
+
+    if (!usingImmersiveArtwork) {
+      return CarSurfaceCard(
+        settings: settings,
+        padding: const EdgeInsets.all(18),
+        child: buildPlayerBody(compact: false),
+      );
+    }
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact = constraints.maxHeight < 360;
+        final cardRadius = BorderRadius.circular(settings.cornerRadius);
+        return Material(
+          color: Colors.transparent,
+          shape: RoundedRectangleBorder(
+            borderRadius: cardRadius,
+            side: BorderSide(
+              color: Colors.white.withValues(alpha: 0.16),
+              width: 1,
+            ),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              Image.memory(
+                _media.artworkBytes!,
+                key: const ValueKey('immersive-artwork-backdrop'),
+                fit: BoxFit.cover,
+                alignment: Alignment.center,
+                gaplessPlayback: true,
+                width: double.infinity,
+                height: double.infinity,
+              ),
+              const DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Color(0xA6000000),
+                      Color(0x59000000),
+                      Color(0xB3000000),
+                    ],
+                  ),
+                ),
+              ),
+              Padding(
+                padding: EdgeInsets.all(compact ? 12 : 18),
+                child: buildPlayerBody(compact: compact),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildPlayPauseButton({
+    required Color accent,
+    required double radius,
+    required bool isPlaying,
+    required bool immersive,
+  }) {
+    final borderRadius = BorderRadius.circular(radius + 6);
+    final button = InkWell(
+      key: const ValueKey('dashboard-play-pause-button'),
+      onTap: _handlePlayPauseTap,
+      borderRadius: borderRadius,
+      child: SizedBox(
+        width: 64,
+        height: 48,
+        child: Icon(
+          isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+          size: 34,
+          color: Colors.black87,
+        ),
+      ),
+    );
+
+    if (!immersive) {
+      return Material(
+        color: accent,
+        borderRadius: borderRadius,
+        child: button,
+      );
+    }
+
+    return ClipRRect(
+      borderRadius: borderRadius,
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+        child: Material(
+          color: accent.withValues(alpha: 0.46),
+          child: button,
+        ),
       ),
     );
   }
@@ -1043,9 +1134,22 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
         (hasArtwork && settings.vinylArtworkStyle == VinylArtworkDisplayStyle.vinylDisc);
     final usingFullscreenArtwork =
         hasArtwork && settings.vinylArtworkStyle == VinylArtworkDisplayStyle.fullscreen;
+    final usingImmersiveArtwork =
+        hasArtwork && settings.vinylArtworkStyle == VinylArtworkDisplayStyle.immersive;
 
     return LayoutBuilder(
       builder: (context, constraints) {
+        if (usingImmersiveArtwork) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Spacer(),
+              _buildTrackInfoColumn(accent),
+              const SizedBox(height: 6),
+            ],
+          );
+        }
+
         if (usingFullscreenArtwork && constraints.maxHeight >= 185) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,

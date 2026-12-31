@@ -2095,71 +2095,27 @@ class _SettingsPageState extends State<SettingsPage> {
               style: TextStyle(color: Colors.white.withValues(alpha: 0.58), fontSize: 12),
             ),
             const SizedBox(height: 8),
-            Row(
-              children: VinylArtworkDisplayStyle.values.map((style) {
-                final selected = style == s.vinylArtworkStyle;
-                final isLast = style == VinylArtworkDisplayStyle.values.last;
-                return Expanded(
-                  child: Padding(
-                    padding: EdgeInsets.only(right: isLast ? 0 : 10),
-                    child: InkWell(
-                      key: ValueKey('vinyl-artwork-${style.key}'),
-                      onTap: () => s.setVinylArtworkStyle(style),
-                      borderRadius: BorderRadius.circular(innerRadius),
-                      child: Container(
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(
-                          color: selected
-                              ? accent.withValues(alpha: 0.18)
-                              : Colors.white.withValues(alpha: 0.05),
-                          borderRadius: BorderRadius.circular(innerRadius),
-                          border: Border.all(
-                            color: selected ? accent : Colors.white.withValues(alpha: 0.12),
-                            width: selected ? 1.5 : 1,
+            Column(
+              children: [
+                for (var row = 0; row < 2; row++) ...[
+                  if (row > 0) const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      for (var col = 0; col < 2; col++) ...[
+                        if (col > 0) const SizedBox(width: 10),
+                        Expanded(
+                          child: _buildVinylArtworkStyleOption(
+                            style: VinylArtworkDisplayStyle.values[row * 2 + col],
+                            settings: s,
+                            accent: accent,
+                            innerRadius: innerRadius,
                           ),
                         ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                SizedBox(
-                                  width: 40,
-                                  height: 40,
-                                  child: _buildVinylArtworkStylePreview(style, s, accent),
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    style.label,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 6),
-                            Text(
-                              style.description,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: Colors.white.withValues(alpha: 0.62),
-                                fontSize: 11,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
+                      ],
+                    ],
                   ),
-                );
-              }).toList(),
+                ],
+              ],
             ),
           ],
           if (s.musicPlayerStyle == MusicPlayerStyle.spectrum) ...[
@@ -2771,6 +2727,70 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
+  Widget _buildVinylArtworkStyleOption({
+    required VinylArtworkDisplayStyle style,
+    required LauncherSettingsController settings,
+    required Color accent,
+    required double innerRadius,
+  }) {
+    final selected = style == settings.vinylArtworkStyle;
+    return InkWell(
+      key: ValueKey('vinyl-artwork-${style.key}'),
+      onTap: () => settings.setVinylArtworkStyle(style),
+      borderRadius: BorderRadius.circular(innerRadius),
+      child: Container(
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: selected
+              ? accent.withValues(alpha: 0.18)
+              : Colors.white.withValues(alpha: 0.05),
+          borderRadius: BorderRadius.circular(innerRadius),
+          border: Border.all(
+            color: selected ? accent : Colors.white.withValues(alpha: 0.12),
+            width: selected ? 1.5 : 1,
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                SizedBox(
+                  width: 40,
+                  height: 40,
+                  child: _buildVinylArtworkStylePreview(style, settings, accent),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    style.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              style.description,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: Colors.white.withValues(alpha: 0.62),
+                fontSize: 11,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildVinylArtworkStylePreview(
     VinylArtworkDisplayStyle style,
     LauncherSettingsController s,
@@ -2888,6 +2908,63 @@ class _SettingsPageState extends State<SettingsPage> {
                 decoration: BoxDecoration(
                   color: Colors.white.withValues(alpha: 0.7),
                   borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ],
+          ),
+        );
+      case VinylArtworkDisplayStyle.immersive:
+        return Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [accent.withValues(alpha: 0.95), accent.withValues(alpha: 0.38)],
+            ),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Stack(
+            children: [
+              const DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Color(0x66000000),
+                      Color(0x22000000),
+                      Color(0x99000000),
+                    ],
+                  ),
+                ),
+                child: SizedBox.expand(),
+              ),
+              Positioned(
+                left: 5,
+                right: 5,
+                bottom: 5,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      height: 2.5,
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.78),
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Container(
+                      width: 10,
+                      height: 7,
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.88),
+                        borderRadius: BorderRadius.circular(3),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],

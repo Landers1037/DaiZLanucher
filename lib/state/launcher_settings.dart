@@ -603,7 +603,8 @@ enum MusicPlayerStyle {
 enum VinylArtworkDisplayStyle {
   standard('standard', '默认封面', '左侧圆角正方形小封面，右侧展示歌名与歌手'),
   vinylDisc('vinyl_disc', '唱片封面', '在旋转唱片中心展示圆形歌曲封面图'),
-  fullscreen('fullscreen', '全屏封面', '以圆角正方形形式在播放条上方占满宽度展示歌曲封面');
+  fullscreen('fullscreen', '全屏封面', '以圆角正方形形式在播放条上方占满宽度展示歌曲封面'),
+  immersive('immersive', '沉浸式封面', '以歌曲封面铺满整个播放器卡片，歌名与播控叠在封面上');
 
   const VinylArtworkDisplayStyle(this.key, this.label, this.description);
 
