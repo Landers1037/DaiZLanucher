@@ -18,7 +18,8 @@ import kotlin.math.roundToInt
  *
  * 严格对标原厂 `CanAppRemoteManager` / `CanRemote4AppFeature` / `RemoteProtocalParse`：
  * 1. 使用官方回调注册、`initSdkCfg` 初始化，以及与原厂车辆信息页相同的 `0x90/0x41` 查询帧；
- *    查询经已绑定的 CanService 发出。启动器自己绝不打开 `/dev/ttyS*` 串口，也不发送空调、车门等控制帧；
+ *    查询经已绑定的 CanService 发出。若服务端功能对象尚未挂上协议，则重建绑定后再发查询。
+ *    启动器自己绝不打开 `/dev/ttyS*` 串口，也不发送空调、车门等控制帧；
  * 2. 先注册回调再调用 `initSdkCfg`；
  * 3. `CanRemote4AppFeature.onTransact` 在原厂服务端中固定返回 `false`，因此客户端必须忽略
  *    `IBinder.transact()` 的布尔返回值，仅依靠 `reply.readException()` 判断调用是否成功。
@@ -108,6 +109,7 @@ internal class NwdCanServiceClient(
         private const val TX_SEND_QUERY = 5
         private const val TX_GENERATE_NULL_PROTOCAL = 6
         private const val TX_GET_PROTOCAL_START_OFFSET = 7
+        private const val TX_GET_DATA_TYPE = 8
         private const val TX_ADD_AIR_CB = 9
         private const val TX_REMOVE_AIR_CB = 10
         private const val TX_ADD_DOOR_CB = 11
@@ -134,7 +136,11 @@ internal class NwdCanServiceClient(
         private const val QUERY_FRAME_LEN: Byte = 2
         private val QUERY_DATA_TYPE: Byte = 0x90.toByte()
         private val QUERY_CAR_INFO: Byte = 0x41.toByte()
+        private const val RAISE_2E_HEAD: Byte = 0x2E
         private const val DEFAULT_PROTOCAL_START_OFFSET = 3
+        private const val FEATURE_REFRESH_IDLE = 0
+        private const val FEATURE_REFRESH_FLIPPED = 1
+        private const val FEATURE_REFRESH_RESTORED = 2
         private val CAR_INFO_QUERY_SUBTYPES = intArrayOf(1, 2, 3)
 
         private const val RECONNECT_BASE_MS = 2000L
@@ -476,6 +482,9 @@ internal class NwdCanServiceClient(
     private var callbacksRegistered = false
     private var reconnectDelayMs = RECONNECT_BASE_MS
     private var serviceMissing = false
+    private var featureRefreshAttempted = false
+    private var featureRefreshPhase = FEATURE_REFRESH_IDLE
+    private var savedJoinKey = 0
 
     private val outerCallbackBinder = object : Binder() {
         init {
@@ -587,7 +596,17 @@ internal class NwdCanServiceClient(
                 return "未绑定或鉴权失败"
             }
         }
-        val offset = getProtocalStartOffset(remote)
+        val rawOffset = getProtocalStartOffset(remote)
+        if (rawOffset <= 0) {
+            val dataType = probeProtocolDataType(remote)
+            DebugLogger.w(
+                DEBUG_TAG,
+                "CanService protocol not ready offset=$rawOffset dataType=$dataType",
+            )
+            maybeRefreshFeatureBinding()
+            return "CanService协议未就绪 offset=$rawOffset"
+        }
+        val offset = rawOffset
         DebugLogger.i(DEBUG_TAG, "begin 0x41 query round offset=$offset subtypes=1,2,3")
         for (subtype in CAR_INFO_QUERY_SUBTYPES) {
             val err = sendCarInfoQuery(remote, offset, subtype)
@@ -614,7 +633,9 @@ internal class NwdCanServiceClient(
             callbacksRegistered = false
             isBound = false
             isAuthOk = false
+            featureRefreshAttempted = false
         }
+        restoreJoinKeyIfNeeded()
         workerHandler.removeCallbacks(reconnectRunnable)
         if (binderToCleanup != null) {
             if (hadCallbacks) {
@@ -703,6 +724,23 @@ internal class NwdCanServiceClient(
     }
 
     private fun onBinderConnected(service: IBinder) {
+        val refreshPhase = synchronized(stateLock) { featureRefreshPhase }
+        if (refreshPhase == FEATURE_REFRESH_FLIPPED) {
+            DebugLogger.i(DEBUG_TAG, "feature refresh rebound with flipped join, restoring join=$savedJoinKey")
+            restoreJoinKey(savedJoinKey)
+            synchronized(stateLock) {
+                featureRefreshPhase = FEATURE_REFRESH_RESTORED
+            }
+            rebindKeepingStarted("restore join after feature refresh")
+            return
+        }
+        if (refreshPhase == FEATURE_REFRESH_RESTORED) {
+            synchronized(stateLock) {
+                featureRefreshPhase = FEATURE_REFRESH_IDLE
+            }
+            DebugLogger.i(DEBUG_TAG, "feature refresh completed, join restored")
+        }
+
         synchronized(stateLock) {
             if (!started) return
             remoteBinder = service
@@ -814,12 +852,12 @@ internal class NwdCanServiceClient(
 
     private fun getProtocalStartOffset(remote: IBinder): Int {
         val (offset, err) = invokeFeatureInt(remote, TX_GET_PROTOCAL_START_OFFSET) { }
-        if (err != null || offset == null || offset < 0) {
+        if (err != null || offset == null) {
             DebugLogger.w(
                 DEBUG_TAG,
-                "getProtocalStartOffset fallback=$DEFAULT_PROTOCAL_START_OFFSET err=${err ?: "invalid:$offset"}",
+                "getProtocalStartOffset failed err=${err ?: "null"}",
             )
-            return DEFAULT_PROTOCAL_START_OFFSET
+            return -1
         }
         DebugLogger.i(DEBUG_TAG, "getProtocalStartOffset=$offset")
         return offset
@@ -831,18 +869,147 @@ internal class NwdCanServiceClient(
             data.writeByte(QUERY_DATA_TYPE)
         }
         if (genErr != null) return "generateNullProtocal失败: $genErr"
-        if (generated == null || generated.size <= offset + 1) {
-            return "generateNullProtocal返回空帧 size=${generated?.size ?: 0} offset=$offset"
+        val frame = when {
+            generated != null && generated.size > offset + 1 -> generated.copyOf()
+            else -> {
+                DebugLogger.w(
+                    DEBUG_TAG,
+                    "generateNullProtocal empty size=${generated?.size ?: 0}, fallback local Raise 2E frame",
+                )
+                buildRaise2EQueryFrame(subtype)
+            }
         }
-        val frame = generated.copyOf()
-        frame[offset] = QUERY_CAR_INFO
-        frame[offset + 1] = subtype.toByte()
+        val writeOffset = if (frame.size > offset + 1) offset else DEFAULT_PROTOCAL_START_OFFSET
+        if (frame.size <= writeOffset + 1) {
+            return "查询帧长度不足 size=${frame.size} offset=$writeOffset"
+        }
+        frame[writeOffset] = QUERY_CAR_INFO
+        frame[writeOffset + 1] = subtype.toByte()
         DebugLogger.i(
             DEBUG_TAG,
             "send 0x41 query subtype=$subtype hex=${toHex(frame)}",
         )
         return invokeFeature(remote, TX_SEND_QUERY) { it.writeByteArray(frame) }
             ?.let { "doCheckSumAndWriteData2Uart4CanBox失败: $it" }
+    }
+
+    private fun buildRaise2EQueryFrame(subtype: Int): ByteArray {
+        val payloadLen = QUERY_FRAME_LEN.toInt() and 0xFF
+        val frame = ByteArray(payloadLen + 4)
+        frame[0] = RAISE_2E_HEAD
+        frame[1] = QUERY_DATA_TYPE
+        frame[2] = QUERY_FRAME_LEN
+        frame[DEFAULT_PROTOCAL_START_OFFSET] = QUERY_CAR_INFO
+        frame[DEFAULT_PROTOCAL_START_OFFSET + 1] = subtype.toByte()
+        return frame
+    }
+
+    private fun probeProtocolDataType(remote: IBinder): Int {
+        val sample = byteArrayOf(RAISE_2E_HEAD, QUERY_DATA_TYPE, QUERY_FRAME_LEN, 0, 0, 0)
+        val (value, err) = invokeFeatureInt(remote, TX_GET_DATA_TYPE) { it.writeByteArray(sample) }
+        if (err != null || value == null) {
+            DebugLogger.w(DEBUG_TAG, "getDataType probe failed err=${err ?: "null"}")
+            return -1
+        }
+        return value
+    }
+
+    private fun maybeRefreshFeatureBinding() {
+        val alreadyAttempted = synchronized(stateLock) { featureRefreshAttempted }
+        if (alreadyAttempted) return
+        if (!canWriteJoinKey()) {
+            DebugLogger.w(DEBUG_TAG, "skip feature refresh: WRITE_SETTINGS unavailable")
+            synchronized(stateLock) { featureRefreshAttempted = true }
+            return
+        }
+        val currentJoin = readParamJoinKey()
+        val flippedJoin = if (currentJoin == 1) 0 else 1
+        if (!writeJoinKey(flippedJoin) || readParamJoinKey() != flippedJoin) {
+            DebugLogger.w(DEBUG_TAG, "skip feature refresh: join key write failed current=$currentJoin")
+            synchronized(stateLock) { featureRefreshAttempted = true }
+            restoreJoinKey(currentJoin)
+            return
+        }
+        synchronized(stateLock) {
+            featureRefreshAttempted = true
+            featureRefreshPhase = FEATURE_REFRESH_FLIPPED
+            savedJoinKey = currentJoin
+        }
+        DebugLogger.w(
+            DEBUG_TAG,
+            "refresh CanService feature join $currentJoin -> $flippedJoin",
+        )
+        rebindKeepingStarted("protocol not ready")
+    }
+
+    private fun canWriteJoinKey(): Boolean {
+        return try {
+            Settings.System.canWrite(appContext)
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun writeJoinKey(value: Int): Boolean {
+        return try {
+            Settings.System.putInt(appContext.contentResolver, SETTING_PARAM_JOIN, value)
+        } catch (t: Throwable) {
+            DebugLogger.w(DEBUG_TAG, "write join key failed: ${t.javaClass.simpleName}")
+            false
+        }
+    }
+
+    private fun restoreJoinKeyIfNeeded() {
+        val phase = synchronized(stateLock) { featureRefreshPhase }
+        if (phase == FEATURE_REFRESH_IDLE) return
+        restoreJoinKey(savedJoinKey)
+        if (phase == FEATURE_REFRESH_FLIPPED) {
+            synchronized(stateLock) {
+                featureRefreshPhase = FEATURE_REFRESH_IDLE
+            }
+        }
+    }
+
+    private fun restoreJoinKey(value: Int) {
+        if (!canWriteJoinKey()) return
+        writeJoinKey(value)
+        DebugLogger.i(DEBUG_TAG, "restore join key=$value")
+    }
+
+    private fun rebindKeepingStarted(reason: String) {
+        val binderToCleanup: IBinder?
+        val wasBoundRequested: Boolean
+        val hadCallbacks: Boolean
+        synchronized(stateLock) {
+            if (!started) return
+            binderToCleanup = remoteBinder
+            remoteBinder = null
+            wasBoundRequested = bindRequested
+            bindRequested = false
+            hadCallbacks = callbacksRegistered
+            callbacksRegistered = false
+            isBound = false
+            isAuthOk = false
+            lastError = reason
+        }
+        workerHandler.removeCallbacks(reconnectRunnable)
+        if (binderToCleanup != null) {
+            if (hadCallbacks) {
+                unregisterCallbacks(binderToCleanup)
+            }
+            try {
+                binderToCleanup.unlinkToDeath(deathRecipient, 0)
+            } catch (_: Throwable) {
+            }
+        }
+        if (wasBoundRequested) {
+            try {
+                appContext.unbindService(serviceConnection)
+            } catch (_: Throwable) {
+            }
+        }
+        notifyStateChanged()
+        workerHandler.post { bindInternal() }
     }
 
     private fun toHex(bytes: ByteArray): String {
@@ -861,6 +1028,9 @@ internal class NwdCanServiceClient(
             writeArgs(data)
             // CanRemote4AppFeature.onTransact 固定返回 false，必须忽略 transact 返回值，仅校验 reply.readException()
             remote.transact(txCode, data, reply, 0)
+            if (reply.dataSize() <= 0) {
+                return "AIDL空回复 tx=$txCode"
+            }
             reply.readException()
             null
         } catch (t: Throwable) {
@@ -882,6 +1052,9 @@ internal class NwdCanServiceClient(
             data.writeInterfaceToken(FEATURE_DESCRIPTOR)
             writeArgs(data)
             remote.transact(txCode, data, reply, 0)
+            if (reply.dataSize() <= 0) {
+                return Pair(null, "AIDL空回复 tx=$txCode")
+            }
             reply.readException()
             Pair(reply.createByteArray(), null)
         } catch (t: Throwable) {
@@ -903,6 +1076,9 @@ internal class NwdCanServiceClient(
             data.writeInterfaceToken(FEATURE_DESCRIPTOR)
             writeArgs(data)
             remote.transact(txCode, data, reply, 0)
+            if (reply.dataSize() <= 0) {
+                return Pair(null, "AIDL空回复 tx=$txCode")
+            }
             reply.readException()
             Pair(reply.readInt(), null)
         } catch (t: Throwable) {
