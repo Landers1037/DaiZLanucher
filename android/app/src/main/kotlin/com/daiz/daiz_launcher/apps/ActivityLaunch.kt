@@ -29,8 +29,14 @@ object ActivityLaunch {
         }
     }
 
+    fun isCurrentHost(activity: Activity): Boolean = host === activity
+
     fun start(context: Context, intent: Intent): Boolean {
-        val launchIntent = Intent(intent)
+        // 桌面作为 HOME 时，外部页面必须进入各自任务栈。缺少 NEW_TASK 时，
+        // WiFi 设置和其他应用会被压进桌面任务，车机上经常表现为“点了没反应”。
+        val launchIntent = Intent(intent).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+        }
         val activity = host?.takeUnless { it.isFinishing || it.isDestroyedCompat() }
         DebugLogger.i(
             TAG,
@@ -48,7 +54,6 @@ object ActivityLaunch {
             DebugLogger.w(TAG, "no usable host activity, fallback to application context")
         }
 
-        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         return try {
             context.applicationContext.startActivity(launchIntent)
             DebugLogger.i(TAG, "app context start ok: ${describeIntent(launchIntent)}")

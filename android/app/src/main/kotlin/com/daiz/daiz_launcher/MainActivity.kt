@@ -39,6 +39,31 @@ class MainActivity : AudioServiceActivity() {
         private const val REQ_PICK_GLB = 4102
         private const val REQ_RECORD_AUDIO = 4103
         private const val REQ_LOCATION_PERMISSION = 4104
+        private val liveActivities = mutableListOf<MainActivity>()
+
+        private fun registerAndFinishDuplicates(activity: MainActivity) {
+            val duplicates: List<MainActivity>
+            synchronized(liveActivities) {
+                duplicates = liveActivities.filter { other ->
+                    other !== activity && !other.isFinishing
+                }
+                liveActivities.clear()
+                liveActivities.add(activity)
+            }
+            duplicates.forEach { other ->
+                DebugLogger.w(
+                    "DaiZLaunch",
+                    "finish duplicate MainActivity taskId=${other.taskId} currentTaskId=${activity.taskId}",
+                )
+                other.finish()
+            }
+        }
+
+        private fun unregister(activity: MainActivity) {
+            synchronized(liveActivities) {
+                liveActivities.removeAll { it === activity }
+            }
+        }
     }
 
     private var car3dRenderer: Car3dRenderer? = null
@@ -61,6 +86,7 @@ class MainActivity : AudioServiceActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         DebugLogger.init(this)
+        registerAndFinishDuplicates(this)
         ActivityLaunch.attach(this)
         appLibraryManager = AppLibraryManager(this)
         wifiStatusMonitor = WifiStatusMonitor(this)
@@ -663,8 +689,14 @@ class MainActivity : AudioServiceActivity() {
     }
 
     override fun onDestroy() {
+        // 缓存 FlutterEngine 时，旧实例的 onDestroy 可能晚于新实例注册通道。
+        // 只有当前宿主销毁时才能清空共享通道，否则桌面还在，但打开应用会全部失效。
+        val releasingCurrentHost = ActivityLaunch.isCurrentHost(this)
         ActivityLaunch.detach(this)
-        CarMediaNotificationService.setStateListener(applicationContext, null)
+        unregister(this)
+        if (releasingCurrentHost) {
+            CarMediaNotificationService.setStateListener(applicationContext, null)
+        }
         if (::audioSpectrumMonitor.isInitialized) {
             audioSpectrumMonitor.release()
         }
@@ -682,9 +714,11 @@ class MainActivity : AudioServiceActivity() {
             wifiStatusMonitor.setListener(null)
             wifiStatusMonitor.stop()
         }
-        systemChannel?.setMethodCallHandler(null)
+        if (releasingCurrentHost) {
+            systemChannel?.setMethodCallHandler(null)
+            updateEventSink = null
+        }
         systemChannel = null
-        updateEventSink = null
         car3dRenderer?.dispose()
         car3dRenderer = null
         ioExecutor.shutdownNow()
