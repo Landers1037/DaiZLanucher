@@ -811,6 +811,7 @@ class LauncherSettingsController extends ChangeNotifier {
   static const _kVinylArtworkStyle = 'vinyl_artwork_style';
   static const _kShowSpectrumCover = 'show_spectrum_cover';
   static const _kSpectrumArtworkStyle = 'spectrum_artwork_style';
+  static const _kSpectrumBackgroundBlurEnabled = 'spectrum_background_blur_enabled';
   static const _kSpectrumColorMode = 'spectrum_color_mode';
   static const _kSpectrumColorPreset = 'spectrum_color_preset';
   static const _kUseCustomSpectrumColor = 'use_custom_spectrum_color';
@@ -889,6 +890,7 @@ class LauncherSettingsController extends ChangeNotifier {
   VinylArtworkDisplayStyle _vinylArtworkStyle = VinylArtworkDisplayStyle.standard;
   bool _showSpectrumCover = false;
   SpectrumArtworkDisplayStyle _spectrumArtworkStyle = SpectrumArtworkDisplayStyle.none;
+  bool _spectrumBackgroundBlurEnabled = true;
   SpectrumColorMode _spectrumColorMode = SpectrumColorMode.gradient;
   SpectrumColorPreset _spectrumColorPreset = SpectrumColorPreset.followTheme;
   bool _useCustomSpectrumColor = false;
@@ -1006,6 +1008,7 @@ class LauncherSettingsController extends ChangeNotifier {
   VinylArtworkDisplayStyle get vinylArtworkStyle => _vinylArtworkStyle;
   bool get showSpectrumCover => _spectrumArtworkStyle != SpectrumArtworkDisplayStyle.none;
   SpectrumArtworkDisplayStyle get spectrumArtworkStyle => _spectrumArtworkStyle;
+  bool get spectrumBackgroundBlurEnabled => _spectrumBackgroundBlurEnabled;
   SpectrumColorMode get spectrumColorMode =>
       _useCustomSpectrumColor ? _spectrumColorMode : _spectrumColorPreset.mode;
   SpectrumColorPreset get spectrumColorPreset => _spectrumColorPreset;
@@ -1130,6 +1133,7 @@ class LauncherSettingsController extends ChangeNotifier {
           : SpectrumArtworkDisplayStyle.none;
     }
     _showSpectrumCover = _spectrumArtworkStyle != SpectrumArtworkDisplayStyle.none;
+    _spectrumBackgroundBlurEnabled = p.getBool(_kSpectrumBackgroundBlurEnabled) ?? true;
     _spectrumColorMode = SpectrumColorMode.fromKey(p.getString(_kSpectrumColorMode));
     _spectrumColorPreset = SpectrumColorPreset.fromKey(p.getString(_kSpectrumColorPreset));
     _useCustomSpectrumColor = p.getBool(_kUseCustomSpectrumColor) ?? false;
@@ -1607,6 +1611,12 @@ class LauncherSettingsController extends ChangeNotifier {
     _showSpectrumCover = style != SpectrumArtworkDisplayStyle.none;
     await _prefs?.setString(_kSpectrumArtworkStyle, style.key);
     await _prefs?.setBool(_kShowSpectrumCover, _showSpectrumCover);
+    notifyListeners();
+  }
+
+  Future<void> setSpectrumBackgroundBlurEnabled(bool enabled) async {
+    _spectrumBackgroundBlurEnabled = enabled;
+    await _prefs?.setBool(_kSpectrumBackgroundBlurEnabled, enabled);
     notifyListeners();
   }
 

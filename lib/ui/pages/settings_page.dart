@@ -2331,6 +2331,26 @@ class _SettingsPageState extends State<SettingsPage> {
                 ],
               ],
             ),
+            const SizedBox(height: 8),
+            LauncherSwitchListTile(
+              key: const ValueKey('spectrum-background-blur-switch'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text(
+                '开启频谱背景模糊',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              subtitle: Text(
+                '全屏封面和沉浸式封面时，在频谱后方增加高斯模糊以凸显频谱；关闭后不再模糊',
+                style: TextStyle(color: Colors.white.withValues(alpha: 0.6), fontSize: 12),
+              ),
+              value: s.spectrumBackgroundBlurEnabled,
+              activeTrackColor: accent,
+              onChanged: (v) => s.setSpectrumBackgroundBlurEnabled(v),
+            ),
           ],
           const SizedBox(height: 12),
           const Divider(color: Colors.white12),

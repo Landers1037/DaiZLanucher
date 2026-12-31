@@ -1204,27 +1204,29 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
     required double radius,
     required double height,
   }) {
+    final overlay = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      child: MusicSpectrumBar(
+        isPlaying: isPlaying,
+        isVisible: widget.isVisible,
+        colorMode: settings.spectrumColorMode,
+        primaryColor: settings.spectrumPrimaryColor,
+        secondaryColor: settings.spectrumSecondaryColor,
+        performanceTier: settings.performanceTier,
+        spectrumStream: _spectrumStream,
+        height: height,
+      ),
+    );
+
     return ClipRRect(
       key: const ValueKey('spectrum-blur-overlay'),
       borderRadius: BorderRadius.circular(radius),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-        child: Container(
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          color: Colors.black.withValues(alpha: 0.32),
-          child: MusicSpectrumBar(
-            isPlaying: isPlaying,
-            isVisible: widget.isVisible,
-            colorMode: settings.spectrumColorMode,
-            primaryColor: settings.spectrumPrimaryColor,
-            secondaryColor: settings.spectrumSecondaryColor,
-            performanceTier: settings.performanceTier,
-            spectrumStream: _spectrumStream,
-            height: height,
-          ),
-        ),
-      ),
+      child: settings.spectrumBackgroundBlurEnabled
+          ? BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+              child: overlay,
+            )
+          : overlay,
     );
   }
 

@@ -96,6 +96,7 @@ void main() {
       expect(controller.vinylArtworkStyle, VinylArtworkDisplayStyle.standard);
       expect(controller.showSpectrumCover, isFalse);
       expect(controller.spectrumArtworkStyle, SpectrumArtworkDisplayStyle.none);
+      expect(controller.spectrumBackgroundBlurEnabled, isTrue);
       expect(controller.spectrumColorPreset, SpectrumColorPreset.followTheme);
       expect(controller.useCustomSpectrumColor, isFalse);
       expect(controller.spectrumColorMode, SpectrumColorMode.gradient);
@@ -136,6 +137,7 @@ void main() {
       await controller.setMusicPlayerStyle(MusicPlayerStyle.spectrum);
       await controller.setVinylArtworkStyle(VinylArtworkDisplayStyle.fullscreen);
       await controller.setSpectrumArtworkStyle(SpectrumArtworkDisplayStyle.standard);
+      await controller.setSpectrumBackgroundBlurEnabled(false);
       await controller.setSpectrumColorPreset(SpectrumColorPreset.neonCyanPurple);
       await controller.setMusicSource(MusicSource.builtin);
       await controller.setLxDownloadProxy(LxDownloadProxy.ghpCi);
@@ -194,6 +196,7 @@ void main() {
       expect(immersiveReloaded.vinylArtworkStyle, VinylArtworkDisplayStyle.immersive);
       expect(reloaded.showSpectrumCover, isTrue);
       expect(reloaded.spectrumArtworkStyle, SpectrumArtworkDisplayStyle.standard);
+      expect(reloaded.spectrumBackgroundBlurEnabled, isFalse);
       expect(reloaded.spectrumColorPreset, SpectrumColorPreset.neonCyanPurple);
       expect(reloaded.useCustomSpectrumColor, isFalse);
       expect(reloaded.spectrumColorMode, SpectrumColorMode.gradient);
@@ -2612,6 +2615,20 @@ void main() {
       expect(fullscreenSpectrumRect.bottom, lessThanOrEqualTo(fullscreenCoverRect.bottom + 1));
       expect(fullscreenSpectrumRect.top, greaterThanOrEqualTo(fullscreenCoverRect.top - 1));
 
+      // 关闭频谱背景模糊后，频谱仍叠在封面上但不再使用 BackdropFilter
+      await controller.setSpectrumBackgroundBlurEnabled(false);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const ValueKey('spectrum-blur-overlay')), findsOneWidget);
+      expect(
+        find.ancestor(
+          of: find.byKey(const ValueKey('music-spectrum-bar')),
+          matching: find.byType(BackdropFilter),
+        ),
+        findsNothing,
+      );
+      await controller.setSpectrumBackgroundBlurEnabled(true);
+      await tester.pump(const Duration(milliseconds: 100));
+
       // 沉浸式封面：封面铺满播放器，频谱叠在封面上并带模糊
       await controller.setSpectrumArtworkStyle(SpectrumArtworkDisplayStyle.immersive);
       await tester.pump(const Duration(milliseconds: 100));
@@ -2720,6 +2737,17 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('spectrum-artwork-immersive')));
       await tester.pump(const Duration(milliseconds: 100));
       expect(controller.spectrumArtworkStyle, SpectrumArtworkDisplayStyle.immersive);
+
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('spectrum-background-blur-switch')),
+        200,
+        scrollable: settingsPageScrollable(),
+      );
+      await tester.ensureVisible(find.byKey(const ValueKey('spectrum-background-blur-switch')));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.byKey(const ValueKey('spectrum-background-blur-switch')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.spectrumBackgroundBlurEnabled, isFalse);
       expect(tester.takeException(), isNull);
     });
 
