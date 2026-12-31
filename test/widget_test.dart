@@ -95,6 +95,7 @@ void main() {
       expect(controller.musicPlayerStyle, MusicPlayerStyle.vinyl);
       expect(controller.vinylArtworkStyle, VinylArtworkDisplayStyle.standard);
       expect(controller.showSpectrumCover, isFalse);
+      expect(controller.spectrumArtworkStyle, SpectrumArtworkDisplayStyle.none);
       expect(controller.spectrumColorPreset, SpectrumColorPreset.followTheme);
       expect(controller.useCustomSpectrumColor, isFalse);
       expect(controller.spectrumColorMode, SpectrumColorMode.gradient);
@@ -134,7 +135,7 @@ void main() {
       await controller.setTurntableColorPreset(VinylTurntablePreset.obsidianBlack);
       await controller.setMusicPlayerStyle(MusicPlayerStyle.spectrum);
       await controller.setVinylArtworkStyle(VinylArtworkDisplayStyle.fullscreen);
-      await controller.setShowSpectrumCover(true);
+      await controller.setSpectrumArtworkStyle(SpectrumArtworkDisplayStyle.standard);
       await controller.setSpectrumColorPreset(SpectrumColorPreset.neonCyanPurple);
       await controller.setMusicSource(MusicSource.builtin);
       await controller.setLxDownloadProxy(LxDownloadProxy.ghpCi);
@@ -192,6 +193,7 @@ void main() {
       await immersiveReloaded.load();
       expect(immersiveReloaded.vinylArtworkStyle, VinylArtworkDisplayStyle.immersive);
       expect(reloaded.showSpectrumCover, isTrue);
+      expect(reloaded.spectrumArtworkStyle, SpectrumArtworkDisplayStyle.standard);
       expect(reloaded.spectrumColorPreset, SpectrumColorPreset.neonCyanPurple);
       expect(reloaded.useCustomSpectrumColor, isFalse);
       expect(reloaded.spectrumColorMode, SpectrumColorMode.gradient);
@@ -2515,7 +2517,17 @@ void main() {
       );
     });
 
-    testWidgets('spectrum cover switch controls artwork above track title and hides when empty',
+    test('migrates legacy spectrum cover switch to default artwork style', () async {
+      SharedPreferences.setMockInitialValues({
+        'show_spectrum_cover': true,
+      });
+      final controller = LauncherSettingsController();
+      await controller.load();
+      expect(controller.spectrumArtworkStyle, SpectrumArtworkDisplayStyle.standard);
+      expect(controller.showSpectrumCover, isTrue);
+    });
+
+    testWidgets('spectrum artwork styles control cover layout, overlay blur, and fallback',
         (tester) async {
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
@@ -2563,25 +2575,72 @@ void main() {
       await tester.pumpWidget(DaiZLauncherApp(settings: controller));
       await tester.pump(const Duration(milliseconds: 100));
 
-      // 默认关闭频谱封面时不显示
+      // 默认无封面时不显示
       expect(find.byKey(const ValueKey('spectrum-artwork-thumb')), findsNothing);
+      expect(find.byKey(const ValueKey('spectrum-fullscreen-artwork-container')), findsNothing);
+      expect(find.byKey(const ValueKey('immersive-artwork-backdrop')), findsNothing);
 
-      // 开启频谱封面后在歌名上方靠左显示
-      await controller.setShowSpectrumCover(true);
+      // 默认封面：小封面在歌名左侧
+      await controller.setSpectrumArtworkStyle(SpectrumArtworkDisplayStyle.standard);
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.byKey(const ValueKey('spectrum-artwork-thumb')), findsOneWidget);
 
       final thumbRect = tester.getRect(find.byKey(const ValueKey('spectrum-artwork-thumb')));
       final titleRect = tester.getRect(find.text('晴天'));
-      expect(thumbRect.bottom, lessThanOrEqualTo(titleRect.top));
-      expect((thumbRect.left - titleRect.left).abs(), lessThan(2.0));
+      expect(thumbRect.right, lessThanOrEqualTo(titleRect.left));
+      expect(thumbRect.center.dy, closeTo(titleRect.center.dy, 28));
 
-      // 无封面时不占位
+      // 全屏封面：封面在控制器上方，频谱叠在封面底部并带模糊
+      await controller.setSpectrumArtworkStyle(SpectrumArtworkDisplayStyle.fullscreen);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const ValueKey('spectrum-fullscreen-artwork-container')), findsOneWidget);
+      expect(find.byKey(const ValueKey('spectrum-artwork-thumb')), findsNothing);
+      expect(find.byKey(const ValueKey('spectrum-blur-overlay')), findsOneWidget);
+      expect(
+        find.ancestor(
+          of: find.byKey(const ValueKey('music-spectrum-bar')),
+          matching: find.byType(BackdropFilter),
+        ),
+        findsOneWidget,
+      );
+      final fullscreenCoverRect =
+          tester.getRect(find.byKey(const ValueKey('spectrum-fullscreen-artwork-container')));
+      final fullscreenTitleRect = tester.getRect(find.text('晴天'));
+      final fullscreenSpectrumRect =
+          tester.getRect(find.byKey(const ValueKey('music-spectrum-bar')));
+      expect(fullscreenCoverRect.bottom, lessThanOrEqualTo(fullscreenTitleRect.top + 1));
+      expect(fullscreenSpectrumRect.bottom, lessThanOrEqualTo(fullscreenCoverRect.bottom + 1));
+      expect(fullscreenSpectrumRect.top, greaterThanOrEqualTo(fullscreenCoverRect.top - 1));
+
+      // 沉浸式封面：封面铺满播放器，频谱叠在封面上并带模糊
+      await controller.setSpectrumArtworkStyle(SpectrumArtworkDisplayStyle.immersive);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const ValueKey('immersive-artwork-backdrop')), findsOneWidget);
+      expect(find.byKey(const ValueKey('spectrum-fullscreen-artwork-container')), findsNothing);
+      expect(find.byKey(const ValueKey('spectrum-blur-overlay')), findsOneWidget);
+      expect(
+        find.ancestor(
+          of: find.byKey(const ValueKey('dashboard-play-pause-button')),
+          matching: find.byType(BackdropFilter),
+        ),
+        findsOneWidget,
+      );
+
+      // 无歌曲封面时全屏/沉浸式回退默认封面
       payload = <String, Object?>{...payload, 'artworkBase64': null};
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
-      expect(find.byKey(const ValueKey('spectrum-artwork-thumb')), findsNothing);
+      expect(find.byKey(const ValueKey('immersive-artwork-backdrop')), findsNothing);
+      expect(find.byKey(const ValueKey('spectrum-fullscreen-artwork-container')), findsNothing);
+      expect(find.byKey(const ValueKey('spectrum-artwork-thumb')), findsOneWidget);
+      expect(find.byKey(const ValueKey('vinyl-turntable-cover')), findsOneWidget);
+      expect(find.byKey(const ValueKey('spectrum-blur-overlay')), findsNothing);
+
+      await controller.setSpectrumArtworkStyle(SpectrumArtworkDisplayStyle.fullscreen);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const ValueKey('spectrum-fullscreen-artwork-container')), findsNothing);
+      expect(find.byKey(const ValueKey('spectrum-artwork-thumb')), findsOneWidget);
 
       // 800x400 紧凑屏幕有封面也不溢出
       payload = <String, Object?>{...payload, 'artworkBase64': tinyPngBase64};
@@ -2591,9 +2650,14 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.text('晴天'), findsOneWidget);
       expect(tester.takeException(), isNull);
+
+      await controller.setSpectrumArtworkStyle(SpectrumArtworkDisplayStyle.immersive);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const ValueKey('immersive-artwork-backdrop')), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
 
-    testWidgets('settings configures vinyl artwork display styles and spectrum cover switch',
+    testWidgets('settings configures vinyl artwork display styles and spectrum artwork styles',
         (tester) async {
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
@@ -2637,15 +2701,25 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
 
       await tester.scrollUntilVisible(
-        find.byKey(const ValueKey('spectrum-cover-switch')),
+        find.byKey(const ValueKey('spectrum-artwork-standard')),
         200,
         scrollable: settingsPageScrollable(),
       );
-      await tester.ensureVisible(find.byKey(const ValueKey('spectrum-cover-switch')));
+      await tester.ensureVisible(find.byKey(const ValueKey('spectrum-artwork-standard')));
       await tester.pump(const Duration(milliseconds: 100));
-      await tester.tap(find.byKey(const ValueKey('spectrum-cover-switch')));
+      await tester.tap(find.byKey(const ValueKey('spectrum-artwork-standard')));
       await tester.pump(const Duration(milliseconds: 100));
-      expect(controller.showSpectrumCover, isTrue);
+      expect(controller.spectrumArtworkStyle, SpectrumArtworkDisplayStyle.standard);
+
+      await tester.tap(find.byKey(const ValueKey('spectrum-artwork-fullscreen')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.spectrumArtworkStyle, SpectrumArtworkDisplayStyle.fullscreen);
+
+      await tester.ensureVisible(find.byKey(const ValueKey('spectrum-artwork-immersive')));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(find.byKey(const ValueKey('spectrum-artwork-immersive')));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(controller.spectrumArtworkStyle, SpectrumArtworkDisplayStyle.immersive);
       expect(tester.takeException(), isNull);
     });
 

@@ -761,9 +761,22 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
     final durationLabel = hasDuration ? _formatDuration(_media.durationMs) : '--:--';
     final forceDefault = settings.artworkFetchSource == MediaArtworkSource.defaultOnly;
     final hasArtwork = !forceDefault && _media.artworkBytes != null;
-    final usingImmersiveArtwork = settings.musicPlayerStyle == MusicPlayerStyle.vinyl &&
+    final usingVinylImmersiveArtwork = settings.musicPlayerStyle == MusicPlayerStyle.vinyl &&
         hasArtwork &&
         settings.vinylArtworkStyle == VinylArtworkDisplayStyle.immersive;
+    final usingSpectrumImmersiveArtwork =
+        settings.musicPlayerStyle == MusicPlayerStyle.spectrum &&
+            hasArtwork &&
+            settings.spectrumArtworkStyle == SpectrumArtworkDisplayStyle.immersive;
+    final usingSpectrumFullscreenArtwork =
+        settings.musicPlayerStyle == MusicPlayerStyle.spectrum &&
+            hasArtwork &&
+            settings.spectrumArtworkStyle == SpectrumArtworkDisplayStyle.fullscreen;
+    final usingImmersiveArtwork =
+        usingVinylImmersiveArtwork || usingSpectrumImmersiveArtwork;
+    final spectrumHeight = MediaQuery.sizeOf(context).height < 480
+        ? 28.0
+        : (_media.hasPermission ? 42.0 : 32.0);
 
     Widget buildPlayerBody({required bool compact}) {
       return Column(
@@ -870,19 +883,26 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
                 : _buildMediaCenterSection(settings, accent, radius),
           ),
 
-          if (settings.musicPlayerStyle == MusicPlayerStyle.spectrum) ...[
-            MusicSpectrumBar(
-              isPlaying: isPlaying,
-              isVisible: widget.isVisible,
-              colorMode: settings.spectrumColorMode,
-              primaryColor: settings.spectrumPrimaryColor,
-              secondaryColor: settings.spectrumSecondaryColor,
-              performanceTier: settings.performanceTier,
-              spectrumStream: _spectrumStream,
-              height: MediaQuery.sizeOf(context).height < 480
-                  ? 28
-                  : (_media.hasPermission ? 42 : 32),
-            ),
+          if (settings.musicPlayerStyle == MusicPlayerStyle.spectrum &&
+              !usingSpectrumFullscreenArtwork) ...[
+            if (usingSpectrumImmersiveArtwork)
+              _buildBlurredSpectrumOverlay(
+                settings: settings,
+                isPlaying: isPlaying,
+                radius: radius,
+                height: spectrumHeight,
+              )
+            else
+              MusicSpectrumBar(
+                isPlaying: isPlaying,
+                isVisible: widget.isVisible,
+                colorMode: settings.spectrumColorMode,
+                primaryColor: settings.spectrumPrimaryColor,
+                secondaryColor: settings.spectrumSecondaryColor,
+                performanceTier: settings.performanceTier,
+                spectrumStream: _spectrumStream,
+                height: spectrumHeight,
+              ),
             const SizedBox(height: 8),
           ],
 
@@ -1045,45 +1065,76 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
   ) {
     final forceDefault = settings.artworkFetchSource == MediaArtworkSource.defaultOnly;
     final hasArtwork = !forceDefault && _media.artworkBytes != null;
-    final showCover = settings.showSpectrumCover && hasArtwork;
+    final style = settings.spectrumArtworkStyle;
+    final usingImmersiveArtwork =
+        hasArtwork && style == SpectrumArtworkDisplayStyle.immersive;
+    final usingFullscreenArtwork =
+        hasArtwork && style == SpectrumArtworkDisplayStyle.fullscreen;
+    final showSideCover = style != SpectrumArtworkDisplayStyle.none;
+    final spectrumHeight = MediaQuery.sizeOf(context).height < 480
+        ? 28.0
+        : (_media.hasPermission ? 42.0 : 32.0);
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        if (showCover && constraints.maxHeight >= 132 && constraints.maxWidth >= 140) {
-          final thumbSize = (constraints.maxHeight - 86)
-              .clamp(54.0, 112.0)
-              .clamp(54.0, constraints.maxWidth * 0.42);
-          return Align(
-            alignment: Alignment.centerLeft,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  key: const ValueKey('spectrum-artwork-thumb'),
-                  width: thumbSize,
-                  height: thumbSize,
+        if (usingImmersiveArtwork) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Spacer(),
+              _buildTrackInfoColumn(accent),
+              const SizedBox(height: 6),
+            ],
+          );
+        }
+
+        if (usingFullscreenArtwork) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(height: constraints.maxHeight < 180 ? 4 : 8),
+              Expanded(
+                child: Container(
+                  key: const ValueKey('spectrum-fullscreen-artwork-container'),
+                  width: double.infinity,
                   decoration: BoxDecoration(
                     color: Colors.white.withValues(alpha: 0.08),
                     borderRadius: BorderRadius.circular(radius),
                     border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
                   ),
                   clipBehavior: Clip.antiAlias,
-                  child: Image.memory(
-                    _media.artworkBytes!,
-                    fit: BoxFit.cover,
-                    gaplessPlayback: true,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Image.memory(
+                        _media.artworkBytes!,
+                        fit: BoxFit.cover,
+                        gaplessPlayback: true,
+                      ),
+                      Positioned(
+                        left: 8,
+                        right: 8,
+                        bottom: 8,
+                        child: _buildBlurredSpectrumOverlay(
+                          settings: settings,
+                          isPlaying: _effectiveIsPlaying,
+                          radius: radius,
+                          height: spectrumHeight,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                const SizedBox(height: 10),
-                _buildTrackInfoColumn(accent),
-              ],
-            ),
+              ),
+              const SizedBox(height: 12),
+              _buildTrackInfoColumn(accent),
+              const SizedBox(height: 6),
+            ],
           );
         }
 
         final showCompactRowThumb =
-            showCover && constraints.maxHeight >= 68 && constraints.maxWidth >= 220;
+            showSideCover && constraints.maxHeight >= 56 && constraints.maxWidth >= 180;
         final compactThumbSize = showCompactRowThumb
             ? (constraints.maxHeight - 8).clamp(44.0, 84.0).clamp(44.0, constraints.maxWidth * 0.28)
             : 0.0;
@@ -1102,11 +1153,7 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
                     border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
                   ),
                   clipBehavior: Clip.antiAlias,
-                  child: Image.memory(
-                    _media.artworkBytes!,
-                    fit: BoxFit.cover,
-                    gaplessPlayback: true,
-                  ),
+                  child: _buildSpectrumArtworkContent(settings, accent, radius),
                 ),
                 const SizedBox(width: 14),
               ],
@@ -1117,6 +1164,67 @@ class _DashboardPageState extends State<DashboardPage> with WidgetsBindingObserv
           ),
         );
       },
+    );
+  }
+
+  Widget _buildSpectrumArtworkContent(
+    LauncherSettingsController settings,
+    Color accent,
+    double radius,
+  ) {
+    final forceDefault = settings.artworkFetchSource == MediaArtworkSource.defaultOnly;
+    if (!forceDefault && _media.artworkBytes != null) {
+      return Image.memory(
+        _media.artworkBytes!,
+        fit: BoxFit.cover,
+        gaplessPlayback: true,
+      );
+    }
+    if (settings.defaultArtworkStyle == DefaultArtworkStyle.vinylTurntable) {
+      return VinylTurntableCover(
+        accent: accent,
+        isPlaying: _effectiveIsPlaying,
+        isVisible: widget.isVisible,
+        cornerRadius: radius,
+        discColor: settings.turntableDiscColor,
+        baseColor: settings.turntableBaseColor,
+      );
+    }
+    return Icon(
+      Icons.album_rounded,
+      key: const ValueKey('classic-artwork-icon'),
+      size: _media.hasPermission ? 46 : 38,
+      color: accent.withValues(alpha: 0.75),
+    );
+  }
+
+  Widget _buildBlurredSpectrumOverlay({
+    required LauncherSettingsController settings,
+    required bool isPlaying,
+    required double radius,
+    required double height,
+  }) {
+    return ClipRRect(
+      key: const ValueKey('spectrum-blur-overlay'),
+      borderRadius: BorderRadius.circular(radius),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          color: Colors.black.withValues(alpha: 0.32),
+          child: MusicSpectrumBar(
+            isPlaying: isPlaying,
+            isVisible: widget.isVisible,
+            colorMode: settings.spectrumColorMode,
+            primaryColor: settings.spectrumPrimaryColor,
+            secondaryColor: settings.spectrumSecondaryColor,
+            performanceTier: settings.performanceTier,
+            spectrumStream: _spectrumStream,
+            height: height,
+          ),
+        ),
+      ),
     );
   }
 

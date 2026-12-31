@@ -620,6 +620,26 @@ enum VinylArtworkDisplayStyle {
   }
 }
 
+enum SpectrumArtworkDisplayStyle {
+  none('none', '无封面', '不展示封面，仅显示歌名与歌手'),
+  standard('standard', '默认封面', '左侧圆角正方形小封面，右侧展示歌名与歌手'),
+  fullscreen('fullscreen', '全屏封面', '在控制器上方满宽展示歌曲封面，频谱叠在封面底部'),
+  immersive('immersive', '沉浸式封面', '以歌曲封面铺满整个播放器卡片，频谱叠在封面上');
+
+  const SpectrumArtworkDisplayStyle(this.key, this.label, this.description);
+
+  final String key;
+  final String label;
+  final String description;
+
+  static SpectrumArtworkDisplayStyle fromKey(String? key) {
+    return SpectrumArtworkDisplayStyle.values.firstWhere(
+      (e) => e.key == key,
+      orElse: () => SpectrumArtworkDisplayStyle.none,
+    );
+  }
+}
+
 enum SpectrumColorMode {
   solid('solid', '纯色'),
   gradient('gradient', '渐变色');
@@ -790,6 +810,7 @@ class LauncherSettingsController extends ChangeNotifier {
   static const _kMusicPlayerStyle = 'music_player_style';
   static const _kVinylArtworkStyle = 'vinyl_artwork_style';
   static const _kShowSpectrumCover = 'show_spectrum_cover';
+  static const _kSpectrumArtworkStyle = 'spectrum_artwork_style';
   static const _kSpectrumColorMode = 'spectrum_color_mode';
   static const _kSpectrumColorPreset = 'spectrum_color_preset';
   static const _kUseCustomSpectrumColor = 'use_custom_spectrum_color';
@@ -867,6 +888,7 @@ class LauncherSettingsController extends ChangeNotifier {
   MusicPlayerStyle _musicPlayerStyle = MusicPlayerStyle.vinyl;
   VinylArtworkDisplayStyle _vinylArtworkStyle = VinylArtworkDisplayStyle.standard;
   bool _showSpectrumCover = false;
+  SpectrumArtworkDisplayStyle _spectrumArtworkStyle = SpectrumArtworkDisplayStyle.none;
   SpectrumColorMode _spectrumColorMode = SpectrumColorMode.gradient;
   SpectrumColorPreset _spectrumColorPreset = SpectrumColorPreset.followTheme;
   bool _useCustomSpectrumColor = false;
@@ -982,7 +1004,8 @@ class LauncherSettingsController extends ChangeNotifier {
   LxDownloadProxy get lxDownloadProxy => _lxDownloadProxy;
   MusicPlayerStyle get musicPlayerStyle => _musicPlayerStyle;
   VinylArtworkDisplayStyle get vinylArtworkStyle => _vinylArtworkStyle;
-  bool get showSpectrumCover => _showSpectrumCover;
+  bool get showSpectrumCover => _spectrumArtworkStyle != SpectrumArtworkDisplayStyle.none;
+  SpectrumArtworkDisplayStyle get spectrumArtworkStyle => _spectrumArtworkStyle;
   SpectrumColorMode get spectrumColorMode =>
       _useCustomSpectrumColor ? _spectrumColorMode : _spectrumColorPreset.mode;
   SpectrumColorPreset get spectrumColorPreset => _spectrumColorPreset;
@@ -1098,6 +1121,15 @@ class LauncherSettingsController extends ChangeNotifier {
     _musicPlayerStyle = MusicPlayerStyle.fromKey(p.getString(_kMusicPlayerStyle));
     _vinylArtworkStyle = VinylArtworkDisplayStyle.fromKey(p.getString(_kVinylArtworkStyle));
     _showSpectrumCover = p.getBool(_kShowSpectrumCover) ?? false;
+    final rawSpectrumArtworkStyle = p.getString(_kSpectrumArtworkStyle);
+    if (rawSpectrumArtworkStyle != null && rawSpectrumArtworkStyle.isNotEmpty) {
+      _spectrumArtworkStyle = SpectrumArtworkDisplayStyle.fromKey(rawSpectrumArtworkStyle);
+    } else {
+      _spectrumArtworkStyle = _showSpectrumCover
+          ? SpectrumArtworkDisplayStyle.standard
+          : SpectrumArtworkDisplayStyle.none;
+    }
+    _showSpectrumCover = _spectrumArtworkStyle != SpectrumArtworkDisplayStyle.none;
     _spectrumColorMode = SpectrumColorMode.fromKey(p.getString(_kSpectrumColorMode));
     _spectrumColorPreset = SpectrumColorPreset.fromKey(p.getString(_kSpectrumColorPreset));
     _useCustomSpectrumColor = p.getBool(_kUseCustomSpectrumColor) ?? false;
@@ -1565,8 +1597,16 @@ class LauncherSettingsController extends ChangeNotifier {
   }
 
   Future<void> setShowSpectrumCover(bool show) async {
-    _showSpectrumCover = show;
-    await _prefs?.setBool(_kShowSpectrumCover, show);
+    await setSpectrumArtworkStyle(
+      show ? SpectrumArtworkDisplayStyle.standard : SpectrumArtworkDisplayStyle.none,
+    );
+  }
+
+  Future<void> setSpectrumArtworkStyle(SpectrumArtworkDisplayStyle style) async {
+    _spectrumArtworkStyle = style;
+    _showSpectrumCover = style != SpectrumArtworkDisplayStyle.none;
+    await _prefs?.setString(_kSpectrumArtworkStyle, style.key);
+    await _prefs?.setBool(_kShowSpectrumCover, _showSpectrumCover);
     notifyListeners();
   }
 

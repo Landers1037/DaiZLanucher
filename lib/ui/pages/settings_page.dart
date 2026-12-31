@@ -2298,25 +2298,38 @@ class _SettingsPageState extends State<SettingsPage> {
                 ],
               ),
             ),
+            const SizedBox(height: 12),
+            const Text(
+              '频谱封面样式',
+              style: TextStyle(color: Colors.white, fontSize: 13.5, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '切换频谱播放器的封面展示样式；未抓到封面时，除「无封面」外回退下方默认封面',
+              style: TextStyle(color: Colors.white.withValues(alpha: 0.58), fontSize: 12),
+            ),
             const SizedBox(height: 8),
-            LauncherSwitchListTile(
-              key: const ValueKey('spectrum-cover-switch'),
-              contentPadding: EdgeInsets.zero,
-              title: const Text(
-                '频谱封面',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              subtitle: Text(
-                '开启后在频谱与歌名上方靠左位置展示当前歌曲封面图，无封面时不占位',
-                style: TextStyle(color: Colors.white.withValues(alpha: 0.6), fontSize: 12),
-              ),
-              value: s.showSpectrumCover,
-              activeTrackColor: accent,
-              onChanged: (v) => s.setShowSpectrumCover(v),
+            Column(
+              children: [
+                for (var row = 0; row < 2; row++) ...[
+                  if (row > 0) const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      for (var col = 0; col < 2; col++) ...[
+                        if (col > 0) const SizedBox(width: 10),
+                        Expanded(
+                          child: _buildSpectrumArtworkStyleOption(
+                            style: SpectrumArtworkDisplayStyle.values[row * 2 + col],
+                            settings: s,
+                            accent: accent,
+                            innerRadius: innerRadius,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+              ],
             ),
           ],
           const SizedBox(height: 12),
@@ -2789,6 +2802,278 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
       ),
     );
+  }
+
+  Widget _buildSpectrumArtworkStyleOption({
+    required SpectrumArtworkDisplayStyle style,
+    required LauncherSettingsController settings,
+    required Color accent,
+    required double innerRadius,
+  }) {
+    final selected = style == settings.spectrumArtworkStyle;
+    return InkWell(
+      key: ValueKey('spectrum-artwork-${style.key}'),
+      onTap: () => settings.setSpectrumArtworkStyle(style),
+      borderRadius: BorderRadius.circular(innerRadius),
+      child: Container(
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: selected
+              ? accent.withValues(alpha: 0.18)
+              : Colors.white.withValues(alpha: 0.05),
+          borderRadius: BorderRadius.circular(innerRadius),
+          border: Border.all(
+            color: selected ? accent : Colors.white.withValues(alpha: 0.12),
+            width: selected ? 1.5 : 1,
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                SizedBox(
+                  width: 40,
+                  height: 40,
+                  child: _buildSpectrumArtworkStylePreview(style, accent),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    style.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              style.description,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: Colors.white.withValues(alpha: 0.62),
+                fontSize: 11,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSpectrumArtworkStylePreview(
+    SpectrumArtworkDisplayStyle style,
+    Color accent,
+  ) {
+    switch (style) {
+      case SpectrumArtworkDisplayStyle.none:
+        return Container(
+          padding: const EdgeInsets.all(6),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                height: 3.5,
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.8),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              const SizedBox(height: 4),
+              Container(
+                height: 2.5,
+                width: 16,
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.45),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ],
+          ),
+        );
+      case SpectrumArtworkDisplayStyle.standard:
+        return Container(
+          padding: const EdgeInsets.all(5),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 14,
+                height: 14,
+                decoration: BoxDecoration(
+                  color: accent.withValues(alpha: 0.85),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: const Icon(Icons.music_note_rounded, size: 10, color: Colors.black87),
+              ),
+              const SizedBox(width: 4),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      height: 3.5,
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.8),
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Container(
+                      height: 2.5,
+                      width: 10,
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.45),
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      case SpectrumArtworkDisplayStyle.fullscreen:
+        return Container(
+          padding: const EdgeInsets.all(4),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+          ),
+          child: Column(
+            children: [
+              Expanded(
+                child: Container(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [accent.withValues(alpha: 0.9), accent.withValues(alpha: 0.45)],
+                    ),
+                    borderRadius: BorderRadius.circular(5),
+                  ),
+                  alignment: Alignment.bottomCenter,
+                  padding: const EdgeInsets.fromLTRB(3, 0, 3, 3),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      for (final h in const [6.0, 10.0, 7.0, 12.0, 8.0])
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 0.6),
+                            child: Container(
+                              height: h,
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.82),
+                                borderRadius: BorderRadius.circular(1),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 3),
+              Container(
+                height: 2.5,
+                width: 24,
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.7),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ],
+          ),
+        );
+      case SpectrumArtworkDisplayStyle.immersive:
+        return Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [accent.withValues(alpha: 0.95), accent.withValues(alpha: 0.38)],
+            ),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Stack(
+            children: [
+              const DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Color(0x66000000),
+                      Color(0x22000000),
+                      Color(0x99000000),
+                    ],
+                  ),
+                ),
+                child: SizedBox.expand(),
+              ),
+              Positioned(
+                left: 5,
+                right: 5,
+                bottom: 5,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        for (final h in const [5.0, 8.0, 6.0, 9.0, 7.0])
+                          Expanded(
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 0.6),
+                              child: Container(
+                                height: h,
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(alpha: 0.82),
+                                  borderRadius: BorderRadius.circular(1),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 3),
+                    Container(
+                      width: 10,
+                      height: 7,
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.88),
+                        borderRadius: BorderRadius.circular(3),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+    }
   }
 
   Widget _buildVinylArtworkStylePreview(
