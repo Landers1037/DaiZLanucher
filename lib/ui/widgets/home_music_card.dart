@@ -12,7 +12,7 @@ import 'package:daiz_launcher/ui/widgets/launcher_ui.dart';
 import 'package:daiz_launcher/ui/widgets/music_spectrum_bar.dart';
 import 'package:daiz_launcher/ui/widgets/vinyl_turntable_cover.dart';
 
-/// 主页横条形音乐卡片：左侧缩小正方形唱片/频谱，右侧歌名作者与播控。
+/// 主页横条形音乐卡片：左侧缩小正方形封面/频谱，右侧歌名作者与播控。
 class HomeMusicCard extends StatefulWidget {
   const HomeMusicCard({
     super.key,
@@ -57,10 +57,12 @@ class _HomeMusicCardState extends State<HomeMusicCard> with WidgetsBindingObserv
     return _media.isPlaying;
   }
 
-  bool get _shouldCaptureSpectrum =>
-      widget.isVisible &&
+  bool get _showHomeSpectrum =>
       widget.settings.musicPlayerStyle == MusicPlayerStyle.spectrum &&
-      _effectiveIsPlaying;
+      widget.settings.spectrumArtworkStyle == SpectrumArtworkDisplayStyle.none;
+
+  bool get _shouldCaptureSpectrum =>
+      widget.isVisible && _showHomeSpectrum && _effectiveIsPlaying;
 
   @override
   void initState() {
@@ -494,7 +496,7 @@ class _HomeMusicCardState extends State<HomeMusicCard> with WidgetsBindingObserv
     double innerRadius,
     double size,
   ) {
-    final child = settings.musicPlayerStyle == MusicPlayerStyle.spectrum
+    final child = _showHomeSpectrum
         ? Padding(
             padding: const EdgeInsets.fromLTRB(6, 12, 6, 10),
             child: MusicSpectrumBar(

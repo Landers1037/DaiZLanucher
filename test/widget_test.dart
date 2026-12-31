@@ -2966,6 +2966,33 @@ void main() {
         findsNothing,
       );
 
+      await controller.setSpectrumArtworkStyle(SpectrumArtworkDisplayStyle.standard);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('home-music-card')),
+          matching: find.byKey(const ValueKey('music-spectrum-bar')),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('home-music-card')),
+          matching: find.byKey(const ValueKey('vinyl-turntable-cover')),
+        ),
+        findsOneWidget,
+      );
+
+      await controller.setSpectrumArtworkStyle(SpectrumArtworkDisplayStyle.none);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('home-music-card')),
+          matching: find.byKey(const ValueKey('music-spectrum-bar')),
+        ),
+        findsOneWidget,
+      );
+
       await tester.tap(find.byKey(const ValueKey('dock-tab-settings')));
       await tester.pump(const Duration(milliseconds: 100));
       await openSettingsTab(tester, 'settings-tab-home');
